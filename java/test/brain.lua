@@ -1,6 +1,9 @@
 local K, Npc = KinWastes, KinWastes.Npc
 fire("OnGameStart")
 Npc.BELT = 0     -- belts come later
+local STOCK, leisure = K.Loot.STOCK, K.Leisure.think
+K.Loot.STOCK = K.Loot.WANT      -- and so do stocks and spare time
+K.Leisure.think = function() return false end
 -- Everybody goes looking for things; at first they shall not
 local spawnFree = Npc.spawn
 function Npc.spawn(where)
@@ -912,6 +915,141 @@ story = files[K.Journal.file]
 for _, part in ipairs({ "picked up Base.Bread from the floor", "made myself a bag of Base.Sheet", "put on Base.Belt2", "hung Base.HuntingKnife on: Belt Left",
     "into the bag: Base.Bread", "a spare one, ", "my weapon is gone, drawing Base.HuntingKnife", "in the cellar", "but where zombies stand about",
     "let them come, one by one", "with the foot: nobody else is close", "with the foot: my arms are weak", "my foot does not get to it", "stepped closer", "making room", "time goes at its normal pace" }) do
+    assert(story:find(part, 1, true), "the journal tells about: " .. part)
+end
+
+-- one beats at the window: up to it and through the glass, before it is in
+K.npcs, live = {}, {}
+newHouse("P", 60, 400, { "kitchen", "bedroom" })
+player.x, player.y = 62, 402
+npc = Npc.spawn(square(62, 402, 0))
+npc.noLoot = true
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+local shield = newWindow(square(60, 402, 0))
+tick(3)
+zombie = newZombie(59.6, 402.5)
+zombie.after, zombie.speed, zombie.sill, hows, attacks = npc.body, 0, square(60, 402, 0), {}, 0
+tick(100)
+assert(zombie == nil and shield.smashed and hows.weapon >= 3, "hits it through the glass: " .. npc.state .. " " .. attacks)
+assert(npc.body.x > 60 and not npc.body.step and not npc.fighting, "and stays inside: " .. npc.body.x)
+-- with three about the glass is left whole, but a broken one keeps nobody out
+shield.smashed, crowd, attacks = nil, 3, 0
+zombie = newZombie(59.6, 402.5)
+zombie.after, zombie.speed, zombie.sill = npc.body, 0, square(60, 402, 0)
+tick(100)
+assert(attacks == 0 and not shield.smashed and npc.state == "on guard", "leaves the glass whole: " .. npc.state)
+shield.smashed = true
+tick(100)
+assert(attacks >= 3 and zombie == nil, "hits through the hole: " .. attacks)
+crowd, shield.smashed = nil, nil
+-- told to stay, it does not go to the window; one that climbs in is awaited
+npc.body.x, npc.body.y, attacks = 63.5, 402.5, 0
+Npc.hold(npc)
+zombie = newZombie(59.6, 402.5)
+zombie.after, zombie.speed, zombie.sill = npc.body, 0, square(60, 402, 0)
+tick(60)
+assert(attacks == 0 and math.abs(npc.body.x - 63.5) < 0.1, "stays when told to")
+npc.order, zombie.state = { kind = "hold" }, "climbwindow"
+tick(20)
+assert(npc.state == "ready" and npc.body.aim and math.abs(npc.body.x - 63.5) < 0.1, "lets it climb in: " .. npc.state)
+zombie = nil
+tick(20)
+-- it cannot get to the window: not for ever
+blocked, attacks = true, 0
+zombie = newZombie(59.6, 402.5)
+zombie.after, zombie.speed, zombie.sill = npc.body, 0, square(60, 402, 0)
+tick(130)
+assert(attacks == 0 and npc.ignoreUntil and not npc.fighting, "gives that up: " .. npc.state)
+blocked, zombie, npc.ignoreUntil = false, nil, nil
+tick(20)
+
+-- one that is after it and does not come: goes to meet it; not two too many, and not the long way round
+npc.body.x, stalks = 63.5, true
+zombie = newZombie(npc.body.x + 11, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0
+tick(40)
+assert(npc.state == "on guard" and math.abs(npc.body.x - 63.5) < 0.1, "waits first: " .. npc.state)
+tick(400)
+assert(zombie == nil and npc.body.x > 70, "then goes and kills it: " .. npc.body.x)
+zombie = newZombie(npc.body.x + 11, npc.body.y)
+zombie.after, zombie.speed, crowd, home = npc.body, 0, 3, npc.body.x
+tick(200)
+assert(math.abs(npc.body.x - home) < 0.1 and npc.state == "on guard", "not up to three: " .. npc.state)
+crowd, detour = nil, 100
+tick(200)
+assert(math.abs(npc.body.x - home) < 3 and npc.meetAt and npc.state == "on guard", "nor so far round: " .. npc.state)
+detour, npc.meetAt = nil, nil
+zombie.speed = 0.02
+tick(40)
+assert(math.abs(npc.body.x - home) < 3 and not (npc.meeting and npc.meeting.going), "lets one come that does")
+tick(600)
+assert(zombie == nil, "and kills it")
+stalks = nil
+
+-- nothing left to look for: a stock, then a look out of the windows and a rest in between
+K.npcs, live = {}, {}
+K.Loot.STOCK, K.Leisure.think = STOCK, leisure
+newHouse("Q", 60, 500, { "kitchen", "bedroom" })
+player.x, player.y = 62, 502
+local pantry = newContainer(square(62, 500, 0), "counter", { newFood("Ham", 0.9), newFood("Cheese", 0.9), newFood("Cake", 0.9), newFood("Pie", 0.9), newFood("Rice", 0.9) })
+local seen1, seen2 = newWindow(square(60, 502, 0)), newWindow(square(69, 502, 0))
+square(60, 502, 0).window, square(59, 502, 0).window = nil, seen1
+square(69, 502, 0).window, square(70, 502, 0).window = nil, seen2
+npc = Npc.spawn(square(62, 502, 0))
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+npc.body.back = newBag("Bag_Schoolbag")
+npc.body.inventory:put(newDrink("WaterBottle", 1, "water"))
+for _ = 1, 5 do npc.body.inventory:put(newItem("RippedSheets", nil, 2)) end
+npc.body.stats.THIRST = 0
+newContainer(square(64, 504, 0), "crate", { newItem("RippedSheets", nil, 2), newFood("Soup", 0.9) })
+for _ = 1, 600 do if pantry:getItems():size() ~= 1 then tick(1) end end
+assert(K.Loot.stock(npc.body).food >= 3 and pantry:getItems():size() == 1, "but not for more: " .. K.Loot.stock(npc.body).food)
+local function until_(state, most)
+    for _ = 1, most do if npc.state ~= state then tick(1) end end
+    assert(npc.state == state, "wanted " .. state .. ", but: " .. npc.state)
+end
+until_("keeping a lookout", 900)
+assert(K.Mend.supply(npc.body) == 6, "goes on for a stock of bandages, too: " .. K.Mend.supply(npc.body))
+npc.body.inventory:put(newItem("Stone", "InventoryItem"))
+npc.body.load = 10
+assert(K.Loot.describe(npc):find("wants: nothing", 1, true), "wants no more when it is laden: " .. K.Loot.describe(npc))
+npc.body.load = nil
+assert(npc.body.looks == "70,502" and npc.body.x > 69, "at the nearest window: " .. npc.body.looks)
+until_("resting", 700)
+until_("keeping a lookout", 1500)
+assert(npc.body.looks == "59,502", "then the other one: " .. npc.body.looks)
+-- a zombie ends it, a drawn curtain hides nothing worth seeing
+zombie = newZombie(npc.body.x + 4, npc.body.y)
+tick(5)
+assert(npc.fighting, "a zombie comes first: " .. npc.state)
+tick(200)
+assert(zombie == nil, "and is killed")
+seen1.curtain, seen2.curtain = { IsOpen = function() return false end }, { IsOpen = function() return false end }
+npc.lookedOut = {}
+until_("resting", 900)
+-- out in the open: into the house; none: looks around
+Npc.go(npc, square(50, 502, 0))
+until_("walking", 600)
+for _ = 1, 900 do if npc.body.x > 51 or npc.order.kind == "go" then tick(1) end end
+for _ = 1, 900 do if not npc.body:getCurrentSquare().room then tick(1) end end
+assert(npc.body:getCurrentSquare().room, "does not stand about outside: " .. npc.state)
+K.npcs, live = {}, {}
+player.x, player.y = 300, 500
+npc = Npc.spawn(square(300, 500, 0))
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+tick(20)
+assert(npc.state == "looking around" and npc.body.looks, "looks around: " .. npc.state)
+-- more is loaded on a large screen
+loadedTiles = 152
+tick(40)
+assert(Npc.FAR_TILES == 68 and K.Combat.LEASH == 56 and K.Loot.LEASH == 48, "a longer leash: " .. K.Loot.LEASH)
+loadedTiles = 104
+tick(40)
+assert(Npc.FAR_TILES == 45 and K.Combat.LEASH == 33 and K.Loot.LEASH == 28, "and a shorter one: " .. K.Combat.LEASH)
+story = files[K.Journal.file]
+for _, part in ipairs({ "one is at the window, ", "through the glass before it is in", "through the open window before it is in", "the glass shall hold them",
+    "I do not get at the one behind the window", "it climbs in, let it come", "it does not come: going to meet it", "I would go to meet it, but: 3 of them",
+    "tiles to it, not worth it", "for a stock of ", "nothing to do for now", "into that house", "the game has loaded 152 tiles across" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

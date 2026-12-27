@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 12;
+    public static final int API_VERSION = 13;
 
     private KinNative() {}
 
@@ -146,6 +146,21 @@ public final class KinNative {
     /** The nearest zombie that is after the body, walls or not, or null. */
     public static IsoZombie hunter(IsoPlayer body, double radius) {
         return Senses.hunter(body, radius);
+    }
+
+    /** The nearest zombie on its feet that is after the body and not behind a tall fence, or null. */
+    public static IsoZombie stalker(IsoPlayer body, double radius) {
+        return Senses.stalker(body, radius);
+    }
+
+    /** The nearest zombie after the body that stands at a window it can be hit through, or null. */
+    public static IsoZombie besieger(IsoPlayer body, double radius) {
+        return Senses.besieger(body, radius);
+    }
+
+    /** Where to stand for that: the square on this side of the window, or null. */
+    public static zombie.iso.IsoGridSquare sill(IsoPlayer body, IsoZombie zombie) {
+        return Senses.sill(body, zombie);
     }
 
     /** The way found by the last retreat begins with a fence: "low", "tall", "window", or "" for none. */

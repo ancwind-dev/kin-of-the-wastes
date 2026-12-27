@@ -8,6 +8,8 @@
 --   mending   bleeding, and those behind are far enough or all on the ground: a bandage first, then on (KinWastes/Mend);
 --   breaking free  held by one while running: shove it off, then run on.
 -- One behind a tall fence is no enemy at all: only spears and knives get through (KinNative.nearestZombie knows).
+-- One at a window is hit through it, as a player does; the glass breaks with the first blow. Only with several outside it
+-- is left whole as long as it holds. And with one or two after it that do not come, it goes to meet them (C.meet).
 -- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners, over fences
 -- and out of windows too, and not too far from the player.
 
@@ -64,7 +66,16 @@ local C = {
     HELD_TILES = 1.2,       -- one this close can hold a runner ...
     HELD_MS = 600,          -- ... that has not moved for this long
     BREAK_MS = 3000,        -- breaking free takes no longer
-    LEASH = 30,             -- do not run farther than this from the player
+    LEASH = 30,             -- do not run farther than this from the player (Npc.lua: more, when more is loaded)
+    PANE_TILES = 8,         -- one at a window this close is dealt with
+    PANE_MOST = 2,          -- with more about than this the glass is not broken from inside
+    MEET_TILES = 14,        -- one after it within this, and not coming closer ...
+    MEET_WAIT_MS = 3000,    -- ... for so long: go to meet it ...
+    MEET_CLOSER = 0.7,      -- ... unless it does come, so much in that time
+    MEET_WAY = 30,          -- not by a way longer than this ...
+    MEET_MS = 20000,        -- ... nor for longer
+    MEET_AGAIN_MS = 30000,  -- it did not work: not again for so long
+    MEET_BREATH = 0.6,      -- with less breath, or weaker arms than half, it waits
     MAX_FLIGHTS = 3,        -- from one order: then the order is given up
 }
 K.Combat = C
@@ -214,10 +225,13 @@ local function danger(health, standing, bleeding, around, force)
 end
 
 -- Round corners and over fences; of two ways equally good the one towards the place it was sent to
-local function wayOut(npc)
+-- Asked up to three times in one moment and answered once: with many zombies it takes 20 ms (seen in game, 0.0.18)
+local function wayOut(npc, now)
+    if npc.wayAt == now then return npc.wayTo end
     local o = npc.order
-    if o.kind == "go" and o.z == math.floor(npc.body:getZ()) then return KinNative.retreat(npc.body, C.LEASH, o.x, o.y) end
-    return KinNative.retreat(npc.body, C.LEASH, -1, -1)
+    local goal = o.kind == "go" and o.z == math.floor(npc.body:getZ())
+    npc.wayAt, npc.wayTo = now, KinNative.retreat(npc.body, C.LEASH, goal and o.x or -1, goal and o.y or -1)
+    return npc.wayTo
 end
 
 -- At a fence: true while there is nothing to do but wait for the climb to begin (Npc.lua waits for its end)
@@ -249,7 +263,7 @@ end
 
 local function runAway(npc, now, act)
     local body, f = npc.body, npc.fighting
-    local square = wayOut(npc)
+    local square = wayOut(npc, now)
     if not square then return false end
     local fence = KinNative.fence(body)
     if fence == "window" then
@@ -292,7 +306,7 @@ local function pace(npc)
 end
 
 local function stopRunning(npc, act)
-    npc.fighting.sprinting = nil
+    npc.fighting.sprinting, npc.wayAt = nil, nil
     if npc.fighting.exit then npc.fighting.exit, npc.entry = nil, nil end
     npc.fighting.fleeing, npc.fighting.breaking, npc.fighting.climb, npc.fighting.goal = nil, nil, nil, nil
     KinNative.safe(npc.body)
@@ -337,7 +351,7 @@ local function flee(npc, now, act, why)
     local body, f = npc.body, npc.fighting
     if not f.fleeing then
         if not why or (npc.noFlight and now < npc.noFlight) then return false end
-        if not wayOut(npc) then
+        if not wayOut(npc, now) then
             npc.noFlight = now + C.NOWHERE_MS
             K.note(npc, "I would run (" .. why .. "), but there is nowhere to")
             return false
@@ -446,6 +460,15 @@ local function face(npc, zombie)
     else npc.body:faceThisObject(zombie) end
 end
 
+local function stepCloser(npc, angle, now)
+    local body, f = npc.body, npc.fighting
+    if f.stepping and not f.closing then stopStep(npc) end
+    if not f.stepping then
+        f.stepping, f.stepX, f.stepY, f.stepAngle, f.closing = now, body:getX(), body:getY(), angle, true
+    end
+    KinNative.step(body, angle)
+end
+
 -- One on the ground: over its head, where a blow counts three times, then the foot (why) or the weapon. The blow meets
 -- what is in front of the body, as a player's does. Its head cannot be got at: the body; not that either: whatever is
 -- there. False: see blow()
@@ -485,12 +508,7 @@ local function finishOff(npc, zombie, why, now, ready, crowd)
         end
         return true
     end
-    local angle = KinNative.angleDown(body, zombie, d.stage > 1)
-    if f.stepping and not f.closing then stopStep(npc) end
-    if not f.stepping then
-        f.stepping, f.stepX, f.stepY, f.stepAngle, f.closing = now, body:getX(), body:getY(), angle, true
-    end
-    KinNative.step(body, angle)
+    stepCloser(npc, KinNative.angleDown(body, zombie, d.stage > 1), now)
     return true
 end
 
@@ -529,6 +547,127 @@ local function strike(npc, zombie, gap, now, act)
     return true
 end
 
+-- The zombie at a window it could be hit through, and the square to do it from; or nil
+local function atWindow(npc)
+    local body = npc.body
+    if npc.order.kind ~= "hold" then return nil end
+    local zombie = KinNative.besieger(body, C.PANE_TILES)
+    local sill = zombie and KinNative.sill(body, zombie)
+    if not sill or (npc.order.strict and sill ~= body:getCurrentSquare()) then
+        npc.paneTold = nil
+        return nil
+    end
+    local window = sill:getWindowTo(zombie:getCurrentSquare())
+    local whole = window ~= nil and not window:IsOpen() and not window:isSmashed()
+    local weapon, about, why = body:getPrimaryHandItem(), KinNative.around(body, C.AROUND_TILES), nil
+    if KinNative.force(body) < C.WEAK then why = "my arms are weak"
+    elseif whole and about > C.PANE_MOST then why = string.format("%d of them about, the glass shall hold them as long as it can", about)
+    elseif whole and (not weapon or not instanceof(weapon, "HandWeapon") or weapon:isBroken()) then why = "not with bare hands through the glass" end
+    if why and npc.paneTold ~= why then K.note(npc, "one is at the window, but " .. why) end
+    npc.paneTold = why
+    if why then return nil end
+    return zombie, sill, whole
+end
+
+-- Up to the window and at it. False: that does not work
+local function throughWindow(npc, zombie, sill, whole, gap, now, act)
+    local body, f = npc.body, npc.fighting
+    if f.pane ~= zombie then
+        f.pane, f.paneAt, f.atSill = zombie, now, nil
+        K.log(string.format("one is at the window, %.1f tiles away: hitting it through the %s before it is in. %s", gap,
+            whole and "glass" or "open window", KinNative.threats(body, C.PANE_TILES)), npc)
+    end
+    if body:getCurrentSquare() == sill then f.atSill = true end
+    if f.atSill and gap <= C.reach(body) then
+        f.paneAt = now
+        return strike(npc, zombie, gap, now, act)
+    end
+    -- On its way in already: it lands in front of the window, where the weapon waits for it
+    if tostring(zombie:getCurrentActionContextStateName()):find("^climb") then
+        stopStep(npc)
+        act.setState(npc, "ready", "it climbs in, let it come")
+        act.halt(npc)
+        act.setAim(npc, true, now)
+        body:faceThisObject(zombie)
+        return true
+    end
+    if now - f.paneAt > C.CHASE_MS then return false end
+    if f.atSill then
+        act.setState(npc, "fighting", string.format("at the window, %.1f tiles", gap))
+        act.halt(npc)
+        act.setAim(npc, true, now)
+        body:faceThisObject(zombie)
+        local angle = math.atan2(zombie:getY() - body:getY(), zombie:getX() - body:getX())
+        stepCloser(npc, angle < 0 and angle + 2 * math.pi or angle, now)
+        return true
+    end
+    stopStep(npc)
+    act.setState(npc, "closing in", string.format("to the window at %d,%d", sill:getX(), sill:getY()))
+    act.setAim(npc, false, now)
+    if now >= npc.nextPath or (not act.busy(npc) and now >= npc.nextPath - C.REPATH_MS + 200) then
+        npc.nextPath = now + C.REPATH_MS
+        act.walk(npc, sill)
+    end
+    return true
+end
+
+-- Why not to walk up to those that are after it, or nil
+local function unfit(body, zombie)
+    local health, breath = body:getBodyDamage():getOverallBodyHealth(), body:getStats():get(CharacterStat.ENDURANCE)
+    local hunters = math.max(KinNative.hunters(body, C.MEET_TILES, false), KinNative.around(body, C.AROUND_TILES))
+    if hunters > C.FEW then return string.format("%d of them", hunters) end
+    if KinNative.company(body, zombie, C.COMPANY_TILES) >= C.COMPANY then return "it is not alone" end
+    if health < C.WORN then return string.format("health %.0f", health) end
+    if KinNative.force(body) < 0.5 then return string.format("weak arms, %.2f", KinNative.force(body)) end
+    if breath < C.MEET_BREATH then return string.format("out of breath, %.2f", breath) end
+    return nil
+end
+
+-- One or two are after it, but beat at a door or stand about somewhere: until 0.0.18 it stood and waited for them for as
+-- long as they took. Called when there is nothing better to do. True while on the way.
+function C.meet(npc, now, act)
+    local body, m = npc.body, npc.meeting
+    if m and now - m.seen > 1000 then m, npc.meeting = nil, nil end
+    if not npc.fight or npc.rings or npc.order.kind ~= "hold" or npc.order.strict or (npc.meetAt and now < npc.meetAt)
+            or (npc.ignoreUntil and now < npc.ignoreUntil) or (npc.vainUntil and now < npc.vainUntil) then return false end
+    local zombie = KinNative.stalker(body, C.MEET_TILES)
+    if not zombie then
+        npc.meeting, npc.meetTold = nil, nil
+        return false
+    end
+    local gap, why = gapTo(body, zombie), unfit(body, zombie)
+    if why then
+        if npc.meetTold ~= why then K.note(npc, "I would go to meet it, but: " .. why) end
+        npc.meeting, npc.meetTold = nil, why
+        return false
+    end
+    if not m or m.zombie ~= zombie then
+        m = { zombie = zombie, gap = gap, since = now, fails = 0 }
+        npc.meeting = m
+    end
+    m.seen = now
+    if not m.going then
+        if gap < m.gap - C.MEET_CLOSER then m.gap, m.since = gap, now end
+        if now - m.since < C.MEET_WAIT_MS then return false end
+        m.going, m.pathAt = now, now
+        K.log(string.format("it does not come: going to meet it, %.1f tiles. %s", gap, KinNative.threats(body, C.MEET_TILES)), npc)
+    end
+    local way = act.busy(npc) and now - m.going > K.Npc.LOOK_MS and body:getPathFindBehavior2():getPathLength() or 0
+    if way > C.MEET_WAY or now - m.going > C.MEET_MS or m.fails > 2 then
+        K.note(npc, way > C.MEET_WAY and string.format("%.0f tiles to it, not worth it", way) or "I do not get to it, let it come")
+        npc.meeting, npc.meetAt = nil, now + C.MEET_AGAIN_MS
+        act.halt(npc)
+        return false
+    end
+    act.setState(npc, "going to meet it", string.format("%.1f tiles away", gap))
+    if now >= m.pathAt then
+        if m.walked and not act.busy(npc) then m.fails = m.fails + 1 end
+        m.pathAt, m.walked = now + C.REPATH_MS, true
+        act.walk(npc, zombie:getCurrentSquare())
+    end
+    return true
+end
+
 -- Called every think. True: the fight has this moment, nothing else is to be done.
 -- act = { halt, walk, busy, setAim, setState } comes from Npc.lua.
 function C.think(npc, now, act)
@@ -553,13 +692,15 @@ function C.think(npc, now, act)
     -- It has come after all: from now on it counts again, or the fight would be over after every shove (0.0.13)
     if ignoring and zombie then npc.ignoreUntil, ignoring = nil, false end
     if not zombie and why and not (npc.noFlight and now < npc.noFlight) then
-        if not wayOut(npc) then
+        if not wayOut(npc, now) then
             npc.noFlight = now + C.NOWHERE_MS
             why = nil
         end
     elseif not zombie then
         why = nil
     end
+    local sill, whole
+    if not zombie and not why and npc.fight and not ignoring and radius > 0 then zombie, sill, whole = atWindow(npc) end
     if not zombie and not why then
         if f then C.finish(npc, ignoring and "out of reach" or "nobody left", now, act) end
         return false
@@ -591,6 +732,13 @@ function C.think(npc, now, act)
         K.log("PROBLEM fighting for " .. C.FRUITLESS_MS / 1000 .. " s and hurt nobody. " .. Npc.snapshot(npc), npc)
     end
     local gap = gapTo(body, zombie)
+    if sill then
+        if throughWindow(npc, zombie, sill, whole, gap, now, act) then return true end
+        K.note(npc, "I do not get at the one behind the window, let it come")
+        npc.ignoreUntil = now + C.IGNORE_MS
+        C.finish(npc, "it stays behind the window", now, act)
+        return false
+    end
     local crowd = KinNative.standing(body, C.CROWD_TILES) >= 2
     -- Only while the arms recover: two that just stand there would have it step to and fro for ever
     if gap <= C.reach(body) or (crowd and gap < C.KEEP_TILES and KinNative.arms(body) ~= "ready") then

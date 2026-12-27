@@ -5,6 +5,7 @@
 --   things on the floor it sees without searching, and picks up only what it wants;
 --   first the room it is in, then the other rooms of the house, then the nearest house it has not been to. That is an
 --   order it gives itself, so doors, windows and fences are dealt with as on any other order. Cellars are rooms, too.
+-- When it has the least it needs, it goes on for a stock, as long as it can carry that well.
 -- What it takes is put in its place by KinWastes/Gear. A place it had to run from it avoids for a while.
 -- Things are judged by what they do, not by name, so those of other mods count too.
 
@@ -16,6 +17,8 @@ require "KinWastes/Gear"
 local K = KinWastes
 local L = {
     WANT = { bandage = 5, food = 1.0, water = 1.0 },   -- bandages; food by the hunger it stills (1 is all of it); litres
+    STOCK = { bandage = 8, food = 3.0, water = 2.0 },   -- having that, it goes on until it has this ...
+    LOAD = 0.75,            -- ... but not when it carries more than this part of what it can
     BETTER = 1.15,          -- a weapon must be so many times better to be worth the change
     WEAPONS = 3,            -- the one in the hands and two spare ones, if each has its place on the back or the belt
     SPARE = 0.25,           -- a spare one may be weak, but not weaker than this
@@ -27,8 +30,8 @@ local L = {
     FEAR_TILES = 14,        -- so far around the place where a flight began ...
     FEAR_MS = 120000,       -- ... it does not go by itself for this long
     OUT_TILES = 10,         -- outside: things this far are seen; in a room all of them are
-    HOUSE_TILES = 28,       -- a house this close is worth going to
-    LEASH = 28,             -- not farther than this from the player: the world ends there
+    HOUSE_TILES = 40,       -- a house this close is worth going to
+    LEASH = 28,             -- not farther than this from the player: the world ends there (Npc.lua: more, when more is loaded)
     HINT = 5,               -- a place that promises what is lacking may be this many tiles farther
     LOOK_TIME = 70,         -- going through a container, as the game counts time
     WAY_TILES = 40,         -- a longer way than this to a cupboard is none
@@ -109,14 +112,19 @@ function L.stock(body)
     each(body:getInventory():getItems(), count)
     if s.bag then each(s.bag:getInventory():getItems(), count) end
     s.bandage = K.Mend.supply(body)
+    s.laden = body:getInventoryWeight() > L.LOAD * body:getMaxWeight()
     return s
+end
+
+local function enough(s, kind)
+    return s[kind] >= (s.laden and L.WANT or L.STOCK)[kind]
 end
 
 -- "kind", how much it is wanted, and why; or nil and why not
 local function judge(body, item, s)
     if item:isCanBandage() and item:getBandagePower() > 0 then
         if item:isInfected() or item:getType():find("Dirty") then return nil, 0, "dirty" end
-        if s.bandage >= L.WANT.bandage then return nil, 0, "bandages enough" end
+        if enough(s, "bandage") then return nil, 0, "bandages enough" end
         return "bandage", 100 + item:getBandagePower(), string.format("I have %d bandages", s.bandage)
     end
     if instanceof(item, "HandWeapon") then
@@ -144,7 +152,7 @@ local function judge(body, item, s)
     if instanceof(item, "Food") then
         local good, why = edible(item)
         if not good then return nil, 0, why end
-        if s.food >= L.WANT.food then return nil, 0, "food enough" end
+        if enough(s, "food") then return nil, 0, "food enough" end
         local still = -item:getHungChange()
         return "food", 20 + math.min(15, still / math.max(0.05, item:getActualWeight())),
             string.format("food for %.0f%%, I have %.0f%%", still * 100, s.food * 100)
@@ -152,7 +160,7 @@ local function judge(body, item, s)
     local fluid = litres(item)
     if fluid then
         if not drinkable(fluid) then return nil, 0, "not to drink" end
-        if s.water >= L.WANT.water then return nil, 0, "water enough" end
+        if enough(s, "water") then return nil, 0, "water enough" end
         return "water", 40 + fluid:getAmount(), string.format("%.1f l to drink, I have %.1f", fluid:getAmount(), s.water)
     end
     return nil, 0, "of no use to me"
@@ -166,6 +174,17 @@ local function lacking(s)
     if s.water < L.WANT.water then table.insert(out, "water") end
     if not s.bag then table.insert(out, "bag") end
     return out
+end
+
+-- What it looks for now, the same in words, and whether that is only a stock
+local function goals(s)
+    local need = lacking(s)
+    if #need > 0 then return need, "still lacking " .. table.concat(need, ", ") end
+    if s.laden then return need, "nothing" end
+    for _, kind in ipairs({ "bandage", "food", "water" }) do
+        if s[kind] < L.STOCK[kind] then table.insert(need, kind) end
+    end
+    return need, #need > 0 and "for a stock of " .. table.concat(need, ", ") or "nothing"
 end
 
 -- Food and drink go into the bag; the rest has to be at hand (Mend looks only into the pockets)
@@ -305,7 +324,7 @@ end
 
 -- What the NPC knows of the world; for now only where it has been
 local function memory(npc)
-    npc.known = npc.known or { searched = {}, rooms = {}, houses = {} }
+    npc.known = npc.known or { searched = {}, rooms = {}, houses = {}, been = {} }
     return npc.known
 end
 
@@ -432,7 +451,7 @@ end
 L.feared, L.houseOf = feared, houseOf
 
 -- Another room of this house; the nearest first, other floors last
-local function nextRoom(npc, house)
+local function nextRoom(npc, house, limit)
     local known, best, bestGap = memory(npc), nil, nil
     npc.shunned = false
     each(house:getRooms(), function(room)
@@ -440,6 +459,8 @@ local function nextRoom(npc, house)
         local square = room:getFreeSquare()
         -- Some "rooms" are a porch: nothing to get into (seen in game, 0.0.13)
         if not square or not square:getRoom() or not leashed(square) then return end
+        local gap = tiles(npc.body, square)
+        if (best and gap >= bestGap) or (limit and gap >= limit) then return end
         if feared(npc, square) then
             npc.shunned = K.Alarm.shunned(npc, square) and "where the alarm went off" or "where I had to run from"
             return
@@ -448,8 +469,7 @@ local function nextRoom(npc, house)
             npc.shunned = "where zombies stand about"
             return
         end
-        local gap = tiles(npc.body, square)
-        if not best or gap < bestGap then best, bestGap = { room = room, square = square }, gap end
+        best, bestGap = { room = room, square = square }, gap
     end)
     return best
 end
@@ -465,7 +485,7 @@ local function nextHouse(npc)
                 local id = house and house:getIDString()
                 if house and not seen[id] and not known.houses[id] then
                     seen[id] = true
-                    local way = nextRoom(npc, house)
+                    local way = nextRoom(npc, house, bestGap)
                     shunned = shunned or npc.shunned
                     local gap = way and tiles(body, way.square)
                     if way and (way.square:getZ() == 0 or house:isBasement()) and (not best or gap < bestGap) then
@@ -714,9 +734,9 @@ end
 -- One line for the debug window and the snapshot
 function L.describe(npc)
     local s = L.stock(npc.body)
-    local need = lacking(s)
-    return string.format("%d bandages, food %.0f%%, water %.1f l, weapon %.2f, %s, %s, carries %.1f of %d; wants %s", s.bandage,
-        s.food * 100, s.water, s.best, s.bag and "a bag" or "no bag", K.Gear.describe(npc.body), npc.body:getInventoryWeight(), npc.body:getMaxWeight(), #need > 0 and table.concat(need, ", ") or "nothing")
+    local _, want = goals(s)
+    return string.format("%d bandages, food %.0f%%, water %.1f l, weapon %.2f, %s, %s, carries %.1f of %d; wants: %s", s.bandage,
+        s.food * 100, s.water, s.best, s.bag and "a bag" or "no bag", K.Gear.describe(npc.body), npc.body:getInventoryWeight(), npc.body:getMaxWeight(), want)
 end
 
 -- True while it is busy with that. act comes from Npc.lua.
@@ -746,7 +766,7 @@ function L.think(npc, now, act)
     if K.Gear.think(npc, now, act) then return true end
     if npc.lootAt and now < npc.lootAt then return false end
     local s = L.stock(body)
-    local need = lacking(s)
+    local need, want = goals(s)
     if #need == 0 then
         npc.lootAt = now + L.REST_MS
         if not npc.content then K.log("I have all I need: " .. L.describe(npc), npc) end
@@ -759,7 +779,7 @@ function L.think(npc, now, act)
     if job then
         job.taken, job.failed = 0, {}
         npc.loot, npc.told = job, nil
-        K.note(npc, string.format("looking for %s; %d places here not searched yet, next %s at %s: %s", table.concat(need, ", "),
+        K.note(npc, string.format("looking for things, %s; %d places here not searched yet, next %s at %s: %s", want,
             count, job.name, where(job.square), job.why))
         return work(npc, now, act)
     end
@@ -767,6 +787,7 @@ function L.think(npc, now, act)
     local room, house = here and here:getRoom(), houseOf(here)
     if room and room:getRoomDef() then known.rooms[room:getRoomDef():getIDString()] = true end
     if house then
+        if room then known.been[house:getIDString()] = true end
         local way = nextRoom(npc, house)
         if way then return head(npc, act, way, "nothing more here, the next room: " .. tostring(way.room:getName())
             .. (way.room:getZ() < 0 and " in the cellar" or "")) end
@@ -776,11 +797,10 @@ function L.think(npc, now, act)
         end
     end
     local way = nextHouse(npc)
-    if way then return head(npc, act, way, "a house I have not been to, still lacking " .. table.concat(need, ", ")) end
+    if way then return head(npc, act, way, "a house I have not been to, " .. want) end
     npc.lootAt = now + L.REST_MS
     if not npc.told then
-        K.log("nothing left to search around here" .. (npc.shunned and " but " .. npc.shunned or "") .. ", still lacking "
-            .. table.concat(need, ", "), npc)
+        K.log("nothing left to search around here" .. (npc.shunned and " but " .. npc.shunned or "") .. ", " .. want, npc)
     end
     npc.told = true
     return false

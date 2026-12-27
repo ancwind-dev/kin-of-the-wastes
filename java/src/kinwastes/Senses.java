@@ -210,6 +210,63 @@ final class Senses {
         return best;
     }
 
+    /** The same, but not one behind a tall fence: one it could go and meet. */
+    static IsoZombie stalker(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return null;
+        IsoZombie best = null;
+        double least = radius * radius;
+        for (IsoZombie z : cell.getZombieList()) {
+            double d = distSq(z, body);
+            if (z.getTarget() != body || d > least || !isEnemy(z, body) || isDown(z) || barrier(cell, body, z) == Fences.TALL) continue;
+            best = z;
+            least = d;
+        }
+        return best;
+    }
+
+    /** The nearest one after the body that stands at a window which the body can step up to from its side (sill). */
+    static IsoZombie besieger(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return null;
+        IsoZombie best = null;
+        double least = radius * radius;
+        for (IsoZombie z : cell.getZombieList()) {
+            double d = distSq(z, body);
+            if (z.getTarget() != body || d > least || !isEnemy(z, body) || isDown(z) || sill(body, z) == null) continue;
+            best = z;
+            least = d;
+        }
+        return best;
+    }
+
+    /**
+     * The square on this side of the window that zombie stands at, or null. A player's blow goes through a window, open,
+     * broken or whole (it breaks the glass and hits: CombatManager.calculateHitListWeapon, smashWindowBetween), but not
+     * through boards or a drawn curtain. The game's sight says "through a window" of an open one, too.
+     */
+    static IsoGridSquare sill(IsoPlayer body, IsoZombie z) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        IsoGridSquare here = body.getCurrentSquare();
+        IsoGridSquare out = z == null ? null : z.getCurrentSquare();
+        if (cell == null || here == null || out == null) return null;
+        IsoGridSquare best = null;
+        double least = Double.MAX_VALUE;
+        for (int i = 0; i < 4; i++) {
+            IsoGridSquare in = cell.getGridSquare(out.getX() + (i == 0 ? 1 : i == 1 ? -1 : 0),
+                out.getY() + (i == 2 ? 1 : i == 3 ? -1 : 0), out.getZ());
+            IsoWindow w = in == null ? null : out.getWindowTo(in);
+            if (w == null || w.isBarricaded() || !standable(in)) continue;
+            double d = Math.hypot(in.getX() + 0.5 - body.getX(), in.getY() + 0.5 - body.getY());
+            if (d >= least || in != here && !free(cell, body, in.getX() + 0.5, in.getY() + 0.5)) continue;
+            if (LosUtil.lineClear(cell, in.getX(), in.getY(), in.getZ(), out.getX(), out.getY(), out.getZ(), false)
+                != LosUtil.TestResults.ClearThroughWindow) continue;
+            best = in;
+            least = d;
+        }
+        return best;
+    }
+
     /** How many zombies are after the body and held up by a tall fence. */
     static int barred(IsoPlayer body, double radius) {
         IsoCell cell = IsoWorld.instance.currentCell;

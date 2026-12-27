@@ -1,6 +1,7 @@
 -- One NPC: its body, its order ("hold" or "go") and the reflex to deal with zombies that come close
 -- (KinWastes/Combat). Wounds come right after that (KinWastes/Mend), then hunger, thirst and sleep (KinWastes/Needs),
--- and with no order it looks for things (KinWastes/Loot). A house alarm drives it away (KinWastes/Alarm).
+-- and with no order it looks for things (KinWastes/Loot). A house alarm drives it away (KinWastes/Alarm). With nothing
+-- left to do it goes to meet those that are after it (Combat.meet), or passes the time (KinWastes/Leisure).
 -- Every decision is written to the journal together with its reason (KinWastes/Journal).
 -- Not saved: an NPC is gone after the game is closed (docs/PLAN.md, stage 0).
 
@@ -12,6 +13,7 @@ require "KinWastes/Gear"
 require "KinWastes/Loot"
 require "KinWastes/Needs"
 require "KinWastes/Alarm"
+require "KinWastes/Leisure"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
 
@@ -22,7 +24,7 @@ local Npc = {
     MOST_TIMES = 10,        -- when time is sped up, so does the clock, up to this: the game's search for a way does not
     BELT = 50,              -- so many of a hundred wear a belt from the start
     OWN_FLIGHTS = 1,        -- what it set out for by itself it gives up after so many flights
-    GUARD_TILES = 8,        -- one after it so close, but not to be got at: keep an eye on it
+    GUARD_TILES = 14,       -- one after it so close, but not to be got at: keep an eye on it
     ROOM_TILES = 2,         -- one that beats at the wall or window so close: step away from it, to have room for a blow
     NOTICE_MS = 400,        -- how often zombies get a chance to see the NPC
     NOTICE_TILES = 14,
@@ -42,7 +44,11 @@ local Npc = {
     BUSY_SNAPSHOT_MS = 5000,
     IDLE_SNAPSHOT_MS = 30000,
     MAX_ERRORS = 5,
-    FAR_TILES = 45,         -- beyond this the world around the NPC unloads: take it out first
+    FAR_TILES = 45,         -- beyond this the world around the NPC unloads: take it out first. More on a large screen:
+    EDGE_TILES = 8,         -- ... so far from the edge of what the game has loaded ...
+    FLEE_EDGE = 12,         -- ... flights end so far before that, but not farther than ...
+    FLEE_MOST = 56,         -- ... this from the player ...
+    LOOT_EDGE = 8,          -- ... and what it does of its own accord so much nearer still
     CLOTHES = { "Base.Tshirt_DefaultTEXTURE_TINT", "Base.Trousers_DefaultTEXTURE_TINT", "Base.Socks_Ankle",
         "Base.Shoes_TrainerTINT" },
     WEAPON = "Base.BaseballBat",
@@ -191,6 +197,7 @@ local function setOrder(npc, order)
     npc.aside = nil
     npc.loot, npc.lootAt = nil, nil
     npc.need, npc.needAt = nil, nil
+    npc.leisure, npc.meeting = nil, nil
     if not order.own and (order.kind == "go" or order.strict) then npc.heading = nil end
     npc.entry, npc.triedWindows, npc.windowsTried, npc.deadEnds = nil, nil, nil, nil
     local here = npc.body:getCurrentSquare()
@@ -326,12 +333,28 @@ local function stepAside(npc, now)
     return true
 end
 
+-- The game loads 104 to 152 tiles across, by the size of the screen (IsoChunkMap.CalcChunkWidth). Until 0.0.18 an NPC
+-- kept within 28 of the player whatever that was, and soon had nothing left to search.
+local function measure()
+    local map = getCell():getChunkMap(0)
+    local width = map and map:getWidthInTiles() or 0
+    if width == Npc.width or width <= 0 then return end
+    Npc.width = width
+    Npc.FAR_TILES = math.max(45, math.floor(width / 2) - Npc.EDGE_TILES)
+    K.Combat.LEASH = math.max(30, math.min(Npc.FLEE_MOST, Npc.FAR_TILES - Npc.FLEE_EDGE))
+    K.Loot.LEASH = math.max(28, K.Combat.LEASH - Npc.LOOT_EDGE)
+    K.note(nil, string.format("the game has loaded %d tiles across: NPCs live within %d tiles of the player, run no farther than %d, look for things within %d",
+        width, Npc.FAR_TILES, K.Combat.LEASH, K.Loot.LEASH))
+end
+
 local function calm(npc, now)
     local body, order = npc.body, npc.order
     setAim(npc, false, now)
     if settling(npc, now) then return end
     if order.kind ~= "go" then
         if stepAside(npc, now) then return end
+        if K.Combat.meet(npc, now, act) then return end
+        if K.Leisure.think(npc, now, act) then return end
         halt(npc)
         local hunter = KinNative.hunter(body, Npc.GUARD_TILES)
         if hunter then
@@ -348,7 +371,7 @@ local function calm(npc, now)
             body:faceThisObject(hunter)
             return
         end
-        setState(npc, "holding", "nothing to do")
+        setState(npc, "holding", order.strict and "told to stay" or "nothing to do")
         return
     end
     local here, goal = body:getCurrentSquare(), getCell():getGridSquare(order.x, order.y, order.z)
@@ -544,6 +567,7 @@ local function onTick()
     local now = passing()
     if now >= nextSweep then
         nextSweep = now + 1000
+        measure()
         KinNative.sweep()
     end
     if now >= nextCost then

@@ -35,7 +35,9 @@ function square(x, y, z)
         isFree = function(s) return not s.taken end, isOutside = function(s) return s.room == nil end }
     return squares[key]
 end
-function getCell() return { getGridSquare = function(_, x, y, z) return square(x, y, z) end } end
+loadedTiles = 104
+function getCell() return { getGridSquare = function(_, x, y, z) return square(x, y, z) end,
+    getChunkMap = function() return { getWidthInTiles = function() return loadedTiles end } end } end
 -- files, the clock, the interface: just enough to run
 files = {}
 local function out(name)
@@ -169,6 +171,7 @@ function newContainer(at, kind, things, corpse)
     local c = newInventory()
     local parent = { class = corpse and "IsoDeadBody" or "IsoObject", hasWater = function() return false end, getSprite = function() return nil end, getContainerCount = function() return 1 end,
         getContainerByIndex = function() return c end, getContainer = function() return c end, isAnimal = function() return false end }
+    parent.getSquare = function() return at end
     c.secret, c.getParent, c.getType = things, function() return parent end, function() return kind end
     c.isExplored = function(s) return s.explored == true end
     c.setExplored = function(s, v) s.explored = v end
@@ -338,7 +341,7 @@ function newWindow(near)
         isGlassRemoved = function(s) return s.cleared == true end, isInvincible = function() return false end,
         isBarricaded = function(s) return s.barricaded == true end, isLocked = function(s) return s.locked == true end,
         isPermaLocked = function(s) return s.pane == true end, canOpen = function(s) return not s.pane and not s.smashed end, getObjectIndex = function() return 1 end,
-        canClimbThrough = function() return true end, ToggleWindow = function(s) s.open = true end }
+        HasCurtains = function(s) return s.curtain end, canClimbThrough = function() return true end, ToggleWindow = function(s) s.open = true end }
     near.window = w
     return w
 end
@@ -359,7 +362,7 @@ function newBody(x, y, z)
             if name == "forceGetUp" and DOWN[s.state] then s.state, s.stateTicks = "getup", 10 end
             if name == "OnBedAnim" then s.lies = v end
             if name == "bOpenWindow" and not v and s.state == "openwindow" then s.state, s.stateTicks = nil, nil letGos = letGos + 1 end
-        end, faceThisObject = function(s, o) s.facing = o end,
+        end, faceThisObject = function(s, o) s.facing = o end, faceLocation = function(s, x, y) s.looks = x .. "," .. y end,
         Say = function(s) s.said = s.said + 1 end,
         inventory = newInventory(), getInventory = function(s) s.inventory.mine = true return s.inventory end,
         stats = { HUNGER = 0, THIRST = 0, FATIGUE = 0, ENDURANCE = 1, PANIC = 0, STRESS = 0 }, moods = {},
@@ -408,7 +411,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 12 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 13 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -448,6 +451,12 @@ KinNative = {
         local z = zombie and zombie.after == b and zombie or sieger
         return z and math.abs(z.x - b.x) <= r and z or nil
     end,
+    stalker = function(b, r)
+        local z = stalks and zombie or nil
+        return z and math.abs(z.x - b.x) <= r and z or nil
+    end,
+    besieger = function(b, r) return zombie and zombie.sill and math.abs(zombie.x - b.x) <= r and zombie or nil end,
+    sill = function(b, z) return z.sill end,
     fence = function(b) return b.fence or "" end,
     climb = function(b)
         if b.fence == "window" then b.fence = nil return "window" end
@@ -502,6 +511,10 @@ KinNative = {
             if topples then zombie.down = true end
             return
         end
+        if zombie.sill then
+            assert(b:getCurrentSquare() == zombie.sill or math.abs(zombie.x - b.x) <= 1.3, "hits from afar")
+            zombie.sill:getWindowTo(zombie:getCurrentSquare()).smashed = true
+        end
         if zombie.tough then return end
         zombie.hits = zombie.hits + 1
         landed = landed + 1
@@ -513,6 +526,7 @@ KinNative = {
     takeNote = function() return table.remove(notes, 1) end, takeNews = function() return table.remove(news, 1) end,
     describe = function() described = described + 1 return "fine" end,
     nearestZombie = function(b, r)
+        if zombie and zombie.sill then return nil end
         if zombie and math.abs(zombie.x - b.x) <= r and math.abs(zombie.y - b.y) <= r then return zombie end
         return nil
     end,

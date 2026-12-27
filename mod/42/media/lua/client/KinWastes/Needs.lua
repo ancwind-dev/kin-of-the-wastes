@@ -231,17 +231,16 @@ local function findBed(npc, now)
     end)
 end
 
--- Outside at bedtime: the nearest house with nobody about, whatever is known of it
-local function findShelter(npc)
+-- Outside at bedtime: the nearest house with nobody about, whatever is known of it; or only one of those
+local function findShelter(npc, tried, only)
     local body, best, bestGap = npc.body, nil, nil
-    npc.sheltersTried = npc.sheltersTried or {}
     local seen = {}
     local cx, cy = math.floor(body:getX()), math.floor(body:getY())
     for x = cx - N.HOUSE_TILES, cx + N.HOUSE_TILES, 4 do
         for y = cy - N.HOUSE_TILES, cy + N.HOUSE_TILES, 4 do
             local house = L.houseOf(getCell():getGridSquare(x, y, 0))
             local id = house and house:getIDString()
-            if house and not seen[id] and not npc.sheltersTried[id] then
+            if house and not seen[id] and not tried[id] and (not only or only[id]) then
                 seen[id] = true
                 each(house:getRooms(), function(room)
                     local square = room:getIsoRoom() and room:getZ() == 0 and room:getFreeSquare()
@@ -256,6 +255,7 @@ local function findShelter(npc)
     end
     return best
 end
+N.findShelter = findShelter
 
 ----- what to do about it -----
 
@@ -310,7 +310,7 @@ local function planEat(npc, now, s)
 end
 
 local function planFill(npc, now)
-    if failed(npc, "fill", now) or L.stock(npc.body).water >= L.WANT.water then return nil end
+    if failed(npc, "fill", now) or L.stock(npc.body).water >= L.STOCK.water then return nil end
     local bottle = pickBottle(npc, now)
     local tap = bottle and findTap(npc, now)
     if not tap then
@@ -334,7 +334,8 @@ local function planSleep(npc, now, s, why)
     if no then return nil end
     local bed = findBed(npc, now)
     if not bed and not npc.order.strict and not body:getCurrentSquare():getRoom() then
-        local shelter = findShelter(npc)
+        npc.sheltersTried = npc.sheltersTried or {}
+        local shelter = findShelter(npc, npc.sheltersTried)
         if shelter then return { kind = "shelter", square = shelter.square, id = shelter.id, why = why } end
     end
     return { kind = "sleep", bed = bed, place = bed and bed:getSquare(), step = bed and "bed" or "ground", state = "going to bed",
@@ -673,9 +674,9 @@ function N.guard(npc, now, act)
         rise(npc, now, act, "a new day")
     elseif job.kind == "rest" then
         act.setState(npc, "resting", job.why)
-        if s.breath >= N.REST_TILL then
+        if s.breath >= N.REST_TILL and now - job.down >= (job.least or 0) then
             K.log(string.format("rested for %.0f s, breath %.2f", (now - job.down) / 1000, s.breath), npc)
-            rise(npc, now, act, "I have my breath back")
+            rise(npc, now, act, job.least and job.least > 0 and "rested enough" or "I have my breath back")
         end
     elseif job.kind == "sleep" then
         if npc.bodyState == "onbed" and not job.shut then
@@ -725,6 +726,16 @@ function N.think(npc, now, act)
         return act.goTo(npc, job.square, job.why .. ", but not out here: into that house")
     end
     if order.kind == "go" then K.Npc.rest(npc) end
+    npc.need = job
+    K.log(job.state .. ": " .. job.why, npc)
+    return work(npc, now, act)
+end
+
+-- Sit down for at least so long, and until it has its breath back (KinWastes/Leisure). False: not now
+function N.sit(npc, now, act, why, least)
+    if npc.need or failed(npc, "rest", now) then return false end
+    local job = planRest(npc, now, feel(npc.body))
+    job.why, job.least = why .. (job.seat and ", there is a seat" or ", on the ground"), least
     npc.need = job
     K.log(job.state .. ": " .. job.why, npc)
     return work(npc, now, act)
