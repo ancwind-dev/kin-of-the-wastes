@@ -7,6 +7,8 @@ import zombie.AttackType;
 import zombie.CombatManager;
 import zombie.ai.AIBrainPlayerControlVars;
 import zombie.ai.states.SwipeStatePlayer;
+import zombie.characters.BodyDamage.BodyPartType;
+import zombie.characters.CharacterStat;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.core.skinnedmodel.animation.AnimationPlayer;
@@ -15,6 +17,7 @@ import zombie.iso.IsoCell;
 import zombie.iso.IsoWorld;
 import zombie.iso.Vector2;
 import zombie.network.fields.hit.HitInfo;
+import zombie.scripting.objects.MoodleType;
 
 /**
  * A body's swing. The game starts and animates it for any IsoPlayer, but three steps are only done for a "local player"
@@ -38,8 +41,38 @@ final class Fight {
         if (!body.isAttackStarted()) return "refused by the game";
         n.attacks++;
         n.note("swing " + n.attacks + ": started, " + (body.isDoShove() ? "a shove" : "with the weapon")
-            + (body.isAimAtFloor() ? ", at the ground" : "") + ", targets in reach " + body.getHitInfoList().size());
+            + (body.isAimAtFloor() ? ", at the ground" : "") + ", targets in reach " + body.getHitInfoList().size() + condition(body));
         return "started";
+    }
+
+    /** What is left of a blow for a tired or aching body: CombatManager.getDamage and getHitDamage, 1 is all of it. */
+    static double force(IsoPlayer body) {
+        double pain = armPain(body);
+        return worn(body, MoodleType.ENDURANCE) * worn(body, MoodleType.TIRED) / (pain > 10 ? Math.min(30, pain / 10) : 1);
+    }
+
+    private static double worn(IsoPlayer body, MoodleType type) {
+        return switch (body.getMoodles().getMoodleLevel(type)) {
+            case 0 -> 1;
+            case 1 -> 0.5;
+            case 2 -> 0.2;
+            case 3 -> 0.1;
+            default -> 0.05;
+        };
+    }
+
+    private static double armPain(IsoPlayer body) {
+        double pain = 0;
+        for (int i = BodyPartType.ToIndex(BodyPartType.Hand_L); i <= BodyPartType.ToIndex(BodyPartType.UpperArm_R); i++) {
+            pain += body.getBodyDamage().getBodyParts().get(i).getPain();
+        }
+        return pain;
+    }
+
+    private static String condition(IsoPlayer body) {
+        return String.format(Locale.ROOT, "; force %.2f (endurance %.2f, pain in the arms %.0f, tired %d, panic %d)", force(body),
+            body.getStats().get(CharacterStat.ENDURANCE), armPain(body), body.getMoodles().getMoodleLevel(MoodleType.TIRED),
+            body.getMoodles().getMoodleLevel(MoodleType.PANIC));
     }
 
     static boolean swinging(IsoPlayer body) {
@@ -109,6 +142,7 @@ final class Fight {
             out.append(String.format(Locale.ROOT, " | %s health %.2f -> %.2f%s%s", Senses.id(z), was, z.getHealth(),
                 z.isDead() ? " DEAD" : hurt ? "" : " (no damage)", down ? " knocked down" : ""));
         }
+        if (!out.isEmpty()) n.touched++;
         n.note("swing " + n.attacks + ": " + weapon.getType() + ", " + type + (body.isCriticalHit() ? ", critical" : "")
             + (out.isEmpty() ? " | hit nothing" : out.toString()));
     }

@@ -1,0 +1,96 @@
+package kinwastes;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+
+/**
+ * Where to run from a crowd, as pure geometry: no game classes, so java/test/EscapeRun.java can try it on drawn maps.
+ * What counts is not how far the zombies are but how long their way is: a wall or a shut door between is worth a lot.
+ */
+final class Escape {
+    /** No way there at all. */
+    static final double NO = 1e9;
+    /** Longer ways of zombies than this are all the same: far enough. */
+    static final double FAR = 18;
+    static final double RUN_TILES = 22;
+    /** A running body is this much faster than a walking zombie. */
+    private static final double RUN_RATIO = 2;
+    /** A shorter run than this is not worth it, nor one that gains less. */
+    private static final double LEAST = 3;
+    private static final double GAIN = 1.5;
+
+    private Escape() {}
+
+    /** The squares: what a step to a neighbour costs, in tiles walked, or NO. */
+    interface Ground {
+        double mine(int x, int y, int dx, int dy);
+
+        double theirs(int x, int y, int dx, int dy);
+
+        /** Added to the worth of a square as the end of the way. */
+        double worth(int x, int y);
+    }
+
+    record Way(int x, int y, double cost, Way from) {}
+
+    static long key(int x, int y) {
+        return ((long) x << 32) ^ (y & 0xffffffffL);
+    }
+
+    /** How long the way of the nearest zombie is to every square; those not in the map are farther than FAR. */
+    static Map<Long, Double> zombies(Ground ground, List<int[]> from) {
+        PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+        for (int[] at : from) open.add(new Way(at[0], at[1], 0, null));
+        Map<Long, Double> out = new HashMap<>();
+        while (!open.isEmpty()) {
+            Way way = open.poll();
+            if (out.putIfAbsent(key(way.x, way.y), way.cost) != null) continue;
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0 || out.containsKey(key(way.x + dx, way.y + dy))) continue;
+                    double cost = way.cost + ground.theirs(way.x, way.y, dx, dy);
+                    if (cost <= FAR) open.add(new Way(way.x + dx, way.y + dy, cost, null));
+                }
+            }
+        }
+        return out;
+    }
+
+    static double gap(Map<Long, Double> zombies, int x, int y) {
+        return zombies.getOrDefault(key(x, y), FAR);
+    }
+
+    /** The way to the best square that can be reached before any zombie gets there, or null. */
+    static Way find(Ground ground, Map<Long, Double> zombies, int x, int y) {
+        double now = gap(zombies, x, y);
+        if (now >= FAR) return null;    // none of them can get here
+        PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+        Set<Long> done = new HashSet<>();
+        open.add(new Way(x, y, 0, null));
+        Way best = null;
+        double bestScore = 0;
+        while (!open.isEmpty()) {
+            Way way = open.poll();
+            if (!done.add(key(way.x, way.y))) continue;
+            double gap = gap(zombies, way.x, way.y);
+            double score = gap - way.cost * 0.15 + ground.worth(way.x, way.y);
+            if (way.cost >= LEAST && gap >= Math.min(now + GAIN, FAR) && (best == null || score > bestScore)) {
+                best = way;
+                bestScore = score;
+            }
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0 || done.contains(key(way.x + dx, way.y + dy))) continue;
+                    double cost = way.cost + ground.mine(way.x, way.y, dx, dy);
+                    if (cost > RUN_TILES || gap(zombies, way.x + dx, way.y + dy) < cost / RUN_RATIO + 0.4) continue;
+                    open.add(new Way(way.x + dx, way.y + dy, cost, way));
+                }
+            }
+        }
+        return best;
+    }
+}

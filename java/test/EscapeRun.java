@@ -1,0 +1,116 @@
+package kinwastes;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Escape on drawn maps. A character is a square: # wall, . free, + shut door, w broken window, f low fence, N the body,
+ * z zombies. Things that stand between squares in the game take a square here.
+ */
+public final class EscapeRun {
+    private static int failed;
+
+    private record Drawn(String[] map) implements Escape.Ground {
+        char at(int x, int y) {
+            return y < 0 || y >= map.length || x < 0 || x >= map[y].length() ? '#' : map[y].charAt(x);
+        }
+
+        private double cost(int x, int y, int dx, int dy, double door, double window, double fence) {
+            char c = at(x + dx, y + dy);
+            if (c == '#') return Escape.NO;
+            boolean slant = dx != 0 && dy != 0;
+            if (slant && ("#+wf".indexOf(at(x + dx, y)) >= 0 || "#+wf".indexOf(at(x, y + dy)) >= 0 || "+wf".indexOf(c) >= 0
+                || "+wf".indexOf(at(x, y)) >= 0)) return Escape.NO;
+            return (slant ? 1.41 : 1) + (c == '+' ? door : c == 'w' ? window : c == 'f' ? fence : 0);
+        }
+
+        public double mine(int x, int y, int dx, int dy) {
+            return cost(x, y, dx, dy, 1.5, Escape.NO, 3);
+        }
+
+        public double theirs(int x, int y, int dx, int dy) {
+            return cost(x, y, dx, dy, 10, 3, 3);
+        }
+
+        public double worth(int x, int y) {
+            return 0;
+        }
+    }
+
+    private static Escape.Way run(String... map) {
+        Drawn d = new Drawn(map);
+        List<int[]> zombies = new ArrayList<>();
+        int bx = 0;
+        int by = 0;
+        for (int y = 0; y < map.length; y++) {
+            for (int x = 0; x < map[y].length(); x++) {
+                if (map[y].charAt(x) == 'z') zombies.add(new int[] {x, y});
+                if (map[y].charAt(x) == 'N') {
+                    bx = x;
+                    by = y;
+                }
+            }
+        }
+        return Escape.find(d, Escape.zombies(d, zombies), bx, by);
+    }
+
+    private static void check(String what, boolean ok, Escape.Way way) {
+        if (ok) return;
+        failed++;
+        System.out.println("  FAIL  " + what + ": " + (way == null ? "nowhere" : way.x() + "," + way.y() + " cost " + way.cost()));
+    }
+
+    public static void main(String[] args) {
+        Escape.Way way = run("....................", "z...N...............", "....................");
+        check("away from one in the open", way != null && way.x() > 10, way);
+        // Seen in game, 0.0.10: a crowd at the window of a room whose only other way out is a shut door
+        way = run(
+            "zzzz######.........",
+            "zzzz#....#.........",
+            "zzzzwN...+.........",
+            "zzzz#....#.........",
+            "zzzz######.........");
+        check("through a shut door", way != null && way.x() >= 9, way);
+        way = run(
+            "zzz#####",
+            "zzzwN..#",
+            "zzz#####");
+        check("no way out of a closed room", way == null || way.x() < 8, way);
+        way = run(
+            "#########",
+            "#zzz.N.z#",
+            "#########");
+        check("nowhere between two", way == null, way);
+        way = run(
+            "zz.......#..........",
+            "zz....N..f..........",
+            "zz.......#..........",
+            "##########..........");
+        check("over a fence", way != null && way.x() > 9, way);
+        way = run(
+            "...........",
+            ".#########.",
+            ".#zzzzzzz#.",
+            ".#########.",
+            "....N......");
+        check("those behind walls are no reason to run", way == null, way);
+        way = run(
+            "zzzzz......",
+            "#######+###",
+            "#......N..#",
+            "#.........#",
+            "#######.###",
+            "...........",
+            "...........");
+        check("out of the back, not towards them", way != null && way.y() > 3, way);
+        long began = System.nanoTime();
+        String[] wide = new String[70];
+        for (int y = 0; y < 70; y++) wide[y] = ".".repeat(70);
+        wide[35] = ".".repeat(35) + "N" + ".".repeat(34);
+        for (int y = 5; y < 60; y += 3) if (y != 35) wide[y] = "z" + wide[y].substring(1, 20) + "z" + wide[y].substring(21);
+        run(wide);
+        System.out.printf("  %s  ways out on drawn maps, a wide one in %.0f ms%n", failed == 0 ? "ok  " : "FAIL",
+            (System.nanoTime() - began) / 1e6);
+        System.exit(failed);
+    }
+}

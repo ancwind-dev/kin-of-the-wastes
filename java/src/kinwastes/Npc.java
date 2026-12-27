@@ -33,6 +33,8 @@ final class Npc {
     String attackResult = "none";
     long attacks;
     long landed;
+    /** Swings that met a zombie, hurt or not. */
+    long touched;
     long attackSince;
     long updates;
     long draws;

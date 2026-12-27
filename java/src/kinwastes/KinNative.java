@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 6;
+    public static final int API_VERSION = 7;
 
     private KinNative() {}
 
@@ -95,7 +95,7 @@ public final class KinNative {
         return Fight.arms(body);
     }
 
-    /** How many zombies are after the body; inSight: only those with nothing between. */
+    /** How many zombies are after the body, but for those behind a tall fence; inSight: only those it could get at. */
     public static double hunters(IsoPlayer body, double radius, boolean inSight) {
         return Senses.hunters(body, radius, inSight);
     }
@@ -142,12 +142,27 @@ public final class KinNative {
         return Bridge.hits(body);
     }
 
+    /** How many of its swings have met a zombie, shoves and harmless ones too. */
+    public static double touched(IsoPlayer body) {
+        return Bridge.touched(body);
+    }
+
+    /** What is left of a blow for a tired or aching body, 0 to 1. */
+    public static double force(IsoPlayer body) {
+        return Fight.force(body);
+    }
+
+    /** Is there a low fence between them? Blows pass over it. */
+    public static boolean overFence(IsoPlayer body, IsoZombie zombie) {
+        return Senses.overFence(body, zombie);
+    }
+
     /** Whether the body is updated, drawn, solid and mortal: one line for the log. */
     public static String describe(IsoPlayer body) {
         return Bridge.describe(body);
     }
 
-    /** The nearest zombie the body can see and get at (not behind a window), or null. */
+    /** The nearest zombie the body can see and get at (not behind a window or a tall fence), or null. */
     public static IsoZombie nearestZombie(IsoPlayer body, double radius) {
         return Senses.nearest(body, radius);
     }

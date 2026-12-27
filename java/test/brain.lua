@@ -206,6 +206,55 @@ bites, health = 1, 80
 tick(5)
 bites, health = 0, 100
 
+-- fences: one over a low fence is let come or left alone, blows that get to nobody are not repeated for ever
+npc.order, health = { kind = "hold" }, 100
+npc.ignoreUntil, npc.vainUntil = nil, nil
+zombie = newZombie(npc.body.x + 3, npc.body.y)
+zombie.fenced, zombie.tough, home = "low", true, npc.body.x
+local tired = 0
+for _ = 1, 300 do
+    tick(1)
+    if npc.body.aim then tired = tired + 1 end
+end
+assert(math.abs(npc.body.x - home) < 0.3, "does not climb over to it: " .. npc.body.x - home)
+assert(tired > 10 and tired < 200, "waits for it, but not all the time: " .. tired)
+zombie = nil
+tick(200)
+zombie = newZombie(npc.body.x + 1, npc.body.y)
+zombie.fenced, attacks, seen = "unseen", 0, K.Journal.problems
+tick(150)
+assert(attacks == K.Combat.MISSES and K.Journal.problems == seen + 1 and not npc.fighting, "stops hitting the fence: " .. attacks)
+zombie = nil
+tick(200)
+-- with aching arms three are too many
+crowd, zombie = 3, newZombie(npc.body.x + 4, npc.body.y)
+zombie.tough = true
+tick(3)
+assert(npc.state ~= "fleeing", "stands up to three: " .. npc.state)
+force = 0.2
+tick(3)
+assert(npc.state == "fleeing", "but not when it is worn out: " .. npc.state)
+force, crowd, zombie = nil, nil, nil
+tick(700)
+-- slipping off a tall fence is no reason to give up; too often is
+npc.body.x, npc.body.y, npc.body.said, slips = 12.5, 12.5, 0, 4
+Npc.go(npc, square(18, 12, 0))
+tick(400)
+assert(slips == 0 and npc.body.said == 0 and math.abs(npc.body.x - 18.5) < 1, "tries the fence again: " .. slips)
+slips = 100
+Npc.go(npc, square(12, 12, 0))
+tick(600)
+assert(npc.body.said == 1 and npc.order.kind == "hold", "but not for ever: " .. slips)
+slips = 0
+Npc.go(npc, square(12, 12, 0))
+tick(200)
+-- it learns like a player, and the player still does
+addXp(npc.body, "Blunt", 3)
+addXp(player, "Blunt", 3)
+assert(npc.body.xp.Blunt == 3 and gameXp == 1 and npc.learned >= 3, "gets the experience the game keeps from it")
+assert(npc.body.xp.Nimble > 10 and npc.body.xp.Nimble <= moves and xpUpdate.lastX == 1, "moving teaches too: " .. tostring(moves))
+fire("LevelPerk", npc.body, "Blunt", 1)
+
 -- wounds: the bleeding one first, with a torn shirt; then the scratch; the trousers stay on
 local parts, bag = npc.body.parts, npc.body.inventory
 parts[1].scratch, parts[2].bleeds, wraps = 5, 10, 0
@@ -328,7 +377,8 @@ table.insert(news, "ERROR from Java")
 tick(30)
 local story = files[K.Journal.file]
 for _, part in ipairs({ "order: go to 22,12,0", "not going all the way round", "climbed from", "window: trying to open it", "window: does not give in 15 s", "breaking free", "over a low fence", "running away: bleeding, health 60", "tearing up Base.Tshirt_DefaultTEXTURE_TINT", "bandaging Hand_L with Base.RippedSheets", "nothing left to bandage", "disturbed while", "wounded by the player", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
-    "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at" }) do
+    "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at",
+    "learned: Blunt is now 1", "it stays behind the fence", "met nothing", "slipped off the fence", "little strength left" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

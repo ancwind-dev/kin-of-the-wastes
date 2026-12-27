@@ -19,6 +19,7 @@ local Npc = {
     CHECK_MS = 3000,        -- after spawning: one line in the log on whether the body really works
     SETTLE_MS = 2000,       -- after a fight: wait at most this long for the arms to come down before walking
     MAX_FAILS = 2,          -- walks that ended short of the goal before looking for another way
+    MAX_SLIPS = 6,          -- slipping off tall fences does not count as such a walk, up to so many times
     STUCK_MS = 6000,        -- walking without moving
     ROUND_TILES = 40,       -- a way longer than this ...
     ROUND_TIMES = 3,        -- ... plus so many times the distance is no way: it leads round half the town
@@ -115,7 +116,7 @@ local function start(npc, action)
 end
 
 local function walk(npc, square)
-    npc.moved, npc.wayKnown = nil, nil
+    npc.moved, npc.wayKnown, npc.slipped = nil, nil, nil
     start(npc, ISWalkToTimedAction:new(npc.body, square))
 end
 
@@ -136,6 +137,7 @@ local function setOrder(npc, order)
     halt(npc)
     npc.order = order
     npc.fails = 0
+    npc.slips, npc.slipped = 0, nil
     npc.flights = 0
     npc.entry, npc.triedWindows, npc.windowsTried = nil, nil, nil
 end
@@ -246,9 +248,15 @@ local function calm(npc, now)
         npc.fails = result == "ready" and 0 or Npc.MAX_FAILS
     elseif npc.action then
         npc.action = nil
-        npc.fails = npc.fails + 1
-        K.note(npc, string.format("the walk ended %.1f tiles short of the goal (%d)",
-            distance(body, order.x + 0.5, order.y + 0.5), npc.fails))
+        if npc.slipped and npc.slips < Npc.MAX_SLIPS then
+            npc.slips = npc.slips + 1
+            K.note(npc, string.format("slipped off the fence, once more (%d)", npc.slips))
+        else
+            npc.fails = npc.fails + 1
+            K.note(npc, string.format("the walk ended %.1f tiles short of the goal (%d)",
+                distance(body, order.x + 0.5, order.y + 0.5), npc.fails))
+        end
+        npc.slipped = nil
     end
     if npc.fails >= Npc.MAX_FAILS or not square then
         if square and K.Windows.begin(npc) then return end
@@ -260,6 +268,37 @@ local function calm(npc, now)
     end
     setState(npc, "walking", "the goal is " .. string.format("%.1f tiles away", distance(body, order.x, order.y)))
     walk(npc, square)
+end
+
+-- The game gives experience to real players only (IsoGameCharacter.XP.AddXP); a body learns from the same deeds and as
+-- much. All of the game's Lua, and that of other mods, goes through this one function.
+local function teach()
+    if K.gameAddXp or not addXp then return end
+    K.gameAddXp = addXp
+    addXp = function(player, perk, amount)
+        if not (KinNative and instanceof(player, "IsoPlayer") and KinNative.isBody(player)) then
+            return K.gameAddXp(player, perk, amount)
+        end
+        player:getXp():AddXP(perk, amount, true, true, false)
+        for _, npc in ipairs(K.npcs) do
+            if npc.body == player then npc.learned = (npc.learned or 0) + amount end
+        end
+    end
+end
+
+-- Running, and moving with the weapon up, teach too, but the game tells its Lua only of steps the player takes
+local function practise(npc)
+    local x, y = npc.body:getX(), npc.body:getY()
+    local moved = npc.lastX and (x ~= npc.lastX or y ~= npc.lastY)
+    npc.lastX, npc.lastY = x, y
+    if not moved or K.noPractice or not (xpUpdate and xpUpdate.onPlayerMove) then return end
+    local lastX, lastY = xpUpdate.lastX, xpUpdate.lastY
+    local ok, err = pcall(xpUpdate.onPlayerMove, npc.body)
+    xpUpdate.lastX, xpUpdate.lastY = lastX, lastY
+    if not ok then
+        K.noPractice = true
+        K.log("ERROR no practice from moving: " .. tostring(err), npc)
+    end
 end
 
 -- What happened to the body since the last look
@@ -283,9 +322,11 @@ local function watch(npc, now)
     npc.health = npc.health and math.max(npc.health, health) or health
     if state:find("^climb") then
         npc.moved = nil
-        if not npc.climbFrom then npc.climbFrom = string.format("%.1f,%.1f", body:getX(), body:getY()) end
+        if not npc.climbFrom then npc.climbFrom = { x = body:getX(), y = body:getY(), wall = state == "climbwall" } end
     elseif npc.climbFrom then
-        K.note(npc, string.format("climbed from %s to %.1f,%.1f", npc.climbFrom, body:getX(), body:getY()))
+        local from = npc.climbFrom
+        K.note(npc, string.format("climbed from %.1f,%.1f to %.1f,%.1f", from.x, from.y, body:getX(), body:getY()))
+        npc.slipped = from.wall and distance(body, from.x, from.y) < 0.6
         npc.climbFrom = nil
     end
     if busy(npc) and npc.action.location then
@@ -331,6 +372,7 @@ local function think(npc, player, now)
         K.log(KinNative.describe(body), npc)
     end
     watch(npc, now)
+    practise(npc)
     if now >= npc.nextNotice then
         npc.nextNotice = now + Npc.NOTICE_MS
         KinNative.notice(body, Npc.NOTICE_TILES)
@@ -386,7 +428,13 @@ local function onTick()
 end
 
 Events.OnTick.Add(onTick)
+Events.LevelPerk.Add(function(character, perk, level)
+    for _, npc in ipairs(K.npcs) do
+        if npc.body == character then K.log("learned: " .. tostring(perk) .. " is now " .. tostring(level), npc) end
+    end
+end)
 Events.OnGameStart.Add(function()
     K.npcs = {}
+    teach()
     if KinNative then KinNative.reset() end
 end)

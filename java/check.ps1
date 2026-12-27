@@ -53,6 +53,12 @@ foreach ($j in $jobs) {
 }
 if ($failed) { throw "$failed run(s) failed, logs in $out" }
 
+Write-Host '== escape'
+& "$KinJdk\bin\javac.exe" --release 25 -encoding UTF-8 -proc:none -cp $jar -d $out (Join-Path $root 'test\EscapeRun.java')
+if ($LASTEXITCODE) { throw 'javac failed' }
+& "$KinJdk\bin\java.exe" -cp "$jar;$out" kinwastes.EscapeRun
+if ($LASTEXITCODE) { throw 'the escape test failed' }
+
 # The Lua brain against a fake world (java\test\world.lua), in the game's own Lua engine; it wants stdlib.lua from the game folder
 Write-Host '== brain'
 $lua = Join-Path $root '..\mod\42\media\lua\client\KinWastes'

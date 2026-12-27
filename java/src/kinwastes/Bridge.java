@@ -386,6 +386,11 @@ public final class Bridge {
         return n == null ? 0 : n.landed;
     }
 
+    static long touched(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? 0 : n.touched;
+    }
+
     /** Everything that decides whether the body can be seen and hurt, in one line. */
     static String describe(IsoPlayer body) {
         Npc n = BODIES.get(body);

@@ -36,3 +36,5 @@ getMouseYScaled
 getTextManager
 isKeyDown
 keyBinding
+addXp
+xpUpdate

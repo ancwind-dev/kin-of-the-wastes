@@ -2,10 +2,11 @@
 -- shoves a closer one, which hurts nobody. So distance is everything:
 --   ready     the weapon is up before the zombie arrives, and the zombie is let come;
 --   fighting  swing at one within reach; between swings step back, face to the enemy, if there are several;
---   closing in  only on one that does not come by itself;
+--   closing in  only on one that does not come by itself; never over a fence: that one is let come, or left alone;
 --   fleeing   too many of them, or badly hurt: run until nobody is after it any more;
 --   mending   bleeding, and those behind are far enough or all on the ground: a bandage first, then on (KinWastes/Mend);
 --   breaking free  held by one while running: shove it off, then run on.
+-- One behind a tall fence is no enemy at all: only spears and knives get through (KinNative.nearestZombie knows).
 -- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners and over
 -- fences too, and not too far from the player.
 
@@ -27,7 +28,11 @@ local C = {
     CHASE_MS = 5000,        -- a zombie not one step closer for this long cannot be reached ...
     IGNORE_MS = 8000,       -- ... and is left alone for a while
     FRUITLESS_MS = 15000,   -- fighting without hurting anything
+    MISSES = 3,             -- swings in a row that met nothing: something is between
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
+    WEAK = 0.3,             -- less than this left of a blow (tired, aching arms): one fewer is too many
+    AROUND_TILES = 6,       -- those after it this close count behind walls and windows too ...
+    AROUND = 6,             -- ... when there are so many
     HURT = 45,              -- health below which one is too many
     WORN = 70,              -- health below which three are, or one while it bleeds
     HUNT_TILES = 12,        -- those after the NPC count as far as this
@@ -66,7 +71,8 @@ end
 
 local function begin(npc, now, act)
     act.halt(npc)
-    npc.fighting = { since = now, hits = KinNative.hits(npc.body), swings = npc.swings, steps = 0, flights = 0 }
+    npc.fighting = { since = now, hits = KinNative.hits(npc.body), swings = npc.swings, steps = 0, flights = 0,
+        missed = 0, touched = KinNative.touched(npc.body), learned = npc.learned or 0 }
     K.note(npc, "zombies are close. " .. KinNative.threats(npc.body, K.Npc.FIGHT_TILES))
 end
 
@@ -95,9 +101,9 @@ function C.finish(npc, why, now, act)
     f.now = now
     stopStep(npc)
     KinNative.run(npc.body, false)
-    K.log(string.format("fight over (%s): %.1f s, %d swings asked, %d hits, %d steps back, %d flights, health %.0f", why,
-        (now - f.since) / 1000, npc.swings - f.swings, KinNative.hits(npc.body) - f.hits, f.steps, f.flights,
-        npc.body:getBodyDamage():getOverallBodyHealth()), npc)
+    K.log(string.format("fight over (%s): %.1f s, %d swings asked, %d hits, %d steps back, %d flights, health %.0f, force %.2f, learned %.1f",
+        why, (now - f.since) / 1000, npc.swings - f.swings, KinNative.hits(npc.body) - f.hits, f.steps, f.flights,
+        npc.body:getBodyDamage():getOverallBodyHealth(), KinNative.force(npc.body), (npc.learned or 0) - f.learned), npc)
     npc.fighting = nil
     npc.quarry = nil
     npc.noFlight = nil
@@ -166,9 +172,13 @@ local function await(npc, zombie, gap, now, act)
 end
 
 -- Why to run, or nil
-local function danger(health, standing, bleeding)
+local function danger(health, standing, bleeding, around, force)
+    if around >= C.AROUND then return string.format("%d of them around me", around) end
     if standing == 0 then return nil end
     if standing >= C.MANY then return string.format("%d of them", standing) end
+    if force < C.WEAK and standing >= C.MANY - 1 then
+        return string.format("%d of them and little strength left, %.2f", standing, force)
+    end
     if health < C.HURT then return string.format("health %.0f", health) end
     if bleeding then return string.format("bleeding, health %.0f", health) end
     if health < C.WORN and standing >= 3 then return string.format("%d of them and health %.0f", standing, health) end
@@ -303,7 +313,7 @@ local function flee(npc, now, act, why)
     return true
 end
 
--- One within reach, or nearly: swing, shove or step back
+-- One within reach, or nearly: swing, shove or step back. False: the blows do not get to it
 local function strike(npc, zombie, gap, now, act)
     local body, f = npc.body, npc.fighting
     local near = range(body)
@@ -315,7 +325,7 @@ local function strike(npc, zombie, gap, now, act)
     f.awaited = nil     -- a zombie shoved away is awaited anew, with the weapon still up
     if arms == "swinging" or arms == "stunned" then
         stopStep(npc)
-        return
+        return true
     end
     local crowd = KinNative.standing(body, C.CROWD_TILES) >= 2
     local ready = arms == "ready" and now - npc.aimSince >= C.AIM_MS and now >= npc.nextSwing
@@ -327,13 +337,18 @@ local function strike(npc, zombie, gap, now, act)
         if not tight or biting or waited or not stepBack(npc, now) then
             stopStep(npc)
             f.tightSince = nil
+            local touched = KinNative.touched(body)
+            if touched ~= f.touched then f.touched, f.missed = touched, 0 end
+            if f.missed >= C.MISSES and not biting then return false end
+            f.missed = f.missed + 1
             npc.nextSwing = now + C.SWING_MS
             npc.swings = npc.swings + 1
             KinNative.attack(body)
         end
-        return
+        return true
     end
     if tight or (crowd and arms == "recovering" and gap < C.KEEP_TILES) then stepBack(npc, now) else stopStep(npc) end
+    return true
 end
 
 -- Called every think. True: the fight has this moment, nothing else is to be done.
@@ -350,10 +365,12 @@ function C.think(npc, now, act)
     local health = body:getBodyDamage():getOverallBodyHealth()
     local standing = math.max(KinNative.standing(body, Npc.FIGHT_TILES), KinNative.hunters(body, C.HUNT_TILES, true))
     local bleeding = health < C.WORN and K.Mend.urgent(body)
-    local why = npc.fight and danger(health, standing, bleeding) or nil
+    local around = KinNative.hunters(body, C.AROUND_TILES, false)
+    local why = npc.fight and danger(health, standing, bleeding, around, KinNative.force(body)) or nil
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
     local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES
+    if npc.vainUntil and now < npc.vainUntil then radius = 0 end
     local zombie = npc.fight and KinNative.nearestZombie(body, radius) or nil
     if not zombie and why and not (npc.noFlight and now < npc.noFlight) then
         if not wayOut(npc) then
@@ -393,13 +410,21 @@ function C.think(npc, now, act)
     -- Only while the arms recover: two that just stand there would have it step to and fro for ever
     if gap <= C.reach(body) or (crowd and gap < C.KEEP_TILES and KinNative.arms(body) ~= "ready") then
         npc.quarry, f.idler = nil, nil
-        strike(npc, zombie, gap, now, act)
-        return true
+        if strike(npc, zombie, gap, now, act) then return true end
+        K.log(string.format("PROBLEM %d blows in a row met nothing, leaving it alone. %s", C.MISSES, Npc.snapshot(npc)), npc)
+        npc.vainUntil = now + C.IGNORE_MS
+        C.finish(npc, "my blows do not get to it", now, act)
+        return false
     end
     stopStep(npc)
     -- Several that come by themselves are awaited from afar: walking into them only helps them to get all around
     local coming = zombie:getTarget() == body and standing >= 2
     if (gap <= C.READY_TILES or coming) and not zombie:isOnFloor() and await(npc, zombie, gap, now, act) then return true end
+    if KinNative.overFence(body, zombie) then
+        npc.ignoreUntil = now + C.IGNORE_MS
+        C.finish(npc, "it stays behind the fence", now, act)
+        return false
+    end
     if chase(npc, zombie, gap, now, act) then return true end
     C.finish(npc, "out of reach", now, act)
     return false

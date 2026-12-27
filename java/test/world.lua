@@ -2,7 +2,7 @@
 now = 1000
 gameSpeed = 1
 handlers = { OnTick = {}, OnGameStart = {}, OnFillWorldObjectContextMenu = {}, OnMouseDown = {}, OnRightMouseDown = {},
-    OnKeyPressed = {} }
+    OnKeyPressed = {}, LevelPerk = {} }
 Events = {}
 for name, list in pairs(handlers) do Events[name] = { Add = function(f) table.insert(list, f) end } end
 function fire(name, ...) for _, f in ipairs(handlers[name]) do f(...) end end
@@ -177,7 +177,7 @@ function newBody(x, y, z)
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
         levels = {}, getPerkLevel = function(s, p) return s.levels[p] or 0 end, setPerkLevelDebug = function(s, p, l) s.levels[p] = l end,
-        getXp = function() return { setXPToLevel = function() end } end,
+        xp = {}, getXp = function(s) return { setXPToLevel = function() end, AddXP = function(_, p, n) s.xp[p] = (s.xp[p] or 0) + n end } end,
         getClimbingFailChanceInt = function(s) return 2 * ((s.levels.Fitness or 0) + (s.levels.Strength or 0)) end,
         getPathFindBehavior2 = function(s) return { getPathLength = function()
             local goal = current[s] and current[s].location
@@ -195,7 +195,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 6 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 7 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -234,12 +234,16 @@ KinNative = {
         if not zombie or zombie.down or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
+    force = function() return force or 1 end, touched = function() return touched end,
+    overFence = function() return zombie ~= nil and zombie.fenced == "low" end,
     attack = function(b)
         assert(b.aim, "swing without aiming")
         assert(b.facing == zombie, "swing without facing")
         b.armsUntil = now + 1000
         attacks = attacks + 1
         held = nil
+        if zombie.fenced == "unseen" then return end
+        touched = touched + 1
         if math.abs(zombie.x - b.x) < 0.61 then shoves = shoves + 1 return end
         if zombie.tough then return end
         zombie.hits = zombie.hits + 1
@@ -257,7 +261,10 @@ KinNative = {
     end,
     report = function() return "bodies=1 updates=5 avg" end, silentPatches = function() return "" end,
 }
-steps, attacks, shoves, fenceClimbs = 0, 0, 0, 0
+steps, attacks, shoves, fenceClimbs, touched = 0, 0, 0, 0, 0
+gameXp = 0
+function addXp() gameXp = gameXp + 1 end
+xpUpdate = { lastX = 1, lastY = 2, onPlayerMove = function(p) moves = (moves or 0) + 1 xpUpdate.lastX = p:getX() addXp(p, "Nimble", 1) end }
 function newZombie(x, y)
     return { x = x, y = y, hits = 0, isOnFloor = function(s) return s.down == true end, getTarget = function(s) return s.after end,
         getCurrentActionContextStateName = function(s) return s.state or "idle" end, getX = function(s) return s.x end, getY = function(s) return s.y end,
@@ -291,6 +298,9 @@ function tick(n)
                 a.ticks = (a.ticks or 1) - 1
                 if a.ticks <= 0 then current[b] = nil a:perform() end
             else
+            if (slips or 0) > 0 and not b.state then
+                slips, b.state, b.stateTicks, current[b] = slips - 1, "climbwall", 20, nil
+            end
             local dx, dy = a.location:getX() + 0.5 - b.x, a.location:getY() + 0.5 - b.y
             local d = math.sqrt(dx * dx + dy * dy)
             if (wall and (a.location:getX() >= 20) ~= (b.x >= 20)) or (blocked and a.location ~= allowed) or d < 0.2 then current[b] = nil
