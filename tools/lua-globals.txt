@@ -58,3 +58,4 @@ ISRestAction
 ISSitOnGround
 ISWorldObjectContextMenu
 getSleepingEvent
+BehaviorResult

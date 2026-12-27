@@ -10,13 +10,17 @@ import zombie.ai.states.SwipeStatePlayer;
 import zombie.audio.parameters.ParameterMeleeHitSurface;
 import zombie.characters.BodyDamage.BodyPartType;
 import zombie.characters.CharacterStat;
+import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
+import zombie.core.random.Rand;
 import zombie.core.skinnedmodel.animation.AnimationPlayer;
 import zombie.inventory.types.HandWeapon;
 import zombie.iso.IsoCell;
+import zombie.iso.IsoMovingObject;
 import zombie.iso.IsoWorld;
 import zombie.iso.Vector2;
+import zombie.iso.Vector3;
 import zombie.network.fields.hit.AttackVars;
 import zombie.network.fields.hit.HitInfo;
 import zombie.scripting.objects.MoodleType;
@@ -73,6 +77,67 @@ final class Fight {
         } finally {
             body.setDoShove(was);
         }
+    }
+
+    /** CombatManager.calculateHitData: what is looked for in front of the foot or the weapon, in this order, and how near. */
+    private static final String HEAD = "Bip01_Head";
+    private static final String HIPS = "Bip01_Spine";
+    private static final String[] LEGS = { "Bip01_L_Calf", "Bip01_R_Calf", "Bip01_L_Foot", "Bip01_R_Foot" };
+    private static final float[] LEGS_NEAR = { 0.13f, 0.13f, 0.23f, 0.23f };
+    private static final float BODY_NEAR = 0.28f;
+    private static final float FOOT_TILES = 0.3f;
+
+    /** CombatManager.DoSwingCollisionBoneCheck: along the way the body faces, as far as the foot or the weapon reaches. */
+    private static boolean meets(IsoPlayer body, IsoGameCharacter target, String bone, float near, float reach) {
+        Vector3 at = CombatManager.getBoneWorldPos(target, bone, new Vector3());
+        for (int i = 1; i <= 10; i++) {
+            double x = body.getX() + body.getForwardDirectionX() * reach * i / 10;
+            double y = body.getY() + body.getForwardDirectionY() * reach * i / 10;
+            if (Math.hypot(at.x - x, at.y - y) < near) return true;
+        }
+        return false;
+    }
+
+    private static String part(IsoPlayer body, IsoGameCharacter target, float reach) {
+        AnimationPlayer anim = target.getAnimationPlayer();
+        if (anim == null || !anim.isReady()) return "";
+        if (meets(body, target, HEAD, BODY_NEAR, reach)) return "head";
+        if (meets(body, target, HIPS, BODY_NEAR, reach)) return "body";
+        for (int i = 0; i < LEGS.length; i++) if (meets(body, target, LEGS[i], LEGS_NEAR[i], reach)) return "legs";
+        return "";
+    }
+
+    private static float floorReach(HandWeapon weapon, boolean foot) {
+        return foot || weapon == null ? FOOT_TILES : weapon.weaponLength + 0.5f;
+    }
+
+    static String partInFront(IsoPlayer body, IsoZombie zombie, boolean stomp) {
+        return part(body, zombie, floorReach(CombatManager.getInstance().getWeapon(body), stomp));
+    }
+
+    /** The answer a player would get. */
+    static CombatManager.HitData floorHit(Npc n, IsoPlayer body, HandWeapon weapon, IsoMovingObject target, CombatManager.HitData data) {
+        if (!(target instanceof IsoGameCharacter character)) return data;
+        String part = part(body, character, floorReach(weapon, body.isDoShove()));
+        n.part = part.isEmpty() ? "nothing" : part;
+        // For the head there is twice the blood; the first half is there already
+        if (part.equals("head")) CombatManager.getInstance().splash(target, weapon, body);
+        byte head = (byte) (part.equals("head") ? Rand.Next(0, 3) + 1 : 0);
+        return new CombatManager.HitData(head, part.equals("legs"), data.isIgnoreDamage(), data.isPiercedTargetDamageReduction(),
+            !part.isEmpty(), data.isMiss());
+    }
+
+    static double faceDown(IsoPlayer body, IsoZombie zombie, boolean hips) {
+        Vector3 at = CombatManager.getBoneWorldPos(zombie, hips ? HIPS : HEAD, new Vector3());
+        double gap = Math.hypot(at.x - body.getX(), at.y - body.getY());
+        if (gap > 0.05) body.faceLocationF(at.x, at.y);
+        return gap;
+    }
+
+    static double angleDown(IsoPlayer body, IsoZombie zombie, boolean hips) {
+        Vector3 at = CombatManager.getBoneWorldPos(zombie, hips ? HIPS : HEAD, new Vector3());
+        double angle = Math.atan2(at.y - body.getY(), at.x - body.getX());
+        return angle < 0 ? angle + 2 * Math.PI : angle;
     }
 
     /** SwipeStatePlayer.enter has run: a shove and a stomp have their sound from there, not from the animation. */
@@ -174,6 +239,7 @@ final class Fight {
             return;
         }
         Map<IsoZombie, Float> before = healthAround(body);
+        n.part = "";
         combat.attackCollisionCheck(body, weapon, state, type);
 
         StringBuilder out = new StringBuilder();
@@ -190,9 +256,10 @@ final class Fight {
             out.append(String.format(Locale.ROOT, " | %s health %.2f -> %.2f%s%s", Senses.id(z), was, z.getHealth(),
                 z.isDead() ? " DEAD" : hurt ? "" : " (no damage)", down ? " knocked down" : ""));
         }
-        if (!out.isEmpty()) n.touched++;
+        if (!out.isEmpty() && !n.part.equals("nothing")) n.touched++;
         if (!out.isEmpty() && body.isAimAtFloor() && !weapon.isRanged()) floorSound(body, weapon);
         n.note("swing " + n.attacks + ": " + weapon.getType() + ", " + type + (body.isCriticalHit() ? ", critical" : "")
+            + (n.part.isEmpty() ? "" : ", met: " + n.part)
             + (out.isEmpty() ? " | hit nothing" : out.toString()));
     }
 

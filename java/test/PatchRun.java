@@ -18,13 +18,15 @@ public final class PatchRun {
         "zombie.characters.IsoPlayer", "zombie.characters.IsoGameCharacter",
         "zombie.characters.component.AIComponent", "zombie.characters.component.CharacterInputComponent",
         "zombie.iso.fboRenderChunk.FBORenderCell", "zombie.ai.states.SwipeStatePlayer", "zombie.characters.IsoZombie",
-        "zombie.ai.states.OpenWindowState", "zombie.pathfind.nativeCode.PathfindNativeThread" };
+        "zombie.ai.states.OpenWindowState", "zombie.pathfind.nativeCode.PathfindNativeThread",
+        "zombie.CombatManager" };
     private static final Map<String, Integer> CALLS = Map.of(
         "zombie.characters.IsoPlayer", 4, "zombie.characters.IsoGameCharacter", 1,
         "zombie.characters.component.AIComponent", 1, "zombie.characters.component.CharacterInputComponent", 1,
         "zombie.iso.fboRenderChunk.FBORenderCell", 1, "zombie.ai.states.SwipeStatePlayer", 3,
         "zombie.characters.IsoZombie", 1, "zombie.ai.states.OpenWindowState", 2,
-        "zombie.pathfind.nativeCode.PathfindNativeThread", 1);
+        "zombie.pathfind.nativeCode.PathfindNativeThread", 1,
+        "zombie.CombatManager", 1);
     private static Instrumentation inst;
     static volatile int swapped;
 
@@ -99,6 +101,8 @@ public final class PatchRun {
         System.out.println("  ok    FBORenderCell.renderPlayer(int, IsoPlayer) is there");
         Class.forName("kinwastes.Bridge", false, loader).getMethod("findPathBuffer").invoke(null);
         System.out.println("  ok    PathfindNativeThread.pathBb is there");
+        Class.forName("kinwastes.Bridge", false, loader).getMethod("findAlarm").invoke(null);
+        System.out.println("  ok    Alarm.x and Alarm.y are there");
         System.out.println("  classes swapped for PZ_Optimization: " + swapped);
         System.exit(bad == 0 ? 0 : 1);
     }

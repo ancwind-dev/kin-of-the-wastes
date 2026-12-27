@@ -416,6 +416,7 @@ function L.fear(npc, now)
 end
 
 function feared(npc, square)
+    if K.Alarm.shunned(npc, square) then return true end
     for _, f in ipairs(npc.fears or {}) do
         local dx, dy = square:getX() - f.x, square:getY() - f.y
         if npc.lootNow < f.till and dx * dx + dy * dy < L.FEAR_TILES * L.FEAR_TILES then return true end
@@ -440,7 +441,7 @@ local function nextRoom(npc, house)
         -- Some "rooms" are a porch: nothing to get into (seen in game, 0.0.13)
         if not square or not square:getRoom() or not leashed(square) then return end
         if feared(npc, square) then
-            npc.shunned = "where I had to run from"
+            npc.shunned = K.Alarm.shunned(npc, square) and "where the alarm went off" or "where I had to run from"
             return
         end
         if KinNative.crowd(npc.body, square:getX(), square:getY(), L.CROWD_TILES) >= L.CROWD then

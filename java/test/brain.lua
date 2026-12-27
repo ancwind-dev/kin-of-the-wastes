@@ -147,6 +147,11 @@ zombie = newZombie(npc.body.x + 4, npc.body.y)
 attacks = 0
 tick(3)
 assert(npc.state == "fleeing" and npc.body.running and not npc.body.aim, "runs from five")
+assert(npc.body.sprints, "and sprints with one so close")
+halts, turns = 0, 0
+for _ = 1, 40 do if npc.state == "fleeing" then tick(1) end end
+assert(npc.body.sprints == false or npc.state ~= "fleeing", "but no longer than it has to")
+assert(turns > 0 and halts <= 1, "a new goal does not stop it: " .. turns .. " turns, " .. halts .. " stops")
 tick(200)
 assert(math.abs(npc.body.x - zombie.x) > 10 and not npc.body.running and attacks == 0, "until it is safe")
 -- those that are after it are seen from afar, and it runs until nobody is after it
@@ -283,6 +288,19 @@ end
 lying(1.1)
 tick(400)
 assert(zombie == nil and (hows.stomp or 0) >= 3 and not hows.weapon and not npc.body.step, "stomps: " .. tostring(hows.stomp))
+-- the head lies farther off than the hips: over the head first; one whose head is out of reach gets it on the body
+parts = {}
+lying(0.9, { head = 0.8 })
+tick(300)
+assert(zombie == nil and parts.head and not parts.body and not parts.legs, "stomps on the head")
+parts, barefoot = {}, true
+lying(0.9, { head = 0.9 })
+tick(300)
+assert(zombie == nil and hows.weapon and parts.head and not parts.legs, "and so does the weapon")
+parts, barefoot = {}, nil
+lying(0.9, { headless = true })
+tick(300)
+assert(zombie == nil and parts.body and not parts.legs, "else the body, not the legs")
 -- with another one close the weapon is quicker; without shoes the foot would suffer
 crowd = 2
 lying(1.1, { after = npc.body, speed = 0 })
@@ -807,6 +825,64 @@ for _, part in ipairs({ "drinking: thirst 0.18, 50% of my Base.WaterBottle", "dr
     "drank from the tap", "filled Base.WaterBottle", "thirst 0 -> 1 of 4", "hungry, and nothing I can eat", "resting: breath 0.40, there is a seat",
     "I have my breath back", "the ground will do", "too much pain to sleep", "asleep on goodBed, for 7.0 h", "slept enough", "a zombie is very close",
     "an order", "not out here: into that house", "feels: thirst" }) do
+    assert(story:find(part, 1, true), "the journal tells about: " .. part)
+end
+
+-- a house alarm: out of there, running, and not back for hours; told to stay it stays; a sleeper wakes
+K.npcs, live = {}, {}
+newHouse("H", 60, 300, { "kitchen", "bedroom" })
+player.x, player.y = 56, 302
+newContainer(square(61, 303, 0), "crate", {})
+newContainer(square(63, 303, 0), "crate", {})
+npc = Npc.spawn(square(62, 302, 0))
+tick(10)
+assert(npc.loot, "looks for things: " .. npc.state)
+ringing = "62,302"
+tick(12)
+assert(npc.order.hurry and npc.order.own and npc.state == "leaving the alarm" and npc.body.running, "leaves at once: " .. npc.state)
+npc.body.stats.THIRST = 0.3
+for _ = 1, 600 do if npc.order.hurry then tick(1) end end
+local dx, dy = npc.body.x - 62.5, npc.body.y - 302.5
+local away = math.sqrt(dx * dx + dy * dy)
+assert(away > 14 and not npc.body.running and npc.order.kind == "hold" and not npc.need, "far enough, and stands: " .. away)
+ringing = nil
+tick(400)
+assert(not npc.rings and square(npc.order.x or 0, npc.order.y or 0, 0).room == nil and not square(math.floor(npc.body.x), math.floor(npc.body.y), 0).room, "does not go back in")
+hours = hours + 7
+npc.lootAt = nil
+for _ = 1, 600 do if not npc.body:getCurrentSquare().room then tick(1) end end
+assert(npc.body:getCurrentSquare().room, "but does so hours later: " .. npc.state)
+K.npcs, live = {}, {}
+npc = Npc.spawn(square(62, 302, 0))
+Npc.hold(npc)
+ringing = "62,302"
+tick(60)
+assert(npc.order.strict and math.abs(npc.body.x - 62.5) < 0.1, "stays when told to")
+ringing = "200,302"
+tick(20)
+assert(not npc.rings, "one far off is no concern")
+ringing, npc.body.stats.FATIGUE = nil, 0.7
+npc.needAt = nil
+for _ = 1, 600 do if not npc.body.asleep then tick(1) end end
+assert(npc.body.asleep, "asleep: " .. npc.state)
+ringing = "62,302"
+tick(60)
+assert(not npc.body.asleep, "wakes when it rings")
+ringing = nil
+-- thirsty with one after it, not close: drinks all the same
+K.npcs, live = {}, {}
+npc = Npc.spawn(square(50, 302, 0))
+npc.noLoot = true
+npc.body.inventory:put(newDrink("WaterBottle", 0.8, "water"))
+npc.body.stats.THIRST = 0.3
+zombie = newZombie(npc.body.x + 10, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0
+tick(100)
+assert(npc.body.stats.THIRST < 0.12, "a mouthful is quick: " .. npc.state)
+zombie = nil
+story = files[K.Journal.file]
+for _, part in ipairs({ "a house alarm rings at 62,302", "my own idea: go to", "away from the alarm", "the alarm is silent", "I have an order", "waking up: a house alarm rings",
+    "sprinting, one is right behind me", "then the body" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

@@ -18,6 +18,12 @@ final class Npc {
 
     boolean aim;
     boolean run;
+    /** Sprint while running, as far as the game lets a player: Bridge.controls. */
+    boolean sprint;
+    /** It ran in the last update: it turns in its stride. */
+    boolean ran;
+    /** Why it does not run or sprint although it should, "" when it does: said once. */
+    String gait = "";
     /** The blow Lua has asked for, one of Fight.WEAPON, SHOVE and STOMP, or null. */
     String wantAttack;
     /** The player's option "attack prone zombies by itself" was off and is switched on for this update. */
@@ -43,6 +49,8 @@ final class Npc {
     /** Swings that met a zombie, hurt or not. */
     long touched;
     long attackSince;
+    /** What the last blow at one on the ground met. */
+    String part = "";
     long updates;
     long draws;
 

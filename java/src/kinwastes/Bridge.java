@@ -14,10 +14,12 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 import zombie.AttackType;
+import zombie.CombatManager;
 import zombie.ai.AIBrainPlayerControlVars;
 import zombie.ai.states.OpenWindowState;
 import zombie.ai.states.SwipeStatePlayer;
 import zombie.characters.IsoGameCharacter;
+import zombie.characters.IsoLivingCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.characters.SurvivorDesc;
@@ -27,6 +29,7 @@ import zombie.characters.component.CharacterInputComponent;
 import zombie.core.Core;
 import zombie.core.skinnedmodel.population.VoiceStyle;
 import zombie.core.skinnedmodel.population.VoiceStyles;
+import zombie.inventory.types.HandWeapon;
 import zombie.iso.IsoCamera;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoGridSquare;
@@ -34,6 +37,8 @@ import zombie.iso.IsoMovingObject;
 import zombie.iso.IsoWorld;
 import zombie.iso.fboRenderChunk.FBORenderCell;
 import zombie.iso.objects.IsoWindow;
+import zombie.pathfind.PathFindBehavior2;
+import zombie.scripting.objects.MoodleType;
 
 /**
  * Our NPC bodies: IsoPlayer objects the game updates by itself, plus what it takes to keep them from acting as "the
@@ -138,6 +143,12 @@ public final class Bridge {
         return f;
     }
 
+    /** For the build check: what is read of a house alarm. */
+    public static void findAlarm() throws ReflectiveOperationException {
+        Senses.findAlarm("x");
+        Senses.findAlarm("y");
+    }
+
     /** Draw our bodies with the game's own method for one player (it checks screen, light and cutaways itself). */
     public static void renderBodies(FBORenderCell renderer, int playerIndex) {
         if (BODIES.isEmpty() || renderFailed) return;
@@ -200,7 +211,11 @@ public final class Bridge {
         if (n == null) return;
         Hooks.controls++;
         AIBrainPlayerControlVars vars = ai.getHumanControlVars();
-        boolean moving = body.hasPath() && body.getPathFindBehavior2().shouldBeMoving();
+        PathFindBehavior2 way = body.getPathFindBehavior2();
+        boolean moving = body.hasPath() && way.shouldBeMoving();
+        // Told to go elsewhere the game turns the body on the spot first; a player who runs turns in the stride
+        if (n.run && n.ran && !n.aim && !moving && body.hasPath() && !way.stopping) moving = true;
+        n.ran = n.run && moving;
         vars.aiming = n.aim;
         boolean stepping = n.stepping && n.aim && !moving && !Fight.swinging(body);
         vars.justMoved = moving || stepping;
@@ -208,6 +223,7 @@ public final class Bridge {
         vars.strafeY = 0;
         if (stepping) Fight.step(n, body, vars);
         vars.running = n.run && moving && !n.aim;
+        if (vars.running) gait(n, body, vars);
         if (n.wantAttack != null) {
             String how = n.wantAttack;
             n.wantAttack = null;
@@ -216,6 +232,36 @@ public final class Bridge {
         Fight.watch(n, body);
         // The game clears initiateAttack from these vars every update; a started attack has to survive until its state takes over.
         vars.initiateAttack = body.isAttackStarted();
+    }
+
+    /** Running or sprinting, as a player with Shift or Alt: the game has cleared both flags earlier in this update. */
+    private static void gait(Npc n, IsoPlayer body, AIBrainPlayerControlVars vars) {
+        String held = "";
+        if (body.getMoodles().getMoodleLevel(MoodleType.ENDURANCE) >= 3) held = "out of breath, I can only walk";
+        else if (n.sprint && !body.canSprint()) held = "I cannot sprint, too little breath or something heavy in my hands: I run";
+        // A player who sprints through trees falls
+        else if (n.sprint && body.isInTrees()) held = "trees: I run and do not sprint";
+        if (n.sprint && held.isEmpty()) {
+            body.setSprinting(true);
+            vars.running = false;
+        }
+        if (held.equals(n.gait)) return;
+        n.gait = held;
+        if (!held.isEmpty()) n.note(held);
+    }
+
+    /** What a blow at one on the ground meets; everybody else's is left as it is. */
+    public static CombatManager.HitData floorHit(IsoLivingCharacter owner, HandWeapon weapon, IsoMovingObject target,
+            CombatManager.HitData data) {
+        Npc n = npcOf(owner);
+        if (n == null || !owner.isAimAtFloor() || weapon == null || weapon.isRanged()) return data;
+        Hooks.floor++;
+        try {
+            return Fight.floorHit(n, (IsoPlayer) owner, weapon, target, data);
+        } catch (Throwable t) {
+            Log.error("no telling what the blow meets", t);
+            return data;
+        }
     }
 
     /** A swing has just begun. */
@@ -386,7 +432,16 @@ public final class Bridge {
         Npc n = BODIES.get(body);
         if (n == null) return;
         n.run = on;
+        if (!on) {
+            n.sprint = false;
+            n.gait = "";
+        }
         body.setPathfindRunning(on);
+    }
+
+    static void sprint(IsoPlayer body, boolean on) {
+        Npc n = BODIES.get(body);
+        if (n != null) n.sprint = on;
     }
 
     static void attack(IsoPlayer body, String how) {

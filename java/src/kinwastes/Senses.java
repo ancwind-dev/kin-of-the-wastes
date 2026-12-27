@@ -1,15 +1,19 @@
 package kinwastes;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import zombie.AmbientStreamManager;
 import zombie.GameTime;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.characters.Stats;
 import zombie.inventory.types.HandWeapon;
+import zombie.iso.Alarm;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoDirections;
 import zombie.iso.IsoGridSquare;
@@ -54,6 +58,13 @@ final class Senses {
     private static final int MAP_TILES = 9;
     private static final long MAP_MS = 60000;
     private static final double MAP_GAP = 8;
+    /** A corner this close is as good as reached: run for the stretch behind it, at most so long, without a stop. */
+    private static final double CORNER_TILES = 4;
+    private static final double STRETCH_TILES = 10;
+
+    private static Field alarmX;
+    private static Field alarmY;
+    private static boolean alarmFailed;
 
     private Senses() {}
 
@@ -359,14 +370,59 @@ final class Senses {
             n.fenceDir = direction(over.x() - last.x(), over.y() - last.y());
             return ground.at(over.x(), over.y());
         }
-        Escape.Way after = null;
-        for (Escape.Way way = last; way.from() != null; way = way.from()) {
-            if (way.cost() < 3 || free(cell, body, way.x() + 0.5, way.y() + 0.5)) {
-                return after != null && door(ground, after) ? ground.at(after.x(), after.y()) : ground.at(way.x(), way.y());
+        List<Escape.Way> steps = new ArrayList<>();
+        for (Escape.Way way = last; way.from() != null; way = way.from()) steps.add(way);
+        if (steps.isEmpty()) return ground.at(last.x(), last.y());
+        Collections.reverse(steps);
+        int at = steps.size() - 1;
+        while (at > 0 && steps.get(at).cost() >= 3 && !free(cell, body, steps.get(at).x() + 0.5, steps.get(at).y() + 0.5)) at--;
+        if (at + 1 < steps.size() && door(ground, steps.get(at + 1))) at++;
+        // One that waits for the next stretch until it stands at the corner has to stop there (seen in game, 0.0.17)
+        Escape.Way corner = steps.get(at);
+        if (Math.hypot(corner.x() + 0.5 - body.getX(), corner.y() + 0.5 - body.getY()) < CORNER_TILES) {
+            for (int i = steps.size() - 1; i > at; i--) {
+                Escape.Way way = steps.get(i);
+                if (way.cost() - corner.cost() > STRETCH_TILES
+                    || !free(cell, corner.x() + 0.5, corner.y() + 0.5, start.getZ(), way.x() + 0.5, way.y() + 0.5)) continue;
+                at = i;
+                break;
             }
-            after = way;
         }
-        return ground.at(last.x(), last.y());
+        return ground.at(steps.get(at).x(), steps.get(at).y());
+    }
+
+    /** The house alarm that rings closest to the body, as "x,y", or "". */
+    static String alarm(IsoPlayer body) {
+        if (alarmFailed || !(AmbientStreamManager.instance instanceof AmbientStreamManager sounds)) return "";
+        try {
+            String best = "";
+            double least = Double.MAX_VALUE;
+            for (Alarm alarm : sounds.alarmList) {
+                if (alarm.finished) continue;
+                if (alarmX == null) {
+                    alarmY = findAlarm("y");
+                    alarmX = findAlarm("x");
+                }
+                int x = alarmX.getInt(alarm);
+                int y = alarmY.getInt(alarm);
+                double d = Math.hypot(x - body.getX(), y - body.getY());
+                if (d >= least) continue;
+                least = d;
+                best = x + "," + y;
+            }
+            return best;
+        } catch (Throwable t) {
+            alarmFailed = true;
+            Log.error("house alarms are not heard", t);
+            return "";
+        }
+    }
+
+    /** Not public in the game; the build check looks them up too. */
+    static Field findAlarm(String name) throws NoSuchFieldException {
+        Field f = Alarm.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
     }
 
     /** Where a zombie is; one that climbs is on the other side already. */
@@ -507,14 +563,17 @@ final class Senses {
 
     /** Can the body walk there in a straight line? */
     private static boolean free(IsoCell cell, IsoPlayer body, double x, double y) {
-        int z = (int) Math.floor(body.getZ());
+        return free(cell, body.getX(), body.getY(), (int) Math.floor(body.getZ()), x, y);
+    }
+
+    private static boolean free(IsoCell cell, double fromX, double fromY, int z, double x, double y) {
         IsoGridSquare end = cell.getGridSquare((int) Math.floor(x), (int) Math.floor(y), z);
         if (end == null || !end.isFree(false)) return false;
-        LosUtil.TestResults r = LosUtil.lineClear(cell, (int) Math.floor(body.getX()), (int) Math.floor(body.getY()), z,
+        LosUtil.TestResults r = LosUtil.lineClear(cell, (int) Math.floor(fromX), (int) Math.floor(fromY), z,
             end.getX(), end.getY(), z, false);
         // True: something is in the way
         return r == LosUtil.TestResults.Clear
-            && !PolygonalMap2.instance.lineClearCollide(body.getX(), body.getY(), (float) x, (float) y, z);
+            && !PolygonalMap2.instance.lineClearCollide((float) fromX, (float) fromY, (float) x, (float) y, z);
     }
 
     private static boolean isDown(IsoZombie z) {

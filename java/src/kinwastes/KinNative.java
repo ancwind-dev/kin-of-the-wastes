@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 11;
+    public static final int API_VERSION = 12;
 
     private KinNative() {}
 
@@ -78,6 +78,11 @@ public final class KinNative {
     /** Run instead of walk along the path. */
     public static void run(IsoPlayer body, boolean on) {
         Bridge.run(body, on);
+    }
+
+    /** While running: sprint, whenever a player could. Over when the run is. */
+    public static void sprint(IsoPlayer body, boolean on) {
+        Bridge.sprint(body, on);
     }
 
     /** Step towards an angle of the world (radians, 0 is east) while aiming, still facing the enemy; below 0: stand. */
@@ -174,6 +179,26 @@ public final class KinNative {
     /** How far the foot is from the nearest one on the ground in front, as the game measures it, or -1. Stomp below 0.6. */
     public static double stompGap(IsoPlayer body) {
         return Fight.stompGap(body);
+    }
+
+    /** Turn the body to the head of one on the ground, or to its hips; how far that is. */
+    public static double faceDown(IsoPlayer body, IsoZombie zombie, boolean hips) {
+        return Fight.faceDown(body, zombie, hips);
+    }
+
+    /** The direction (radians, 0 is east) in which the head of one on the ground is, or its hips. */
+    public static double angleDown(IsoPlayer body, IsoZombie zombie, boolean hips) {
+        return Fight.angleDown(body, zombie, hips);
+    }
+
+    /** What a blow would meet now: "head", "body", "legs", or "" for nothing. */
+    public static String partInFront(IsoPlayer body, IsoZombie zombie, boolean stomp) {
+        return Fight.partInFront(body, zombie, stomp);
+    }
+
+    /** The house alarm that rings closest to the body, as "x,y", or "". */
+    public static String alarm(IsoPlayer body) {
+        return Senses.alarm(body);
     }
 
     public static String attackResult(IsoPlayer body) {

@@ -72,8 +72,10 @@ end
 
 function N.describe(npc)
     local s = feel(npc.body)
+    local why = ""
+    for _, line in pairs(npc.needTold or {}) do why = why .. "; " .. line end
     return string.format("thirst %.2f, hunger %.2f, tiredness %.2f, breath %.2f%s", s.thirst, s.hunger, s.fatigue, s.breath,
-        npc.body:isAsleep() and ", asleep" or "")
+        npc.body:isAsleep() and ", asleep" or "") .. why
 end
 
 -- Every new moodle is written down, as the player at the screen would see it
@@ -339,7 +341,17 @@ local function planSleep(npc, now, s, why)
         why = why .. (bed and ", there is a bed" or ", no bed here") }
 end
 
+-- A mouthful out of the hand takes seconds: for that nobody has to be far away, only not close (seen in game, 0.0.17:
+-- thirsty for a quarter of an hour because of one at 13 tiles)
+local function quick(body, job)
+    return (job.kind == "drink" or job.kind == "eat") and not job.place
+        and KinNative.standing(body, L.NEAR_TILES) == 0 and KinNative.hunters(body, L.NEAR_TILES, false) == 0
+end
+
 local function plan(npc, now, s)
+    if level(N.THIRST, s.thirst) == 0 then tell(npc, "thirst", nil) end
+    if level(N.HUNGER, s.hunger) == 0 then tell(npc, "hunger", nil) end
+    if not sleepy(s) then tell(npc, "sleep", nil) end
     if level(N.THIRST, s.thirst) > 0 then
         local job = planDrink(npc, now, s)
         tell(npc, "thirst", not job and "thirsty, and nothing to drink here" or nil)
@@ -583,6 +595,7 @@ local function alarm(npc)
     local body, job = npc.body, npc.need
     if npc.order.kind == "go" then return "an order" end
     if not job then return "there is something else to do" end
+    if npc.rings then return "a house alarm rings" end
     if body:isAsleep() then
         if KinNative.standing(body, N.WAKE_TILES) > 0 then return "a zombie is very close" end
         local health = body:getBodyDamage():getOverallBodyHealth()
@@ -651,7 +664,8 @@ function N.guard(npc, now, act)
         return true
     end
     if act.busy(npc) and npc.action == job.action then return true end
-    if K.Mend.think(npc, now, act, false) then return true end
+    -- A dirty bandage can wait until it has rested; in 0.0.17 it got up for every one
+    if K.Mend.urgent(body) and K.Mend.think(npc, now, act, false) then return true end
     job.down = job.down or now
     local s = feel(body)
     watch(npc, s)
@@ -686,7 +700,7 @@ end
 function N.think(npc, now, act)
     local body, order = npc.body, npc.order
     if npc.need then
-        if L.safe(body) then return work(npc, now, act) end
+        if L.safe(body) or quick(body, npc.need) then return work(npc, now, act) end
         K.note(npc, npc.need.state .. " has to wait, somebody is close. " .. KinNative.threats(body, K.Npc.NOTICE_TILES))
         drop(npc)
         return false
@@ -700,9 +714,10 @@ function N.think(npc, now, act)
     if order.kind == "go" and not (order.own and urgent) then return false end
     if npc.aside or npc.entry or ((npc.loot or npc.gear) and not urgent) then return false end
     npc.needAt = now + N.LOOK_MS
-    if not L.safe(body) then return false end
+    local safe = L.safe(body)
+    if not safe and not urgent then return false end
     local job = plan(npc, now, s)
-    if not job then return false end
+    if not job or not (safe or quick(body, job)) then return false end
     npc.heading = nil
     L.drop(npc)
     if job.kind == "shelter" then

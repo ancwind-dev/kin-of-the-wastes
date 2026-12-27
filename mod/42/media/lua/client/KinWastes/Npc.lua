@@ -1,6 +1,6 @@
 -- One NPC: its body, its order ("hold" or "go") and the reflex to deal with zombies that come close
 -- (KinWastes/Combat). Wounds come right after that (KinWastes/Mend), then hunger, thirst and sleep (KinWastes/Needs),
--- and with no order it looks for things (KinWastes/Loot).
+-- and with no order it looks for things (KinWastes/Loot). A house alarm drives it away (KinWastes/Alarm).
 -- Every decision is written to the journal together with its reason (KinWastes/Journal).
 -- Not saved: an NPC is gone after the game is closed (docs/PLAN.md, stage 0).
 
@@ -11,6 +11,7 @@ require "KinWastes/Mend"
 require "KinWastes/Gear"
 require "KinWastes/Loot"
 require "KinWastes/Needs"
+require "KinWastes/Alarm"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
 
@@ -154,6 +155,16 @@ end
 local function walk(npc, square)
     npc.moved, npc.wayKnown, npc.slipped = nil, nil, nil
     npc.walkAt = clock
+    -- On its way already: only the goal changes. A new walk would stop the body until the game has found the way, and
+    -- a flight was nothing but such stops (seen in game, 0.0.17)
+    local walking = npc.action
+    if walking and walking.location and walking.result == BehaviorResult.Working and busy(npc) then
+        if walking.location ~= square then
+            walking.location = square
+            npc.body:getPathFindBehavior2():pathToLocation(square:getX(), square:getY(), square:getZ())
+        end
+        return
+    end
     start(npc, Walk:new(npc.body, square))
 end
 
@@ -172,6 +183,7 @@ end
 
 local function setOrder(npc, order)
     halt(npc)
+    if npc.order.hurry then KinNative.run(npc.body, false) end
     npc.order = order
     npc.fails = 0
     npc.slips, npc.slipped = 0, nil
@@ -384,8 +396,9 @@ local function calm(npc, now)
             .. (body:getClimbingFailChanceInt() < 1 and ", and too weak for tall fences" or ""), npc)
         return
     end
-    setState(npc, "walking", "the goal is " .. string.format("%.1f tiles away", distance(body, order.x, order.y)))
+    setState(npc, order.hurry and "leaving the alarm" or "walking", "the goal is " .. string.format("%.1f tiles away", distance(body, order.x, order.y)))
     walk(npc, square)
+    if order.hurry then KinNative.run(body, K.Alarm.hurries(npc)) end
 end
 
 -- The game gives experience to real players only (IsoGameCharacter.XP.AddXP); a body learns from the same deeds and as
@@ -499,6 +512,7 @@ local function think(npc, player, now)
     end
     -- Half through a window nothing else can be done
     if npc.bodyState:find("^climb") then return end
+    K.Alarm.listen(npc, now)
     -- Asleep, sitting or getting up: first onto the feet
     if K.Needs.guard(npc, now, act) then return end
     if K.Combat.think(npc, now, act) then return end
@@ -508,9 +522,13 @@ local function think(npc, player, now)
         setOrder(npc, { kind = "hold" })
         K.log("gave up: too dangerous there", npc)
     end
+    if npc.rings and not K.Mend.urgent(body) then K.Alarm.think(npc, now, act) end
     if K.Mend.think(npc, now, act, false) then return end
-    if K.Needs.think(npc, now, act) then return end
-    if K.Loot.think(npc, now, act) then return end
+    -- With an alarm in the ears nobody sits down to eat or goes through cupboards
+    if not npc.rings and not npc.order.hurry then
+        if K.Needs.think(npc, now, act) then return end
+        if K.Loot.think(npc, now, act) then return end
+    end
     calm(npc, now)
 end
 

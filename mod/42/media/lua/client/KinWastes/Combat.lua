@@ -4,7 +4,7 @@
 --   fighting  swing at one within reach; between swings step back, face to the enemy, if there are several;
 --   closing in  only on one that does not come by itself; never over a fence: that one is let come, or left alone;
 --             never into a group either: those are let be until they come;
---   fleeing   too many of them, or badly hurt: run until nobody is after it any more;
+--   fleeing   too many of them, or badly hurt: run until nobody is after it any more, and sprint while one is close;
 --   mending   bleeding, and those behind are far enough or all on the ground: a bandage first, then on (KinWastes/Mend);
 --   breaking free  held by one while running: shove it off, then run on.
 -- One behind a tall fence is no enemy at all: only spears and knives get through (KinNative.nearestZombie knows).
@@ -24,7 +24,11 @@ local C = {
     TIGHT = 0.12,           -- closer than the weapon's shortest range plus this: no room to swing
     SHOVE_MS = 900,         -- without room this long: shove after all
     STOMP_TILES = 0.55,     -- the foot meets one on the ground from this close (the game: 0.6) ...
-    CLOSER_MS = 1500,       -- ... stepping up to it takes no longer, or there is something between
+    CLOSER_MS = 1500,       -- ... stepping up to its head takes no longer, or there is something between: then its body
+    HURRY_MS = 700,         -- the same with others close
+    SPRINT_TILES = 5,       -- on the run with one this close: sprint ...
+    SPRINT_FAR = 8,         -- ... until nobody is closer than this
+    SPRINT_BREATH = 0.6,    -- not with less breath than this; the game itself allows it down to a half
     SHOVE_TILES = 1,        -- the arms reach this far without a weapon
     CROWD_TILES = 3,        -- zombies this close count as "several at once"
     KEEP_TILES = 2.2,       -- against several: step back while the next one is closer than this
@@ -43,8 +47,9 @@ local C = {
     FEW = 2,                -- so many that are still after it are no reason to run on ...
     LEAD_MS = 3000,         -- ... after so long a run ...
     LEAD_TILES = 8,         -- ... with nobody on its feet closer than this
-    TURN_TILES = 2,         -- this close to the end of a straight stretch the next one is looked for, without a stop
-    TURN_MS = 300,          -- not more often than this
+    TURN_TILES = 3.5,       -- this close to the end of a straight stretch the next one is looked for, without a stop
+    TURN_MS = 300,          -- not more often than this ...
+    SAME_MS = 1000,         -- ... or than this, when there was nothing new
     LOST_MS = 3000,         -- in a place none of them comes to for so long the flight is over
     LINGER = 1,             -- a fight goes on until they are so much farther than where it begins
     HURT = 45,              -- health below which one is too many
@@ -253,6 +258,7 @@ local function runAway(npc, now, act)
         if not window or KinNative.climb(body) ~= "window" then return false end
         act.halt(npc)
         KinNative.run(body, false)
+        f.sprinting = nil
         K.log("out of the window to " .. square:getX() .. "," .. square:getY(), npc)
         K.Windows.flee(npc, window, here, square)
         f.exit = true
@@ -265,7 +271,7 @@ local function runAway(npc, now, act)
         climbing(npc, now)
         return true
     end
-    f.nextRun, f.stood, f.turnAt = now + C.RERUN_MS, nil, now + C.TURN_MS
+    f.nextRun, f.stood, f.turnAt = now + C.RERUN_MS, nil, now + (f.goal == square and C.SAME_MS or C.TURN_MS)
     -- Still the same place: do not stop for it
     if f.goal ~= square or not act.busy(npc) then act.walk(npc, square) end
     f.goal = square
@@ -273,7 +279,20 @@ local function runAway(npc, now, act)
     return true
 end
 
+-- Run, or sprint as a player does with one at the heels, and catch breath again as soon as there is room
+local function pace(npc)
+    local body, f = npc.body, npc.fighting
+    local breath = body:getStats():get(CharacterStat.ENDURANCE)
+    local close = KinNative.around(body, f.sprinting and C.SPRINT_FAR or C.SPRINT_TILES) > 0
+    local on = close and (f.sprinting or breath > C.SPRINT_BREATH) and breath > 0.5
+    if on == (f.sprinting or false) then return end
+    f.sprinting = on
+    KinNative.sprint(body, on)
+    K.note(npc, string.format(on and "sprinting, one is right behind me, breath %.2f" or "%.2f breath left: running, no sprint", breath))
+end
+
 local function stopRunning(npc, act)
+    npc.fighting.sprinting = nil
     if npc.fighting.exit then npc.fighting.exit, npc.entry = nil, nil end
     npc.fighting.fleeing, npc.fighting.breaking, npc.fighting.climb, npc.fighting.goal = nil, nil, nil, nil
     KinNative.safe(npc.body)
@@ -340,7 +359,11 @@ local function flee(npc, now, act, why)
     end
     if breakFree(npc, now, act) then return true end
     if leaving(npc, now, act) then return true end
-    if npc.state == "mending" then act.setState(npc, "fleeing", "on again") end
+    if npc.state == "mending" then
+        f.sprinting = nil
+        act.setState(npc, "fleeing", "on again")
+    end
+    pace(npc)
     local spent = now - f.fleeing
     if KinNative.standing(body, C.SAFE_TILES) == 0 and KinNative.hunters(body, C.LOST_TILES, false) == 0
             or spent > C.FLEE_MS then
@@ -416,32 +439,53 @@ local function foot(body, crowd)
     return "nobody else is close, that spares the weapon"
 end
 
--- Up to the one on the ground, then the foot. False: see blow()
-local function stomp(npc, zombie, why, now, ready)
+-- The face towards the enemy: towards the head of one on the ground, or its body when the head is out of reach
+local function face(npc, zombie)
+    local d = npc.fighting.down
+    if zombie:isOnFloor() then KinNative.faceDown(npc.body, zombie, d ~= nil and d.zombie == zombie and d.stage > 1)
+    else npc.body:faceThisObject(zombie) end
+end
+
+-- One on the ground: over its head, where a blow counts three times, then the foot (why) or the weapon. The blow meets
+-- what is in front of the body, as a player's does. Its head cannot be got at: the body; not that either: whatever is
+-- there. False: see blow()
+local function finishOff(npc, zombie, why, now, ready, crowd)
     local body, f = npc.body, npc.fighting
-    if f.footWhy ~= why then
+    if why and f.footWhy ~= why then
         f.footWhy = why
         K.note(npc, "with the foot: " .. why)
     end
-    if not ready then
+    local stomps, d = why and true or false, f.down
+    if not d or d.zombie ~= zombie or d.stomps ~= stomps then
+        d = { zombie = zombie, stomps = stomps, stage = 1, at = now, seen = now }
+        f.down = d
+    end
+    -- The time of the blows themselves does not count
+    if now - d.seen > 300 then d.at = now end
+    d.seen = now
+    face(npc, zombie)
+    local part, gap = KinNative.partInFront(body, zombie, stomps), stomps and KinNative.stompGap(body) or 0
+    if (part == "head" or (d.stage > 1 and part == "body") or d.stage > 2) and gap >= 0 and gap < C.STOMP_TILES then
+        d.at = now
+        if ready then return blow(npc, now, stomps and "stomp" or "weapon") end
         stopStep(npc)
         return true
     end
-    local gap = KinNative.stompGap(body)
-    if gap >= 0 and gap < C.STOMP_TILES then
-        f.closer = nil
-        return blow(npc, now, "stomp")
-    end
-    if f.closer ~= zombie then f.closer, f.closerAt = zombie, now end
-    if now - f.closerAt > C.CLOSER_MS then
+    if now - d.at > (crowd and C.HURRY_MS or C.CLOSER_MS) then
         stopStep(npc)
-        f.noFoot = zombie
-        K.note(npc, string.format("my foot does not get to it (%.2f), then with the weapon", gap))
+        d.stage, d.at = d.stage + 1, now
+        local front = part == "" and "nothing" or part
+        if d.stage == 2 then
+            K.note(npc, "I do not get to its head (in front of me: " .. front .. "), then the body")
+        elseif stomps then
+            f.noFoot = zombie
+            K.note(npc, string.format("my foot does not get to it (%.2f, in front of me: %s), then with the weapon", gap, front))
+        else
+            K.note(npc, "nor to its body (in front of me: " .. front .. "), then whatever is there")
+        end
         return true
     end
-    local dx, dy = zombie:getX() - body:getX(), zombie:getY() - body:getY()
-    local angle = math.atan2(dy, dx)
-    if angle < 0 then angle = angle + 2 * math.pi end
+    local angle = KinNative.angleDown(body, zombie, d.stage > 1)
     if f.stepping and not f.closing then stopStep(npc) end
     if not f.stepping then
         f.stepping, f.stepX, f.stepY, f.stepAngle, f.closing = now, body:getX(), body:getY(), angle, true
@@ -457,7 +501,7 @@ local function strike(npc, zombie, gap, now, act)
     act.setState(npc, "fighting", string.format("within reach, %.1f tiles", gap))
     act.halt(npc)
     act.setAim(npc, true, now)
-    body:faceThisObject(zombie)
+    face(npc, zombie)
     local arms = KinNative.arms(body)
     f.awaited = nil     -- a zombie shoved away is awaited anew, with the weapon still up
     if arms == "swinging" or arms == "stunned" then
@@ -466,15 +510,16 @@ local function strike(npc, zombie, gap, now, act)
     end
     local crowd = KinNative.standing(body, C.CROWD_TILES) >= 2
     local ready = arms == "ready" and now - npc.aimSince >= C.AIM_MS and now >= npc.nextSwing
-    local why = zombie:isOnFloor() and f.noFoot ~= zombie and foot(body, crowd)
-    if why then return stomp(npc, zombie, why, now, ready) end
-    local tight = gap < near and not zombie:isOnFloor()
+    if zombie:isOnFloor() then
+        return finishOff(npc, zombie, f.noFoot ~= zombie and foot(body, crowd) or nil, now, ready, crowd)
+    end
+    local tight = gap < near
     if not tight then f.tightSince = nil elseif not f.tightSince then f.tightSince = now end
     if ready and gap <= C.reach(body) then
         local biting = tostring(zombie:getCurrentActionContextStateName()) == "attack"
         local waited = f.tightSince and now - f.tightSince >= C.SHOVE_MS
         -- A blow of weak arms does next to nothing, but a shove may throw it down, under the foot
-        if not zombie:isOnFloor() and gap <= C.SHOVE_TILES and KinNative.force(body) < C.WEAK then
+        if gap <= C.SHOVE_TILES and KinNative.force(body) < C.WEAK then
             return blow(npc, now, "shove", biting)
         end
         if not tight or biting or waited or not stepBack(npc, now) then return blow(npc, now, "weapon", biting) end

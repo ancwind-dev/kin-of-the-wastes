@@ -389,7 +389,10 @@ function newBody(x, y, z)
         levels = {}, getPerkLevel = function(s, p) return s.levels[p] or 0 end, setPerkLevelDebug = function(s, p, l) s.levels[p] = l end,
         xp = {}, getXp = function(s) return { setXPToLevel = function() end, AddXP = function(_, p, n) s.xp[p] = (s.xp[p] or 0) + n end } end,
         getClimbingFailChanceInt = function(s) return 2 * ((s.levels.Fitness or 0) + (s.levels.Strength or 0)) end,
-        getPathFindBehavior2 = function(s) return { getPathLength = function()
+        getPathFindBehavior2 = function(s) return { pathToLocation = function(_, x, y)
+            turns = turns + 1
+            assert(current[s] and current[s].location:getX() == x, "sent elsewhere without a walk")
+        end, getPathLength = function()
             local goal = current[s] and current[s].location
             return goal and math.sqrt((goal:getX() + 0.5 - s.x) ^ 2 + (goal:getY() + 0.5 - s.y) ^ 2) + (detour or 0) or 0
         end } end, getEmitter = function() return { isPlaying = function() return false end, stopSound = function() end } end,
@@ -405,13 +408,25 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 11 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 12 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
     despawn = function(b) live[b] = nil end, isBody = function(b) return live[b] == true end,
     aim = function(b, on) b.aim = on end,
-    run = function(b, on) b.running = on end,
+    run = function(b, on) b.running = on if not on then b.sprints = false end end,
+    sprint = function(b, on) b.sprints = on if on then sprints = sprints + 1 end end,
+    alarm = function() return ringing or "" end,
+    faceDown = function(b, z, hips) b.facing, b.hips = z, hips return 1 end,
+    angleDown = function(b, z)
+        local a = math.atan2(z.y - b.y, z.x + (z.head or 0) - b.x)
+        return a < 0 and a + 2 * math.pi or a
+    end,
+    partInFront = function(b, z, stomp)
+        if z.headless and not b.hips then return "legs" end
+        local gap = math.sqrt((z.x + (b.hips and 0 or z.head or 0) - b.x) ^ 2 + (z.y - b.y) ^ 2)
+        return gap < (stomp and 0.58 or 1.1) and (b.hips and "body" or "head") or ""
+    end,
     step = function(b, angle) b.step = angle >= 0 and angle or nil if b.step then steps = steps + 1 end end,
     wayBack = function(b, tiles)
         if cornered or not zombie then return -1 end
@@ -475,6 +490,7 @@ KinNative = {
         assert(how ~= "stomp" or zombie.down and KinNative.stompGap(b) < 0.6, "a stomp beside it")
         hows[how] = (hows[how] or 0) + 1
         assert(b.facing == zombie, "swing without facing")
+        if zombie.down then part = KinNative.partInFront(b, zombie, how == "stomp") parts[part] = (parts[part] or 0) + 1 end
         assert(not DOWN[b.state] and not b.asleep, "swings sitting")
         b.armsUntil = now + 1000
         attacks = attacks + 1
@@ -503,7 +519,8 @@ KinNative = {
     report = function() return "bodies=1 updates=5 avg" end, silentPatches = function() return "" end,
 }
 hows = {}
-steps, attacks, shoves, fenceClimbs, touched = 0, 0, 0, 0, 0
+steps, attacks, shoves, fenceClimbs, touched, sprints, turns, halts, parts = 0, 0, 0, 0, 0, 0, 0, 0, {}
+BehaviorResult = { Working = "working" }
 gameXp = 0
 function addXp() gameXp = gameXp + 1 end
 xpUpdate = { lastX = 1, lastY = 2, onPlayerMove = function(p) moves = (moves or 0) + 1 xpUpdate.lastX = p:getX() addXp(p, "Nimble", 1) end }
@@ -516,7 +533,7 @@ ISWalkToTimedAction = ISBaseTimedAction:derive()
 function ISWalkToTimedAction:isValid() return gameSpeed <= 2 end
 function ISWalkToTimedAction:new(c, l) local o = ISBaseTimedAction.new(self, c) o.location = l return o end
 current = {}
-ISTimedActionQueue = { queues = {}, clear = function(c) current[c] = nil end,
+ISTimedActionQueue = { queues = {}, clear = function(c) if current[c] and current[c].location then halts = halts + 1 end current[c] = nil end,
     add = function(a) assert(current[a.character] == nil, "two walks at once") current[a.character] = a end,
     getTimedActionQueue = function(c) return { queue = { current[c] } } end,
     hasAction = function(a) return current[a.character] == a end }
@@ -559,6 +576,7 @@ function tick(n)
             if (slips or 0) > 0 and not b.state then
                 slips, b.state, b.stateTicks, current[b] = slips - 1, "climbwall", 20, nil
             end
+            a.result = BehaviorResult.Working
             local dx, dy = a.location:getX() + 0.5 - b.x, a.location:getY() + 0.5 - b.y
             local d = math.sqrt(dx * dx + dy * dy)
             if (wall and (a.location:getX() >= 20) ~= (b.x >= 20)) or (blocked and a.location ~= allowed) or d < 0.2 then current[b] = nil
