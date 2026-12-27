@@ -1,0 +1,306 @@
+-- The debug window (key K, only with -debug): who is around, what they do and why, orders, the end of the journal.
+
+require "ISUI/ISCollapsableWindow"
+require "ISUI/ISButton"
+require "ISUI/ISScrollingListBox"
+require "KinWastes/Npc"
+
+local K = KinWastes
+local Npc, J = K.Npc, K.Journal
+
+local FONT = UIFont.Small
+local PAD = 8
+local REFRESH_MS = 200
+local LIST_WIDTH = 210
+local BINDING = "KinWastes_Panel"
+
+KinWastesDebugWindow = ISCollapsableWindow:derive("KinWastesDebugWindow")
+local Window = KinWastesDebugWindow
+
+local function text(key, ...)
+    return getText("IGUI_KinWastes_" .. key, ...)
+end
+
+local function say(key)
+    getSpecificPlayer(0):Say(text(key))
+end
+
+----- actions -----
+
+function K.report()
+    K.log("bridge: " .. KinNative.report())
+    local silent = KinNative.silentPatches()
+    if #K.npcs > 0 and silent ~= "" then K.log("WARN patches that never ran: " .. silent) end
+    if getPlayer() ~= getSpecificPlayer(0) then K.log("WARN getPlayer() is not the player") end
+    for _, npc in ipairs(K.npcs) do
+        K.log(Npc.snapshot(npc), npc)
+        K.log(KinNative.describe(npc.body), npc)
+    end
+    J.flush()
+end
+
+-- "Something is wrong right now": a line to search for, with the state of everybody at this moment
+function K.mark()
+    J.marks = J.marks + 1
+    K.log("=== MARK " .. J.marks .. ": the player saw a problem ===")
+    K.report()
+end
+
+function K.spawnZombie(square)
+    addZombiesInOutfit(square:getX(), square:getY(), square:getZ(), 1, nil, nil)
+    K.note(nil, "a zombie was put at " .. square:getX() .. "," .. square:getY())
+end
+
+function K.spawnNpc(square)
+    local npc = Npc.spawn(square)
+    if not npc then say("NoSpawn") end
+    return npc
+end
+
+local BUTTONS = {
+    { key = "Spawn", pick = function(w, square) w.chosen = K.spawnNpc(square) or w.chosen end },
+    { key = "SpawnZombie", pick = function(_, square) K.spawnZombie(square) end },
+    { key = "Go", npc = true, pick = function(w, square) if w.chosen then Npc.go(w.chosen, square) end end },
+    { key = "Come", npc = true, click = function(w) Npc.go(w.chosen, getSpecificPlayer(0):getCurrentSquare()) end },
+    { key = "Hold", npc = true, click = function(w) Npc.hold(w.chosen) end },
+    { key = "FightIsOn", npc = true, click = function(w) Npc.toggleFight(w.chosen) end },
+    { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
+    { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
+    { key = "Report", click = function() K.report(); say("Reported") end },
+    { key = "Mark", click = function() K.mark(); say("Marked") end },
+}
+
+----- the window -----
+
+function Window:createChildren()
+    ISCollapsableWindow.createChildren(self)
+    self.people = ISScrollingListBox:new(PAD, 0, LIST_WIDTH, 100)
+    self.log = ISScrollingListBox:new(PAD, 0, 100, 100)
+    for _, list in ipairs({ self.people, self.log }) do
+        list:initialise()
+        list:instantiate()
+        list:setFont(FONT, 2)
+        list.drawBorder = true
+        self:addChild(list)
+    end
+    self.people:setOnMouseDownFunction(self, function(target, npc) target.chosen = npc; target.shownSerial = -1 end)
+    self.buttons = {}
+    for _, def in ipairs(BUTTONS) do
+        local title = text(def.key)
+        local width = getTextManager():MeasureStringX(FONT, title) + 20
+        local button = ISButton:new(0, 0, width, self.line + 8, title, self, Window.onButton)
+        button.def = def
+        button:initialise()
+        button:instantiate()
+        self:addChild(button)
+        table.insert(self.buttons, button)
+    end
+    self:arrange()
+end
+
+function Window:arrange()
+    self.arrangedWidth, self.arrangedHeight = self.width, self.height
+    local x, y = PAD, self:titleBarHeight() + PAD
+    for _, button in ipairs(self.buttons) do
+        if x + button.width > self.width - PAD and x > PAD then
+            x, y = PAD, y + button.height + 4
+        end
+        button:setX(x)
+        button:setY(y)
+        x = x + button.width + 4
+    end
+    self.hintY = y + self.line + 8 + 4
+    self.top = self.hintY + self.line + 4
+    self.middle = self.line * 11
+    self.people:setY(self.top)
+    self.people:setHeight(self.middle)
+    local logY = self.top + self.middle + PAD
+    self.log:setY(logY)
+    self.log:setWidth(self.width - PAD * 2)
+    self.log:setHeight(math.max(self.line * 2, self.height - logY - self:resizeWidgetHeight() - PAD))
+    for _, list in ipairs({ self.people, self.log }) do
+        if list.vscroll then
+            list.vscroll:setX(list.width - list.vscroll.width)
+            list.vscroll:setHeight(list.height)
+        end
+    end
+end
+
+function Window:onButton(button)
+    local def = button.def
+    if def.npc and not self.chosen then return end
+    self.picking = def.pick and def or nil
+    if def.click then def.click(self) end
+end
+
+function Window:refresh()
+    local alive = {}
+    for _, npc in ipairs(K.npcs) do alive[npc] = true end
+    if not alive[self.chosen] then
+        self.chosen = K.npcs[1]
+        self.shownSerial = -1
+    end
+    self.people:clear()
+    for i, npc in ipairs(K.npcs) do
+        self.people:addItem(npc.name .. (npc.dead and " +" or "") .. ": " .. tostring(npc.state), npc)
+        if npc == self.chosen then self.people.selected = i end
+    end
+    for _, button in ipairs(self.buttons) do
+        button:setEnable(not button.def.npc or self.chosen ~= nil)
+        if button.def.key == "FightIsOn" and self.chosen then
+            button:setTitle(text(self.chosen.fight and "FightIsOn" or "FightIsOff"))
+            button:setWidth(getTextManager():MeasureStringX(FONT, button.title) + 20)
+        elseif button.def.key == "Filter" then
+            button:setTitle(text(self.onlyChosen and "FilterChosen" or "Filter"))
+            button:setWidth(getTextManager():MeasureStringX(FONT, button.title) + 20)
+        end
+    end
+    self:arrange()
+    -- While the mouse is over the journal it stands still, to be read
+    if self.shownSerial ~= J.serial and not self.log:isMouseOver() then
+        self.shownSerial = J.serial
+        self.log:clear()
+        for _, entry in ipairs(J.recent) do
+            if not self.onlyChosen or entry.npc == self.chosen or not entry.npc then
+                self.log:addItem(entry.line, entry, entry.line)
+                if entry.problem then self.log:setItemTextColorRGBA(#self.log.items, 1, 0.5, 0.3, 1) end
+            end
+        end
+        if #self.log.items > 0 then
+            self.log.selected = #self.log.items
+            self.log:ensureVisible(#self.log.items)
+        end
+    end
+end
+
+local function details(npc)
+    local b, o, out = npc.body, npc.order, {}
+    table.insert(out, npc.name .. (npc.dead and " +" or ""))
+    table.insert(out, text("LineState", tostring(npc.state), o.kind == "go" and string.format("%d,%d,%d", o.x, o.y, o.z) or o.kind))
+    table.insert(out, text("LineBody", string.format("%.1f, %.1f, %d", b:getX(), b:getY(), math.floor(b:getZ())),
+        tostring(b:getCurrentActionContextStateName()), npc.action and tostring(npc.action.Type) or "-"))
+    table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-"))
+    table.insert(out, text("LineSwing", KinNative.attackResult(b)))
+    table.insert(out, text("LineZombies"))
+    local near = KinNative.threats(b, Npc.NOTICE_TILES)
+    for part in near:gmatch("[^;]+") do table.insert(out, "  " .. part:gsub("^%s+", "")) end
+    return out
+end
+
+function Window:prerender()
+    ISCollapsableWindow.prerender(self)
+    if self.isCollapsed then return end
+    local now = getTimestampMs()
+    if now >= self.nextRefresh or self.width ~= self.arrangedWidth or self.height ~= self.arrangedHeight then
+        self.nextRefresh = now + REFRESH_MS
+        self:refresh()
+        self.lines = self.chosen and details(self.chosen) or {}
+    end
+end
+
+function Window:render()
+    ISCollapsableWindow.render(self)
+    if self.isCollapsed then return end
+    local hint = self.picking and text("PickHint", text(self.picking.key))
+        or text("Status", string.format("%d", #K.npcs), string.format("%d", J.problems), J.file or "-")
+    self:drawText(hint, PAD, self.hintY, 1, self.picking and 0.8 or 1, self.picking and 0.3 or 1, 1, FONT)
+    local x, y = PAD * 2 + LIST_WIDTH, self.top
+    self:setStencilRect(x, y, self.width - x - PAD, self.middle)
+    for i, line in ipairs(self.lines or {}) do
+        self:drawText(line, x, y + (i - 1) * self.line, 0.9, 0.9, 0.9, 1, FONT)
+    end
+    self:clearStencilRect()
+end
+
+function Window:close()
+    self.picking = nil
+    self:setVisible(false)
+    self:removeFromUIManager()
+end
+
+function Window:new(x, y, width, height)
+    local o = ISCollapsableWindow.new(self, x, y, width, height)
+    o.line = getTextManager():getFontHeight(FONT)
+    o.minimumWidth, o.minimumHeight = 480, 360
+    o.nextRefresh, o.shownSerial = 0, -1
+    o:setTitle(text("Menu") .. " " .. tostring(KinNative.version()))
+    return o
+end
+
+function K.togglePanel()
+    local problem = K.problem()
+    if problem then
+        getSpecificPlayer(0):Say(text("Menu") .. ": " .. getText(problem))
+        return
+    end
+    local w = K.panel
+    if w and w:getIsVisible() then
+        w:close()
+        return
+    end
+    if not w then
+        w = Window:new(60, 120, 760, 560)
+        w:initialise()
+        K.panel = w
+    end
+    w:addToUIManager()
+    w:setVisible(true)
+end
+
+----- picking a square with the mouse -----
+
+local function squareUnderMouse()
+    local z = math.floor(getSpecificPlayer(0):getZ())
+    local x, y = ISCoordConversion.ToWorld(getMouseXScaled(), getMouseYScaled(), z)
+    return getCell():getGridSquare(math.floor(x), math.floor(y), z)
+end
+
+local function highlight(square, r, g, b)
+    if not square then return end
+    local x, y = square:getX(), square:getY()
+    addAreaHighlightForPlayer(0, x, y, x + 1, y + 1, square:getZ(), r, g, b, 0.6)
+end
+
+local function open()
+    local w = K.panel
+    return w and w:getIsVisible() and getSpecificPlayer(0) and w or nil
+end
+
+Events.OnMouseDown.Add(function()
+    local w = open()
+    if not w or not w.picking or w:isMouseOver() then return end
+    local square = squareUnderMouse()
+    if square then w.picking.pick(w, square) end
+    if not isKeyDown(Keyboard.KEY_LSHIFT) then w.picking = nil end
+end)
+
+Events.OnRightMouseDown.Add(function()
+    local w = open()
+    if w then w.picking = nil end
+end)
+
+-- On the ground: where a click would land, where the chosen one is going and which window it is after
+Events.OnTick.Add(function()
+    local w = open()
+    if not w then return end
+    if w.picking and not w:isMouseOver() then highlight(squareUnderMouse(), 1, 0.8, 0.3) end
+    local npc = w.chosen
+    if not npc or npc.dead then return end
+    highlight(npc.body:getCurrentSquare(), 0.3, 1, 0.3)
+    if npc.order.kind == "go" then
+        highlight(getCell():getGridSquare(npc.order.x, npc.order.y, npc.order.z), 0.3, 0.6, 1)
+    end
+    if npc.entry then highlight(npc.entry.near, 1, 1, 0.3) end
+end)
+
+----- the key -----
+
+if getDebug() then
+    table.insert(keyBinding, { value = "[KinWastes]" })
+    table.insert(keyBinding, { value = BINDING, key = Keyboard.KEY_K })
+    Events.OnKeyPressed.Add(function(key)
+        if getCore():isKey(BINDING, key) and getSpecificPlayer(0) then K.togglePanel() end
+    end)
+end
+
+Events.OnGameStart.Add(function() K.panel = nil end)

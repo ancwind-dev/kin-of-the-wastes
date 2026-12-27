@@ -1,0 +1,62 @@
+<#
+.SYNOPSIS
+    Checks what can be checked without starting the game: our patches, applied by ZombieBuddy's own engine to the real
+    game classes, and the Lua brain in a fake world.
+    The patches run once on the stock classes and, if PZ_Optimization is installed, once on its replacements.
+    Needs java\build\KinWastes.jar (java\build.ps1). The game is not started and nothing is written outside java\build.
+.PARAMETER Dump
+    Keep the patched classes in java\build\patched for javap.
+#>
+param([switch]$Dump)
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+. (Join-Path $root '..\tools\env.ps1')
+$jar = Join-Path $root 'build\KinWastes.jar'
+if (-not (Test-Path -LiteralPath $jar)) { throw "No $jar : run java\build.ps1 first" }
+$out = Join-Path $root 'build\test'
+New-Item -ItemType Directory -Force $out | Out-Null
+& "$KinJdk\bin\javac.exe" --release 25 -encoding UTF-8 -proc:none -d $out (Join-Path $root 'test\PatchRun.java')
+if ($LASTEXITCODE) { throw 'javac failed' }
+$manifest = Join-Path $out 'manifest.txt'
+[IO.File]::WriteAllText($manifest, "Premain-Class: PatchRun`nCan-Retransform-Classes: true`nCan-Redefine-Classes: true`n")
+$agent = Join-Path $out 'agent.jar'
+& "$KinJdk\bin\jar.exe" cfm $agent $manifest -C $out PatchRun.class -C $out 'PatchRun$1.class' -C $out 'PatchRun$2.class'
+if ($LASTEXITCODE) { throw 'jar failed' }
+$runs = [ordered]@{ 'stock' = $null }
+$overrides = Join-Path $KinPzDir 'pzopt\overrides'
+if (Test-Path -LiteralPath $overrides) { $runs['PZ_Optimization'] = $overrides }
+$jobs = foreach ($name in $runs.Keys) {
+    $jvm = @("-javaagent:$agent")
+    $cp = "$KinPzJar;$KinZbJar;$jar;$agent"
+    if ($runs[$name]) { $jvm += "-Doverrides=$($runs[$name])"; $cp += ";$KinPzDir" }
+    $extra = @()
+    if ($Dump) {
+        $d = Join-Path $root "build\patched\$name"
+        New-Item -ItemType Directory -Force $d | Out-Null
+        $extra = @($d)
+    }
+    $log = Join-Path $out "$name.log"
+    $argLine = (@($jvm + @('-cp', $cp, 'PatchRun') + $extra) | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $p = Start-Process "$KinJdk\bin\java.exe" -ArgumentList $argLine -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $null = $p.Handle   # keeps ExitCode readable
+    [pscustomobject]@{ Name = $name; Process = $p; Log = $log }
+}
+$failed = 0
+foreach ($j in $jobs) {
+    $j.Process.WaitForExit()
+    Write-Host "== $($j.Name)"
+    Get-Content -LiteralPath $j.Log | Where-Object { $_ -match '^  ' } | Write-Host
+    if ($j.Process.ExitCode) {
+        $failed++
+        Get-Content -LiteralPath "$($j.Log).err" | Select-Object -First 30 | Write-Host
+    }
+}
+if ($failed) { throw "$failed run(s) failed, logs in $out" }
+
+# The Lua brain against a fake world (java\test\world.lua), in the game's own Lua engine; it wants stdlib.lua from the game folder
+Write-Host '== brain'
+$lua = Join-Path $root '..\mod\42\media\lua\client\KinWastes'
+$files = @((Join-Path $root 'test\world.lua')) + @('Core', 'Journal', 'Windows', 'Npc', 'DebugWindow', 'DebugMenu' | ForEach-Object { Join-Path $lua "$_.lua" }) + @((Join-Path $root 'test\brain.lua'))
+Push-Location -LiteralPath $KinPzDir
+try { & "$KinJdk\bin\java.exe" -cp $KinPzJar (Join-Path $root 'test\BrainRun.java') @files } finally { Pop-Location }
+if ($LASTEXITCODE) { throw 'the brain test failed' }

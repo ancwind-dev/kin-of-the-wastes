@@ -1,0 +1,138 @@
+package kinwastes;
+
+import java.util.Locale;
+import me.zed_0xff.zombie_buddy.Exposer;
+import zombie.characters.IsoPlayer;
+import zombie.characters.IsoZombie;
+
+/**
+ * The only Java class Lua sees (global KinNative). API_VERSION grows when a method is added or changed; Lua checks it
+ * once at start. Numbers are doubles. All decisions live in Lua: this is the body's remote control and nothing else.
+ */
+@Exposer.LuaClass
+public final class KinNative {
+    public static final int API_VERSION = 3;
+
+    private KinNative() {}
+
+    public static double apiVersion() {
+        return API_VERSION;
+    }
+
+    public static String version() {
+        return State.version;
+    }
+
+    public static boolean isReady() {
+        return State.ready;
+    }
+
+    /** Why the start failed, or null. */
+    public static String startError() {
+        return State.error;
+    }
+
+    /** A new NPC body standing on a loaded, free square, or null (then lastError says why). No clothes, empty hands. */
+    public static IsoPlayer spawn(double x, double y, double z, boolean female) {
+        try {
+            return Bridge.spawn((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z), female);
+        } catch (Throwable t) {
+            Bridge.lastError = "spawn failed: " + t;
+            Log.error("spawn failed", t);
+            return null;
+        }
+    }
+
+    public static String lastError() {
+        return Bridge.lastError;
+    }
+
+    /** Take a body out of the world without a trace. */
+    public static void despawn(IsoPlayer body) {
+        try {
+            Bridge.despawn(body);
+        } catch (Throwable t) {
+            Log.error("despawn failed", t);
+        }
+    }
+
+    public static boolean isBody(IsoPlayer body) {
+        return Bridge.isBody(body);
+    }
+
+    /** Forget bodies that left the world; how many. */
+    public static double sweep() {
+        return Bridge.sweep();
+    }
+
+    /** Forget all bodies: another save is being loaded. */
+    public static void reset() {
+        Bridge.reset();
+    }
+
+    /** Hold the weapon ready. An attack needs it. */
+    public static void aim(IsoPlayer body, boolean on) {
+        Bridge.aim(body, on);
+    }
+
+    /** Run instead of walk along the path. */
+    public static void run(IsoPlayer body, boolean on) {
+        Bridge.run(body, on);
+    }
+
+    /** Swing at whatever is in front, in the body's next update; attackResult then says how it went. */
+    public static void attack(IsoPlayer body) {
+        Bridge.attack(body);
+    }
+
+    public static String attackResult(IsoPlayer body) {
+        return Bridge.attackResult(body);
+    }
+
+    /** How many zombies its swings have hurt so far. */
+    public static double hits(IsoPlayer body) {
+        return Bridge.hits(body);
+    }
+
+    /** Whether the body is updated, drawn, solid and mortal: one line for the log. */
+    public static String describe(IsoPlayer body) {
+        return Bridge.describe(body);
+    }
+
+    /** The nearest zombie the body can see and get at (not behind a window), or null. */
+    public static IsoZombie nearestZombie(IsoPlayer body, double radius) {
+        return Senses.nearest(body, radius);
+    }
+
+    /** Let zombies see the body; how many do. Call about twice a second. */
+    public static double notice(IsoPlayer body, double radius) {
+        return Bridge.notice(body, radius);
+    }
+
+    /** The closest zombies, what they do and whom they want, or "". */
+    public static String threats(IsoPlayer body, double radius) {
+        return Senses.threats(body, radius);
+    }
+
+    /** Journal lines written by the bridge, one per call, oldest first; null when there are no more. */
+    public static String takeNote(IsoPlayer body) {
+        return Bridge.takeNote(body);
+    }
+
+    /** The same for warnings and errors of the bridge itself. */
+    public static String takeNews() {
+        return Log.take();
+    }
+
+    /** One line for the log: bodies, cost per update, calls of every patch. */
+    public static String report() {
+        double ms = Bridge.updates == 0 ? 0 : Bridge.nanos / 1e6 / Bridge.updates;
+        return String.format(Locale.ROOT, "bodies=%d updates=%d avg=%.3f ms stuckAttacks=%d | %s",
+            Bridge.bodies().size(), Bridge.updates, ms, Fight.stuckAttacks, Hooks.report());
+    }
+
+    /** Patches that should have run for a body and did not, or "" when all did. */
+    public static String silentPatches() {
+        return Hooks.silent();
+    }
+}

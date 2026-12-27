@@ -1,0 +1,11 @@
+name=Kin of the Wastes
+id=KinOfTheWastes
+author=anchorwind
+modversion=0.0.3
+versionMin=42.23
+description=Prototype: a survivor NPC in a player's body. Debug menu only, single player only. Requires ZombieBuddy.
+tags=Build 42
+require=\ZombieBuddy
+javaJarFile=media/java/client/KinWastes.jar
+javaPkgName=kinwastes
+ZBVersionMin=2.3.4

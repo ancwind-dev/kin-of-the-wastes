@@ -1,0 +1,322 @@
+package kinwastes;
+
+import java.lang.reflect.Method;
+import java.util.Collection;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import zombie.AttackType;
+import zombie.ai.AIBrainPlayerControlVars;
+import zombie.ai.states.SwipeStatePlayer;
+import zombie.characters.IsoGameCharacter;
+import zombie.characters.IsoPlayer;
+import zombie.characters.IsoZombie;
+import zombie.characters.SurvivorDesc;
+import zombie.characters.SurvivorFactory;
+import zombie.characters.component.AIComponent;
+import zombie.characters.component.CharacterInputComponent;
+import zombie.iso.IsoCamera;
+import zombie.iso.IsoCell;
+import zombie.iso.IsoGridSquare;
+import zombie.iso.IsoMovingObject;
+import zombie.iso.IsoWorld;
+import zombie.iso.fboRenderChunk.FBORenderCell;
+
+/**
+ * Our NPC bodies: IsoPlayer objects the game updates by itself, plus what it takes to keep them from acting as "the
+ * player". Everything runs on the game's main thread. Public because the @Patch advice is copied into game classes.
+ *
+ * What an IsoPlayer does in its update that an NPC must not (42.23.0, IsoPlayer.updateInternal2):
+ *   - makes itself IsoPlayer.instance and the camera character: put back when the update ends (exitUpdate);
+ *   - touches per-player things by playerIndex (cursor, reticle): index INSIDE during the update, 0 the rest of the
+ *     time, because zombies read the square's light through the target's index and only index 0 is lit;
+ *   - reads the keyboard, which goes to every IsoPlayer with index 0: InputHook;
+ *   - drives the music by the zombies around it: MusicHook / ThreatHook;
+ *   - runs updateLOS, which sets how visible things are for the real player: skipped through the game's own "remote"
+ *     check. PZ_Optimization edits updateLOS and its caller, so those two are left alone. The flag is up only from
+ *     ThreatHook to BaseUpdateHook.
+ *
+ * What the game does only for a "local player" (one in IsoPlayer.players) and a body needs too: hits, see Fight; being
+ * seen by zombies, see Senses. Both do nothing but call the game's own methods.
+ *
+ * And one more: the renderer skips every object whose class is exactly IsoPlayer and
+ * draws only those in IsoPlayer.players, so renderBodies draws ours.
+ */
+public final class Bridge {
+    /** The fourth split-screen slot: nobody's in single player. */
+    private static final int INSIDE = 3;
+
+    private static final Map<IsoPlayer, Npc> BODIES = new IdentityHashMap<>();
+
+    static String lastError;
+    static long updates;
+    static long nanos;
+
+    private static Method renderPlayer;
+    private static boolean renderFailed;
+
+    private Bridge() {}
+
+    // ----- called by the patches: must be public, cheap for everyone who is not ours, and never throw -----
+
+    public static void enterUpdate(IsoPlayer body) {
+        if (BODIES.isEmpty()) return;
+        Npc n = BODIES.get(body);
+        if (n == null) return;
+        Hooks.update++;
+        n.savedInstance = IsoPlayer.getInstance();
+        n.savedCamera = IsoCamera.getCameraCharacter();
+        n.inUpdate = true;
+        n.updateStart = System.nanoTime();
+        body.playerIndex = INSIDE;
+    }
+
+    public static void exitUpdate(IsoPlayer body) {
+        if (BODIES.isEmpty()) return;
+        Npc n = BODIES.get(body);
+        if (n == null || !n.inUpdate) return;
+        n.inUpdate = false;
+        body.playerIndex = 0;
+        body.remote = false;
+        IsoPlayer.setInstance(n.savedInstance);
+        if (n.savedCamera == null) IsoCamera.clearCameraCharacter();
+        else IsoCamera.setCameraCharacter(n.savedCamera);
+        n.savedInstance = null;
+        n.savedCamera = null;
+        try {
+            Senses.feed(n, body);
+        } catch (Throwable t) {
+            Log.error("zombies around a body", t);
+            n.chasers.clear();
+        }
+        n.updates++;
+        updates++;
+        nanos += System.nanoTime() - n.updateStart;
+    }
+
+    /** Draw our bodies with the game's own method for one player (it checks screen, light and cutaways itself). */
+    public static void renderBodies(FBORenderCell renderer, int playerIndex) {
+        if (BODIES.isEmpty() || renderFailed) return;
+        Hooks.render++;
+        try {
+            if (renderPlayer == null) renderPlayer = findRenderPlayer();
+            for (Map.Entry<IsoPlayer, Npc> e : BODIES.entrySet()) {
+                renderPlayer.invoke(renderer, playerIndex, e.getKey());
+                e.getValue().draws++;
+            }
+        } catch (Throwable t) {
+            renderFailed = true;
+            Log.error("cannot draw NPCs, they stay invisible", t);
+        }
+    }
+
+    /** Private in the game; the build check looks it up too, so a renamed method shows before the game is started. */
+    public static Method findRenderPlayer() throws NoSuchMethodException {
+        Method m = FBORenderCell.class.getDeclaredMethod("renderPlayer", int.class, IsoPlayer.class);
+        m.setAccessible(true);
+        return m;
+    }
+
+    /** True: skip the method, it is for real players only. */
+    public static boolean skipMusic(IsoPlayer body) {
+        if (BODIES.isEmpty() || !BODIES.containsKey(body)) return false;
+        Hooks.music++;
+        return true;
+    }
+
+    /** As skipMusic; also asks updateInternal1 to leave updateLOS out. */
+    public static boolean skipThreat(IsoPlayer body) {
+        if (BODIES.isEmpty()) return false;
+        Npc n = BODIES.get(body);
+        if (n == null) return false;
+        Hooks.threat++;
+        if (n.inUpdate) body.remote = true;
+        return true;
+    }
+
+    /** IsoGameCharacter.update starts: updateLOS is behind us, the body is a normal one again. */
+    public static void baseUpdate(IsoGameCharacter character) {
+        if (BODIES.isEmpty() || !(character instanceof IsoPlayer body) || !BODIES.containsKey(body)) return;
+        Hooks.base++;
+        body.remote = false;
+    }
+
+    public static boolean keyboardAllowed(CharacterInputComponent input, boolean allowed) {
+        if (!allowed || BODIES.isEmpty()) return allowed;
+        IsoPlayer owner = input.tryGetECSOwnerEntityAs(IsoPlayer.class);
+        if (owner == null || !BODIES.containsKey(owner)) return true;
+        Hooks.input++;
+        return false;
+    }
+
+    /** Right before the game copies the NPC's controls into the body: where a player's attack key would be handled. */
+    public static void controls(AIComponent ai, IsoPlayer body) {
+        if (BODIES.isEmpty()) return;
+        Npc n = BODIES.get(body);
+        if (n == null) return;
+        Hooks.controls++;
+        AIBrainPlayerControlVars vars = ai.getHumanControlVars();
+        boolean moving = body.hasPath() && body.getPathFindBehavior2().shouldBeMoving();
+        vars.aiming = n.aim;
+        vars.justMoved = moving;
+        vars.running = n.run && moving && !n.aim;
+        if (n.wantAttack) {
+            n.wantAttack = false;
+            n.attackResult = Fight.strike(n, body);
+        }
+        Fight.watch(n, body);
+        // The game clears initiateAttack from these vars every update; a started attack has to survive until its state takes over.
+        vars.initiateAttack = body.isAttackStarted();
+    }
+
+    /** True: ours, the hit is dealt with. */
+    public static boolean swingHits(SwipeStatePlayer state, IsoGameCharacter owner, AttackType type) {
+        Npc n = npcOf(owner);
+        if (n == null) return false;
+        Hooks.swing++;
+        try {
+            Fight.hit(n, state, (IsoPlayer) owner, type);
+        } catch (Throwable t) {
+            Log.error("a swing failed", t);
+        }
+        return true;
+    }
+
+    /** True: ours, the sound is played. */
+    public static boolean swingSound(IsoGameCharacter owner, String soundId) {
+        Npc n = npcOf(owner);
+        if (n == null) return false;
+        Hooks.sound++;
+        try {
+            if (!owner.getVariableBoolean("PlayedSwingSound")) {
+                owner.setVariable("PlayedSwingSound", true);
+                Fight.sound((IsoPlayer) owner, soundId);
+            }
+        } catch (Throwable t) {
+            Log.error("no swing sound", t);
+        }
+        return true;
+    }
+
+    public static boolean targetVisible(IsoZombie zombie, boolean visible) {
+        if (BODIES.isEmpty() || !(zombie.getTarget() instanceof IsoPlayer body) || !BODIES.containsKey(body)) return visible;
+        Hooks.sight++;
+        return Senses.targetVisible(zombie, body);
+    }
+
+    private static Npc npcOf(IsoGameCharacter character) {
+        return BODIES.isEmpty() || !(character instanceof IsoPlayer body) ? null : BODIES.get(body);
+    }
+
+    // ----- called from Lua through KinNative -----
+
+    static IsoPlayer spawn(int x, int y, int z, boolean female) {
+        lastError = null;
+        if (zombie.network.GameClient.client || zombie.network.GameServer.server) return fail("single player only");
+        IsoCell cell = IsoWorld.instance.currentCell;
+        IsoGridSquare square = cell == null ? null : cell.getGridSquare(x, y, z);
+        if (square == null) return fail("that square is not loaded");
+        if (!square.isFree(false)) return fail("that square is occupied");
+        SurvivorDesc desc = SurvivorFactory.CreateSurvivor(SurvivorFactory.SurvivorType.Neutral, female);
+        IsoPlayer body = new IsoPlayer(cell, desc, x, y, z);   // the constructor puts it on the cell's object list
+        BODIES.put(body, new Npc());
+        body.setNpc(true);
+        body.playerIndex = 0;
+        // With -debug the option Cheat.Player.StartInvisible makes every new IsoPlayer unseen by zombies and immortal.
+        body.setGhostMode(false);
+        body.setGodMod(false);
+        body.setCurrentSquareFromPosition();
+        body.setSceneCulled(false);
+        return body;
+    }
+
+    private static IsoPlayer fail(String why) {
+        lastError = why;
+        return null;
+    }
+
+    static void despawn(IsoPlayer body) {
+        if (BODIES.remove(body) == null) return;
+        body.setSceneCulled(true);
+        body.removeFromWorld();
+        body.removeFromSquare();
+    }
+
+    /** Forget bodies the game itself took out of the world (a corpse now, or an unloaded chunk). */
+    static int sweep() {
+        if (BODIES.isEmpty()) return 0;
+        IsoCell cell = IsoWorld.instance.currentCell;
+        Set<IsoMovingObject> live = cell == null ? Set.of() : cell.getObjectList();
+        Set<IsoMovingObject> joining = cell == null ? Set.of() : cell.getAddList();
+        int gone = 0;
+        for (Iterator<IsoPlayer> it = BODIES.keySet().iterator(); it.hasNext(); ) {
+            IsoPlayer body = it.next();
+            if (live.contains(body) || joining.contains(body)) continue;
+            it.remove();
+            gone++;
+        }
+        return gone;
+    }
+
+    static void reset() {
+        BODIES.clear();
+    }
+
+    static Collection<IsoPlayer> bodies() {
+        return BODIES.keySet();
+    }
+
+    static boolean isBody(IsoPlayer body) {
+        return body != null && BODIES.containsKey(body);
+    }
+
+    static void aim(IsoPlayer body, boolean on) {
+        Npc n = BODIES.get(body);
+        if (n != null) n.aim = on;
+    }
+
+    static void run(IsoPlayer body, boolean on) {
+        Npc n = BODIES.get(body);
+        if (n == null) return;
+        n.run = on;
+        body.setPathfindRunning(on);
+    }
+
+    static void attack(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        if (n != null) n.wantAttack = true;
+    }
+
+    static String attackResult(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? "not ours" : n.attackResult + " (" + n.attacks + " started, " + n.landed + " hit)";
+    }
+
+    static long hits(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? 0 : n.landed;
+    }
+
+    /** Everything that decides whether the body can be seen and hurt, in one line. */
+    static String describe(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        if (n == null) return "not ours";
+        return String.format(Locale.ROOT,
+            "updated=%d drawn=%d onScreen=%b alpha=%.2f->%.2f model=%b culled=%b square=%b invisible=%b god=%b",
+            n.updates, n.draws, body.isOnScreen(), body.getAlpha(0), body.getTargetAlpha(0), body.hasActiveModel(),
+            body.isSceneCulled(), body.getCurrentSquare() != null, body.isInvisible(), body.isGodMod());
+    }
+
+    static int notice(IsoPlayer body, double radius) {
+        Npc n = BODIES.get(body);
+        return n == null ? 0 : Senses.notice(n, body, radius);
+    }
+
+    /** The oldest journal line about this body, or null. */
+    static String takeNote(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? null : n.notes.pollFirst();
+    }
+}

@@ -1,0 +1,172 @@
+-- A flat fake world for the brain: walking moves one step per tick, a zombie dies after three swings.
+now = 1000
+gameSpeed = 1
+handlers = { OnTick = {}, OnGameStart = {}, OnFillWorldObjectContextMenu = {}, OnMouseDown = {}, OnRightMouseDown = {},
+    OnKeyPressed = {} }
+Events = {}
+for name, list in pairs(handlers) do Events[name] = { Add = function(f) table.insert(list, f) end } end
+function fire(name, ...) for _, f in ipairs(handlers[name]) do f(...) end end
+function require() end
+function isClient() return false end
+function isServer() return false end
+function getTimestampMs() return now end
+function getGameSpeed() return gameSpeed end
+function getDebug() return true end
+function getText(k) return k end
+function ZombRand(n) return 0 end
+function instanceof(o, class) return o ~= nil and o.class == class end
+blocked = false
+allowed = nil
+squares = {}
+function square(x, y, z)
+    local key = x .. "," .. y .. "," .. z
+    squares[key] = squares[key] or { getX = function() return x end, getY = function() return y end, getZ = function() return z end,
+        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, isOutside = function(s) return s.room == nil end }
+    return squares[key]
+end
+function getCell() return { getGridSquare = function(_, x, y, z) return square(x, y, z) end } end
+-- files, the clock, the interface: just enough to run
+files = {}
+function getFileWriter(name, _, append)
+    if not append then files[name] = "" end
+    return { write = function(_, t) files[name] = (files[name] or "") .. t end, close = function() end }
+end
+function getFileReader(name) return { readLine = function() return files[name] end, close = function() end } end
+function getGameTime() return { getHour = function() return 12 end, getMinutes = function() return 5 end } end
+function getCore() return { getVersion = function() return "test" end, isKey = function(_, name, key) return key == 37 end } end
+function getActivatedMods() return { size = function() return 1 end, get = function() return "KinOfTheWastes" end } end
+function getTextManager() return { getFontHeight = function() return 14 end, MeasureStringX = function(_, _, t) return #t * 7 end } end
+function getMouseXScaled() return 0 end
+function getMouseYScaled() return 0 end
+function isKeyDown() return false end
+highlights = 0
+function addAreaHighlightForPlayer() highlights = highlights + 1 end
+ISCoordConversion = { ToWorld = function() return mouseX or 0, mouseY or 0 end }
+Keyboard = { KEY_K = 37, KEY_LSHIFT = 42 }
+UIFont = { Small = 1 }
+keyBinding = {}
+Element = {}
+Element.__index = Element
+function Element:derive() local c = {} setmetatable(c, self) c.__index = c self.__index = self return c end
+function Element:new(x, y, w, h)
+    local o = { x = x, y = y, width = w, height = h, children = {}, visible = true, texts = 0 }
+    setmetatable(o, self) self.__index = self return o
+end
+for _, name in ipairs({ "initialise", "instantiate", "setFont", "prerender", "render", "setStencilRect", "clearStencilRect",
+    "addToUIManager", "removeFromUIManager", "ensureVisible", "setItemTextColorRGBA" }) do Element[name] = function() end end
+function Element:addChild(c) table.insert(self.children, c) end
+function Element:addToUIManager() if #self.children == 0 then self:createChildren() end end
+function Element:createChildren() end
+function Element:setX(v) self.x = v end
+function Element:setY(v) self.y = v end
+function Element:setWidth(v) self.width = v end
+function Element:setHeight(v) self.height = v end
+function Element:setVisible(v) self.visible = v end
+function Element:getIsVisible() return self.visible end
+function Element:isMouseOver() return false end
+function Element:titleBarHeight() return 16 end
+function Element:resizeWidgetHeight() return 8 end
+function Element:setTitle(t) self.title = t end
+function Element:setEnable(v) self.enable = v end
+function Element:drawText(t) assert(type(t) == "string") self.texts = self.texts + 1 end
+ISCollapsableWindow = Element:derive()
+ISScrollingListBox = Element:derive()
+function ISScrollingListBox:clear() self.items = {} self.selected = 1 end
+function ISScrollingListBox:addItem(t, item) table.insert(self.items, { text = t, item = item }) end
+function ISScrollingListBox:setOnMouseDownFunction(target, f) self.target, self.f = target, f end
+ISButton = Element:derive()
+function ISButton:new(x, y, w, h, title, target, f)
+    local o = Element.new(self, x, y, w, h) o.title, o.target, o.f = title, target, f return o
+end
+ISBaseTimedAction = Element:derive()
+function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
+function ISBaseTimedAction:perform() end
+ISSmashWindow = { new = function(_, c, w) return { character = c, window = w, perform = function() w.smashed = true end } end }
+ISRemoveBrokenGlass = { new = function(_, c, w) return { character = c, window = w, perform = function() w.cleared = true end } end }
+function newWindow(near)
+    local w = { near = near, getSquare = function(s) return s.near end, isNorth = function() return false end,
+        IsOpen = function(s) return s.open == true end, isSmashed = function(s) return s.smashed == true end,
+        isGlassRemoved = function(s) return s.cleared == true end, isInvincible = function() return false end,
+        isBarricaded = function(s) return s.barricaded == true end, isLocked = function(s) return s.locked == true end,
+        isPermaLocked = function() return false end, getObjectIndex = function() return 1 end,
+        canClimbThrough = function() return true end, ToggleWindow = function(s) s.open = true end }
+    near.window = w
+    return w
+end
+player = { x = 10, y = 10, getZ = function() return 0 end,
+    getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end, getX = function(s) return s.x end, getY = function(s) return s.y end, Say = function() end }
+function getSpecificPlayer() return player end
+function getPlayer() return player end
+function addZombiesInOutfit() end
+bat = { class = "HandWeapon", getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
+worn = 0
+function newBody(x, y, z)
+    return { class = "IsoPlayer", x = x + 0.5, y = y + 0.5, z = z, said = 0,
+        getX = function(s) return s.x end, getY = function(s) return s.y end, getZ = function(s) return s.z end,
+        isDead = function(s) return s.dead == true end,
+        getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end,
+        getCurrentActionContextStateName = function() return "idle" end, playSound = function() end, faceThisObject = function(s, o) s.facing = o end,
+        Say = function(s) s.said = s.said + 1 end,
+        getInventory = function() return { AddItem = function(_, n)
+            if n == "Base.BaseballBat" then return bat end
+            return { getBodyLocation = function() return "loc" end } end } end,
+        setWornItem = function() worn = worn + 1 end,
+        setPrimaryHandItem = function(s, i) s.hand = i end, setSecondaryHandItem = function() end,
+        getPrimaryHandItem = function(s) return s.hand end,
+        getBodyDamage = function() return { getOverallBodyHealth = function() return health end, getNumPartsBitten = function() return bites end,
+            getNumPartsScratched = function() return 0 end, getNumPartsBleeding = function() return 0 end, IsInfected = function() return false end } end,
+        getDescriptor = function() return { getForename = function() return "Test" end, getSurname = function() return "Body" end } end }
+end
+zombie, live, health, bites, landed = nil, {}, 100, 0, 0
+described, notes, news = 0, {}, {}
+KinNative = {
+    apiVersion = function() return 3 end, version = function() return "test" end, isReady = function() return true end,
+    startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
+    sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
+    spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
+    despawn = function(b) live[b] = nil end, isBody = function(b) return live[b] == true end,
+    aim = function(b, on) b.aim = on end,
+    attack = function(b)
+        assert(b.aim, "swing without aiming")
+        assert(b.facing == zombie, "swing without facing")
+        if zombie.tough then return end
+        zombie.hits = zombie.hits + 1
+        landed = landed + 1
+        table.insert(notes, "swing: hit")
+        if zombie.hits >= 3 then zombie = nil end
+    end,
+    attackResult = function() return "started" end,
+    hits = function() return landed end, threats = function() return zombie and "z1 near; z2 far" or "" end,
+    takeNote = function() return table.remove(notes, 1) end, takeNews = function() return table.remove(news, 1) end,
+    describe = function() described = described + 1 return "fine" end,
+    nearestZombie = function(b, r)
+        if zombie and math.abs(zombie.x - b.x) <= r and math.abs(zombie.y - b.y) <= r then return zombie end
+        return nil
+    end,
+    report = function() return "bodies=1 updates=5 avg" end, silentPatches = function() return "" end,
+}
+function newZombie(x, y)
+    return { x = x, y = y, hits = 0, getX = function(s) return s.x end, getY = function(s) return s.y end,
+        getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end }
+end
+ISWalkToTimedAction = { new = function(_, c, l) return { character = c, location = l } end }
+current = {}
+ISTimedActionQueue = { queues = {}, clear = function(c) current[c] = nil end,
+    add = function(a) assert(current[a.character] == nil, "two walks at once") current[a.character] = a end,
+    hasAction = function(a) return current[a.character] == a end }
+ISContextMenu = {}
+function tick(n)
+    for _ = 1, n do
+        now = now + 50
+        for b, a in pairs(current) do
+            if not a.location then current[b] = nil a:perform()
+            else
+            local dx, dy = a.location:getX() + 0.5 - b.x, a.location:getY() + 0.5 - b.y
+            local d = math.sqrt(dx * dx + dy * dy)
+            if (wall and not wall() and a.location:getX() >= 20) or (blocked and a.location ~= allowed) or d < 0.2 then current[b] = nil
+            else b.x = b.x + dx / d * 0.15 b.y = b.y + dy / d * 0.15 end
+            end
+        end
+        fire("OnTick")
+    end
+end
