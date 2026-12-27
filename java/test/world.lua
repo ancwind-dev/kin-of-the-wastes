@@ -21,7 +21,9 @@ squares = {}
 function square(x, y, z)
     local key = x .. "," .. y .. "," .. z
     squares[key] = squares[key] or { getX = function() return x end, getY = function() return y end, getZ = function() return z end,
-        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room end,
+        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room and s.room.building or s.room end,
+        getObjects = function(s) return list(s.things or {}) end, getDeadBodys = function(s) return list(s.corpses or {}) end,
+        canReachTo = function(s, o) return (s.room == nil) == (o.room == nil) end,
         isFree = function(s) return not s.taken end, isOutside = function(s) return s.room == nil end }
     return squares[key]
 end
@@ -88,6 +90,8 @@ function list(t) return { t = t, size = function() return #t end, get = function
 function newItem(kind, class, power, fabric, covered)
     return { class = class, kind = kind, getType = function() return kind end, getFullType = function() return "Base." .. kind end,
         isCanBandage = function() return power ~= nil end, getBandagePower = function() return power or 0 end,
+        getFluidContainer = function() return nil end, getActualWeight = function() return 0.1 end, isBroken = function() return false end,
+        canBeEquipped = function() return nil end, getEquipSound = function() return nil end,
         isInfected = function() return false end, isAlcoholic = function() return false end, isFavorite = function() return false end,
         hasTag = function(_, tag) return fabric == tag end, getNbrOfCoveredParts = function() return covered end,
         getHolesNumber = function() return 0 end, getPatchesNumber = function() return 0 end, getDirtiness = function() return 0 end,
@@ -96,9 +100,79 @@ end
 KINDS = { RippedSheets = { nil, 2 }, RippedSheetsDirty = { nil, 0.5 }, Tshirt_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 5 },
     Trousers_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 6 }, Socks_Ankle = { "Clothing", nil, "socks", 2 },
     Shoes_TrainerTINT = { "Clothing", nil, "Leather", 2 } }
+-- Things to find. The bridge to Java is strict about methods a class does not have, so is this.
+function newThing(kind, class, more)
+    local o = newItem(kind, class)
+    for k, v in pairs(more) do o[k] = type(v) == "function" and v or function() return v end end
+    return o
+end
+function newWeapon(kind, damage, more)
+    local o = newThing(kind, "HandWeapon", { isRanged = false, isUseSelf = false, isInstantExplosion = false, getCondition = 10,
+        getConditionMax = 10, getMinDamage = damage, getMaxDamage = damage, getCriticalChance = 0, getBaseSpeed = 1,
+        getMinRange = 0.61, getMaxRange = 1.4, isTwoHandWeapon = true, getActualWeight = 2 })
+    for k, v in pairs(more or {}) do o[k] = function() return v end end
+    return o
+end
+function newFood(kind, still, more)
+    local o = newThing(kind, "Food", { getHungChange = -still, isRotten = false, isBurnt = false, isbDangerousUncooked = false,
+        isCooked = false, isSpice = false, getActualWeight = 0.2 })
+    for k, v in pairs(more or {}) do o[k] = function() return v end end
+    return o
+end
+FluidCategory = { Water = "water", Beverage = "beverage", Alcoholic = "alcohol" }
+function newDrink(kind, litres, what, poison)
+    local fluid = { isEmpty = function() return litres == 0 end, getAmount = function() return litres end,
+        isPoisonous = function() return poison == true end, isTainted = function() return false end,
+        getPrimaryFluid = function() return { isCategory = function(_, c) return c == what end } end }
+    return newThing(kind, "InventoryItem", { getFluidContainer = function() return fluid end, getActualWeight = litres })
+end
+function newBag(kind)
+    local inside = newInventory()
+    inside.getCapacity = function() return 15 end
+    inside.bag = true
+    return newThing(kind, "InventoryContainer", { getInventory = function() return inside end, canBeEquipped = "back" })
+end
+-- What is inside is not there before somebody looks
+function newContainer(at, kind, things, corpse)
+    local c = newInventory()
+    local parent = { class = corpse and "IsoDeadBody" or "IsoObject", getContainerCount = function() return 1 end,
+        getContainerByIndex = function() return c end, getContainer = function() return c end, isAnimal = function() return false end }
+    c.secret, c.getParent, c.getType = things, function() return parent end, function() return kind end
+    c.isExplored = function(s) return s.explored == true end
+    c.setExplored = function(s, v) s.explored = v end
+    c.isLockedToCharacter = function(s) return s.locked == true end
+    c.getContainerPosition = function() return "High" end
+    local where = corpse and "corpses" or "things"
+    at[where] = at[where] or {}
+    table.insert(at[where], parent)
+    return c
+end
+ItemPicker = { fillContainer = function(c, who)
+    assert(who.class == "IsoPlayer" and not c.explored, "filled twice")
+    fills = (fills or 0) + 1
+    for _, item in ipairs(c.secret) do c:put(item) end
+end }
+ItemBodyLocation = { BACK = "back" }
+-- A house of several rooms in a row, five by five each
+function newHouse(id, x, y, names)
+    local house, rooms = {}, {}
+    house.getDef = function() return { getIDString = function() return id end, getRooms = function() return list(rooms) end } end
+    for i, name in ipairs(names) do
+        local room, def, all, left = { building = house }, {}, {}, x + (i - 1) * 5
+        for sx = left, left + 4 do for sy = y, y + 4 do
+            square(sx, sy, 0).room = room
+            table.insert(all, square(sx, sy, 0))
+        end end
+        room.getName, room.getSquares, room.getRoomDef = function() return name end, function() return list(all) end, function() return def end
+        def.getIDString, def.getZ, def.getIsoRoom = function() return id .. name end, function() return 0 end, function() return room end
+        def.getFreeSquare, def.getName = function() return square(left + 2, y + 2, 0) end, room.getName
+        table.insert(rooms, def)
+    end
+end
 function newInventory()
     local t = {}
-    return { getItems = function() return list(t) end,
+    return { getItems = function() return list(t) end, put = function(_, item) table.insert(t, item) end,
+        hasRoomFor = function(s) return not s.full end, isInCharacterInventory = function(s) return s.mine == true or s.bag == true end,
         AddItem = function(_, n)
             local kind = n:gsub("^Base%.", "")
             if kind == "BaseballBat" then return bat end
@@ -126,8 +200,26 @@ end } end }
 ISBaseTimedAction = Element:derive()
 function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
 function ISBaseTimedAction:perform() end
+function ISBaseTimedAction:waitToStart() return false end
+function ISBaseTimedAction:isValid() return true end
+function ISBaseTimedAction:setAnimVariable() end
 function ISBaseTimedAction:setActionAnim(name) self.anim = name end
 function ISBaseTimedAction:setOverrideHandModels(_, second) heldCloth = second end
+ISInventoryTransferAction = ISBaseTimedAction:derive()
+function ISInventoryTransferAction:new(c, item, from, to)
+    local o = ISBaseTimedAction.new(self, c)
+    o.item, o.srcContainer, o.destContainer, o.maxTime = item, from, to, 20
+    return o
+end
+function ISInventoryTransferAction:isValid() return self.srcContainer:contains(self.item) and self.destContainer:hasRoomFor() end
+function ISInventoryTransferAction:startActionAnim() self.selectedContainer = self.srcContainer end
+function ISInventoryTransferAction:start() self:startActionAnim() end
+function ISInventoryTransferAction:perform()
+    assert(self.selectedContainer == nil, "turns the pages of the player's window")
+    if jammed then return end
+    self.srcContainer:Remove(self.item)
+    self.destContainer:put(self.item)
+end
 -- Pulls at the window: an unlocked one opens, a locked one is pulled at for ever
 letGos = 0
 ISOpenCloseWindow = { new = function(_, c, w) return { character = c, window = w, perform = function()
@@ -172,8 +264,13 @@ function newBody(x, y, z)
             if name == "bOpenWindow" and not v and s.state == "openwindow" then s.state, s.stateTicks = nil, nil letGos = letGos + 1 end
         end, faceThisObject = function(s, o) s.facing = o end,
         Say = function(s) s.said = s.said + 1 end,
-        inventory = newInventory(), getInventory = function(s) return s.inventory end,
-        clothing = {}, setWornItem = function(s, _, item) worn = worn + 1 s.clothing[item] = true end,
+        inventory = newInventory(), getInventory = function(s) s.inventory.mine = true return s.inventory end,
+        shouldBeTurning = function() return false end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
+        getMaxWeight = function() return 12 end, getInventoryWeight = function(s) return s.load or 5 end,
+        clothing = {}, setWornItem = function(s, place, item)
+            worn = worn + 1 s.clothing[item] = true
+            if place == "back" then s.back = item end
+        end,
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
         levels = {}, getPerkLevel = function(s, p) return s.levels[p] or 0 end, setPerkLevelDebug = function(s, p, l) s.levels[p] = l end,
@@ -182,7 +279,7 @@ function newBody(x, y, z)
         getPathFindBehavior2 = function(s) return { getPathLength = function()
             local goal = current[s] and current[s].location
             return goal and math.sqrt((goal:getX() + 0.5 - s.x) ^ 2 + (goal:getY() + 0.5 - s.y) ^ 2) + (detour or 0) or 0
-        end } end, getEmitter = function() return { isPlaying = function() return false end } end,
+        end } end, getEmitter = function() return { isPlaying = function() return false end, stopSound = function() end } end,
         parts = { newPart("Head"), newPart("Hand_L"), newPart("Foot_R") },
         setPrimaryHandItem = function(s, i) s.hand = i end, setSecondaryHandItem = function() end,
         getPrimaryHandItem = function(s) return s.hand end,
@@ -297,7 +394,10 @@ function tick(n)
         end
         for b, a in pairs(current) do
             if not a.location then
-                if a.maxTime and not a.ticks then a.ticks = 15 a:start() end
+                if a.maxTime and not a.ticks then
+                    assert(a:isValid() and not a:waitToStart(), "an action that cannot be")
+                    a.ticks = 15 a:start()
+                end
                 a.ticks = (a.ticks or 1) - 1
                 if a.ticks <= 0 then current[b] = nil a:perform() end
             else

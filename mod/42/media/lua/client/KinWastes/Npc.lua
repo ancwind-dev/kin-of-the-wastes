@@ -1,5 +1,6 @@
 -- One NPC: its body, its order ("hold" or "go") and the reflex to deal with zombies that come close
--- (KinWastes/Combat). Wounds come right after that (KinWastes/Mend).
+-- (KinWastes/Combat). Wounds come right after that (KinWastes/Mend), and with no order it looks for things
+-- (KinWastes/Loot).
 -- Every decision is written to the journal together with its reason (KinWastes/Journal).
 -- Not saved: an NPC is gone after the game is closed (docs/PLAN.md, stage 0).
 
@@ -7,6 +8,7 @@ require "KinWastes/Journal"
 require "KinWastes/Windows"
 require "KinWastes/Combat"
 require "KinWastes/Mend"
+require "KinWastes/Loot"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
 
@@ -145,6 +147,8 @@ local function setOrder(npc, order)
     npc.slips, npc.slipped = 0, nil
     npc.flights = 0
     npc.aside = nil
+    npc.loot, npc.lootAt = nil, nil
+    if not order.own and (order.kind == "go" or order.strict) then npc.heading = nil end
     npc.entry, npc.triedWindows, npc.windowsTried = nil, nil, nil
 end
 
@@ -191,6 +195,25 @@ function Npc.go(npc, wanted)
         distance(npc.body, npc.order.x, npc.order.y), room and "in a room: " .. tostring(room:getName()) or "outside"), npc)
 end
 
+-- An order the NPC gives itself: it gives up without a word
+local function goTo(npc, wanted, why)
+    local square = standable(wanted)
+    if not square then return false end
+    setOrder(npc, { kind = "go", x = square:getX(), y = square:getY(), z = square:getZ(), own = true })
+    K.log(string.format("my own idea: go to %d,%d,%d, %.1f tiles away. %s", npc.order.x, npc.order.y, npc.order.z,
+        distance(npc.body, npc.order.x, npc.order.y), why), npc)
+    return true
+end
+
+local function say(npc, key)
+    if not npc.order.own then npc.body:Say(getText(key)) end
+end
+
+-- Stop going where it sent itself
+function Npc.rest(npc)
+    setOrder(npc, { kind = "hold" })
+end
+
 function Npc.hold(npc)
     setOrder(npc, { kind = "hold", strict = true })
     K.log("order: hold", npc)
@@ -211,7 +234,7 @@ local function settling(npc, now)
 end
 
 local act = { halt = halt, start = start, walk = walk, busy = busy, setAim = setAim, setState = setState,
-    settling = settling }
+    settling = settling, goTo = goTo }
 
 -- Once per walk, when the game has found the way: is it worth going? Until then the length is that of the straight line.
 local function tooFarRound(npc)
@@ -275,9 +298,9 @@ local function calm(npc, now)
     end
     if busy(npc) then
         if guarded(npc, now) then
+            say(npc, "IGUI_KinWastes_Danger")
             setOrder(npc, { kind = "hold" })
             K.log("gave up: they wait right behind the fence. " .. KinNative.threats(body, Npc.BARRED_TILES), npc)
-            body:Say(getText("IGUI_KinWastes_Danger"))
             return
         end
         if not tooFarRound(npc) then return end
@@ -305,10 +328,10 @@ local function calm(npc, now)
     end
     if npc.fails >= Npc.MAX_FAILS or not square then
         if square and K.Windows.begin(npc) then return end
+        say(npc, "IGUI_KinWastes_NoWay")
         setOrder(npc, { kind = "hold" })
         K.log("gave up: " .. (square and "no way there" or "the goal is not loaded")
             .. (body:getClimbingFailChanceInt() < 1 and ", and too weak for tall fences" or ""), npc)
-        body:Say(getText("IGUI_KinWastes_NoWay"))
         return
     end
     setState(npc, "walking", "the goal is " .. string.format("%.1f tiles away", distance(body, order.x, order.y)))
@@ -386,6 +409,7 @@ local function watch(npc, now)
     if now >= npc.nextSnapshot then
         npc.nextSnapshot = now + ((npc.fighting or npc.order.kind == "go") and Npc.BUSY_SNAPSHOT_MS or Npc.IDLE_SNAPSHOT_MS)
         K.note(npc, "now: " .. Npc.snapshot(npc))
+        K.note(npc, "has: " .. K.Loot.describe(npc))
     end
 end
 
@@ -427,11 +451,12 @@ local function think(npc, player, now)
     if K.Combat.think(npc, now, act) then return end
     -- An order that leads into them again and again is not worth dying for
     if npc.order.kind == "go" and (npc.flights or 0) >= K.Combat.MAX_FLIGHTS then
+        say(npc, "IGUI_KinWastes_Danger")
         setOrder(npc, { kind = "hold" })
         K.log("gave up: too dangerous there", npc)
-        body:Say(getText("IGUI_KinWastes_Danger"))
     end
     if K.Mend.think(npc, now, act, false) then return end
+    if K.Loot.think(npc, now, act) then return end
     calm(npc, now)
 end
 

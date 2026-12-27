@@ -74,6 +74,7 @@ local BUTTONS = {
     { key = "Come", npc = true, click = function(w) Npc.go(w.chosen, getSpecificPlayer(0):getCurrentSquare()) end },
     { key = "Hold", npc = true, click = function(w) Npc.hold(w.chosen) end },
     { key = "FightIsOn", npc = true, click = function(w) Npc.toggleFight(w.chosen) end },
+    { key = "LootIsOn", npc = true, click = function(w) K.Loot.toggle(w.chosen) end },
     { key = "Wound", npc = true, click = function(w) K.wound(w.chosen) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
     { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
@@ -122,7 +123,7 @@ function Window:arrange()
     end
     self.hintY = y + self.line + 8 + 4
     self.top = self.hintY + self.line + 4
-    self.middle = self.line * 11
+    self.middle = self.line * 12
     self.people:setY(self.top)
     self.people:setHeight(self.middle)
     local logY = self.top + self.middle + PAD
@@ -161,6 +162,9 @@ function Window:refresh()
         if button.def.key == "FightIsOn" and self.chosen then
             button:setTitle(text(self.chosen.fight and "FightIsOn" or "FightIsOff"))
             button:setWidth(getTextManager():MeasureStringX(FONT, button.title) + 20)
+        elseif button.def.key == "LootIsOn" and self.chosen then
+            button:setTitle(text(self.chosen.noLoot and "LootIsOff" or "LootIsOn"))
+            button:setWidth(getTextManager():MeasureStringX(FONT, button.title) + 20)
         elseif button.def.key == "Filter" then
             button:setTitle(text(self.onlyChosen and "FilterChosen" or "Filter"))
             button:setWidth(getTextManager():MeasureStringX(FONT, button.title) + 20)
@@ -187,10 +191,12 @@ end
 local function details(npc)
     local b, o, out = npc.body, npc.order, {}
     table.insert(out, npc.name .. (npc.dead and " +" or ""))
-    table.insert(out, text("LineState", tostring(npc.state), o.kind == "go" and string.format("%d,%d,%d", o.x, o.y, o.z) or o.kind))
+    table.insert(out, text("LineState", tostring(npc.state), (o.kind == "go" and string.format("%d,%d,%d", o.x, o.y, o.z) or o.kind)
+        .. (o.own and text("OwnIdea") or "")))
     table.insert(out, text("LineBody", string.format("%.1f, %.1f, %d", b:getX(), b:getY(), math.floor(b:getZ())),
         tostring(b:getCurrentActionContextStateName()), npc.action and tostring(npc.action.Type) or "-"))
     table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-", string.format("%d", K.Mend.supply(b))))
+    table.insert(out, text("LineLoot", K.Loot.describe(npc)))
     table.insert(out, text("LineSwing", KinNative.attackResult(b)))
     table.insert(out, text("LineZombies"))
     local near = KinNative.threats(b, Npc.NOTICE_TILES)

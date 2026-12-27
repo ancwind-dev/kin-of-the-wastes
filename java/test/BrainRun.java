@@ -17,11 +17,22 @@ public final class BrainRun {
             if (result[0] != Boolean.TRUE) {
                 System.out.println("FAIL " + file);
                 for (Object o : result) System.out.println("  " + o);
+                tail(env);
                 System.exit(1);
             }
         }
         Object done = env.rawget("done");
         System.out.println(done == null ? "FAIL: the last file did not set done" : "  ok    " + done);
         System.exit(done == null ? 1 : 0);
+    }
+
+    /** What the brain wrote to its journal last. */
+    private static void tail(KahluaTable env) {
+        if (!(env.rawget("files") instanceof KahluaTable files)) return;
+        var names = files.iterator();
+        while (names.advance()) {
+            String[] lines = String.valueOf(names.getValue()).split("\\R");
+            for (int i = Math.max(0, lines.length - 25); i < lines.length; i++) System.out.println("  | " + lines[i]);
+        }
     }
 }

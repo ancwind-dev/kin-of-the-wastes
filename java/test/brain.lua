@@ -1,5 +1,12 @@
 local K, Npc = KinWastes, KinWastes.Npc
 fire("OnGameStart")
+-- Everybody goes looking for things; at first they shall not
+local spawnFree = Npc.spawn
+function Npc.spawn(where)
+    local n = spawnFree(where)
+    n.noLoot = true
+    return n
+end
 local npc = Npc.spawn(square(12, 12, 0))
 assert(files["KinWastes_journal_1.txt"], "a journal is begun")
 assert(npc and #K.npcs == 1 and worn == #Npc.CLOTHES and npc.body.hand == bat, "spawned, dressed and armed")
@@ -399,6 +406,9 @@ tick(2)
 assert(highlights > 0, "shows the goal")
 press("Go") fire("OnRightMouseDown", 0, 0)
 assert(not w.picking, "the right button cancels")
+press("LootIsOn") frame()
+assert(w.chosen.noLoot == false, "looting can be switched")
+press("LootIsOn") frame()
 for _, key in ipairs({ "Come", "Hold", "Wound", "FightIsOn", "Filter", "Report", "Mark" }) do press(key) frame() end
 assert(w.chosen.fight == false and K.Journal.marks == 1, "the buttons work")
 press("Remove") frame()
@@ -416,6 +426,104 @@ for _, part in ipairs({ "order: go to 22,12,0", "not going all the way round", "
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 
+-- looking for things: what lies about first, then the house, room by room
+K.npcs, live, squares, fills = {}, {}, {}, 0
+Npc.spawn = spawnFree
+newHouse("A", 20, 22, { "kitchen", "bedroom" })
+local axe, bag2, worse = newWeapon("Axe", 2), newBag("Bag_Schoolbag"), newWeapon("Plank", 0.5)
+local rags = {}
+for i = 1, 7 do rags[i] = newItem("RippedSheets", nil, 2) end
+local corpse = newContainer(square(14, 24, 0), "inventorymale", { worse, newWeapon("Pistol", 3, { isRanged = true }) }, true)
+local counter = newContainer(square(22, 22, 0), "counter", { newFood("Crisps", 0.15), newFood("Apple", 0.2, { isRotten = true }),
+    newFood("Steak", 0.4, { isbDangerousUncooked = true }), newFood("TinnedBeans", 0), newDrink("Bleach", 1, "water", true),
+    newDrink("WaterBottle", 1, "water"), newDrink("Whiskey", 1, "alcohol") })
+local closet = newContainer(square(29, 22, 0), "wardrobe", { bag2, axe, newBag("Bag_Second"), newThing("Spoon", "InventoryItem", {}) })
+local cabinet = newContainer(square(29, 26, 0), "medicine", rags)
+local shut2 = newContainer(square(22, 26, 0), "crate", { newWeapon("Katana", 9) })
+shut2.locked = true
+npc = Npc.spawn(square(12, 24, 0))
+local first = newWeapon("BaseballBat", 1)
+npc.body.inventory:put(first)
+npc.body.hand = first
+tick(4)
+assert(npc.state == "going to search" and npc.loot.container == corpse, "the corpse first: " .. tostring(npc.state))
+-- somebody comes: leaves off, and goes on afterwards
+zombie = newZombie(npc.body.x + 7.7, npc.body.y)
+tick(3)
+assert(npc.loot == nil and npc.state == "holding", "not with a zombie about: " .. npc.state)
+zombie.x = npc.body.x + 20
+tick(4)
+assert(npc.loot, "begins again")
+zombie.x = npc.body.x + 3
+tick(400)
+assert(zombie == nil and corpse.explored and corpse:contains(worse), "leaves a weapon that is no better")
+for _ = 1, 3000 do if not npc.content and not npc.told then tick(1) end end
+local pockets = npc.body.inventory
+assert(npc.body.back == bag2 and closet:count("Bag_Second") == 1, "one bag, on its back")
+assert(npc.body.hand == axe and pockets:contains(first), "the better weapon in hand, the old one for spare")
+assert(K.Mend.supply(npc.body) == 5 and cabinet:count("RippedSheets") == 2, "takes no more bandages than it wants: " .. K.Mend.supply(npc.body))
+assert(counter:count("Crisps") == 0 and counter:count("WaterBottle") == 0, "food and water")
+assert(counter:count("Apple") == 1 and counter:count("Steak") == 1 and counter:count("TinnedBeans") == 1 and counter:count("Bleach") == 1
+    and counter:count("Whiskey") == 1, "nothing rotten, raw, shut or poisonous")
+assert(not shut2.explored and fills == 4, "looks into each once, but not into a locked one: " .. fills)
+assert(npc.told and npc.state == "holding" and npc.body.said == 0, "then it rests: " .. npc.state)
+-- a third weapon: the worst stays where the best was
+local sword = newWeapon("Sword", 4)
+newContainer(square(math.floor(npc.body.x), 23, 0), "metal_shelves", { sword })
+npc.lootAt = nil
+tick(300)
+assert(npc.body.hand == sword and pockets:contains(axe) and not pockets:contains(first), "one spare weapon, not two")
+-- too heavy; and one that does not come loose
+npc.body.load = 11.5
+local heavy = newContainer(square(math.floor(npc.body.x), 25, 0), "crate", { newWeapon("Sledge", 9) })
+npc.lootAt = nil
+tick(200)
+assert(heavy:count("Sledge") == 1, "leaves what is too heavy")
+npc.body.load, jammed, seen = 5, true, K.Journal.problems
+local stiff = newContainer(square(math.floor(npc.body.x), 22, 0), "crate", { newWeapon("Halberd", 20) })
+npc.lootAt = nil
+tick(400)
+assert(stiff:count("Halberd") == 1 and K.Journal.problems == seen + 1 and npc.loot == nil, "gives up a thing it cannot take")
+jammed = nil
+-- told to stay it stays; told not to look it does not; sent somewhere it goes
+local more = newContainer(square(math.floor(npc.body.x), 24, 0), "crate", { newFood("Bread", 0.3) })
+Npc.hold(npc)
+tick(100)
+assert(not more.explored, "stay means stay")
+npc.order = { kind = "hold" }
+K.Loot.toggle(npc)
+tick(100)
+assert(not more.explored and npc.noLoot, "switched off")
+K.Loot.toggle(npc)
+tick(4)
+assert(npc.loot, "switched on again")
+Npc.go(npc, square(25, 24, 0))
+assert(not npc.loot, "an order comes first")
+tick(200)
+assert(more.explored, "and then it looks on: " .. npc.body.x)
+-- called out of a room half searched: it comes back for the rest
+K.npcs, live = {}, {}
+newHouse("B", 20, 30, { "hall", "store" })
+player.x, player.y = 20, 28
+local one, two = newContainer(square(26, 31, 0), "crate", {}), newContainer(square(28, 33, 0), "crate", {})
+npc = Npc.spawn(square(22, 32, 0))
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+for _ = 1, 400 do if not one.explored then tick(1) end end
+Npc.go(npc, square(21, 32, 0))
+tick(1)
+assert(one.explored and not two.explored, "called away")
+tick(400)
+assert(two.explored, "comes back for the rest")
+tick(30)
+story = files[K.Journal.file]
+for _, part in ipairs({ "searched a corpse at 14,24,0", "a weapon no better than mine, 0.60 against 1.20", "I cannot shoot yet",
+    "my own idea: go to", "a house I have not been to", "the next room: bedroom", "took Base.Axe from wardrobe", "took in hand Base.Axe",
+    "put on Base.Bag_Schoolbag", "food for 15%", "rotten", "raw", "cannot be eaten like this", "not to drink", "bandages enough", "I have a bag", "of no use to me",
+    "somebody is close: leaving a corpse for later", "disturbed at a corpse", "one spare weapon is enough", "too heavy for me now", "PROBLEM could not take Base.Halberd",
+    "nothing left to search around here", "has: ", "order: look for things false" }) do
+    assert(story:find(part, 1, true), "the journal tells about: " .. part)
+end
+
 npc.body.dead = true
 tick(5)
 live[npc.body] = nil
@@ -426,4 +534,4 @@ local far = Npc.spawn(square(12, 12, 0))
 player.x = 200
 tick(5)
 assert(#K.npcs == 0 and not live[far.body], "taken out when the player is far")
-done = "brain: walk, fight, windows, orders, journal, debug window, death, distance"
+done = "brain: walk, fight, windows, looting, orders, journal, debug window, death, distance"

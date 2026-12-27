@@ -38,3 +38,7 @@ isKeyDown
 keyBinding
 addXp
 xpUpdate
+ISInventoryTransferAction
+ItemPicker
+ItemBodyLocation
+FluidCategory
