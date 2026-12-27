@@ -34,6 +34,7 @@ function K.report()
     if getPlayer() ~= getSpecificPlayer(0) then K.log("WARN getPlayer() is not the player") end
     for _, npc in ipairs(K.npcs) do
         K.log(Npc.snapshot(npc), npc)
+        K.log("feels: " .. K.Needs.describe(npc), npc)
         K.log(KinNative.describe(npc.body), npc)
     end
     J.flush()
@@ -76,6 +77,9 @@ local BUTTONS = {
     { key = "FightIsOn", npc = true, click = function(w) Npc.toggleFight(w.chosen) end },
     { key = "LootIsOn", npc = true, click = function(w) K.Loot.toggle(w.chosen) end },
     { key = "Wound", npc = true, click = function(w) K.wound(w.chosen) end },
+    { key = "Hungry", npc = true, click = function(w) K.Needs.set(w.chosen, { HUNGER = 0.3, THIRST = 0.3 }) end },
+    { key = "Tired", npc = true, click = function(w) K.Needs.set(w.chosen, { FATIGUE = 0.7 }) end },
+    { key = "Breathless", npc = true, click = function(w) K.Needs.set(w.chosen, { ENDURANCE = 0.3 }) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
     { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
     { key = "Report", click = function() K.report(); say("Reported") end },
@@ -123,7 +127,7 @@ function Window:arrange()
     end
     self.hintY = y + self.line + 8 + 4
     self.top = self.hintY + self.line + 4
-    self.middle = self.line * 12
+    self.middle = self.line * 13
     self.people:setY(self.top)
     self.people:setHeight(self.middle)
     local logY = self.top + self.middle + PAD
@@ -196,6 +200,7 @@ local function details(npc)
     table.insert(out, text("LineBody", string.format("%.1f, %.1f, %d", b:getX(), b:getY(), math.floor(b:getZ())),
         tostring(b:getCurrentActionContextStateName()), npc.action and tostring(npc.action.Type) or "-"))
     table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-", string.format("%d", K.Mend.supply(b))))
+    table.insert(out, text("LineNeeds", K.Needs.describe(npc)))
     table.insert(out, text("LineLoot", K.Loot.describe(npc)))
     table.insert(out, text("LineSwing", KinNative.attackResult(b)))
     table.insert(out, text("LineZombies"))

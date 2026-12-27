@@ -1,6 +1,6 @@
 -- One NPC: its body, its order ("hold" or "go") and the reflex to deal with zombies that come close
--- (KinWastes/Combat). Wounds come right after that (KinWastes/Mend), and with no order it looks for things
--- (KinWastes/Loot).
+-- (KinWastes/Combat). Wounds come right after that (KinWastes/Mend), then hunger, thirst and sleep (KinWastes/Needs),
+-- and with no order it looks for things (KinWastes/Loot).
 -- Every decision is written to the journal together with its reason (KinWastes/Journal).
 -- Not saved: an NPC is gone after the game is closed (docs/PLAN.md, stage 0).
 
@@ -10,6 +10,7 @@ require "KinWastes/Combat"
 require "KinWastes/Mend"
 require "KinWastes/Gear"
 require "KinWastes/Loot"
+require "KinWastes/Needs"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
 
@@ -177,6 +178,7 @@ local function setOrder(npc, order)
     npc.flights = 0
     npc.aside = nil
     npc.loot, npc.lootAt = nil, nil
+    npc.need, npc.needAt = nil, nil
     if not order.own and (order.kind == "go" or order.strict) then npc.heading = nil end
     npc.entry, npc.triedWindows, npc.windowsTried, npc.deadEnds = nil, nil, nil, nil
     local here = npc.body:getCurrentSquare()
@@ -458,6 +460,7 @@ local function watch(npc, now)
         npc.nextSnapshot = now + ((npc.fighting or npc.order.kind == "go") and Npc.BUSY_SNAPSHOT_MS or Npc.IDLE_SNAPSHOT_MS)
         K.note(npc, "now: " .. Npc.snapshot(npc))
         K.note(npc, "has: " .. K.Loot.describe(npc))
+        K.note(npc, "feels: " .. K.Needs.describe(npc))
     end
 end
 
@@ -496,6 +499,8 @@ local function think(npc, player, now)
     end
     -- Half through a window nothing else can be done
     if npc.bodyState:find("^climb") then return end
+    -- Asleep, sitting or getting up: first onto the feet
+    if K.Needs.guard(npc, now, act) then return end
     if K.Combat.think(npc, now, act) then return end
     -- An order that leads into them again and again is not worth dying for
     if npc.order.kind == "go" and (npc.flights or 0) >= (npc.order.own and Npc.OWN_FLIGHTS or K.Combat.MAX_FLIGHTS) then
@@ -504,6 +509,7 @@ local function think(npc, player, now)
         K.log("gave up: too dangerous there", npc)
     end
     if K.Mend.think(npc, now, act, false) then return end
+    if K.Needs.think(npc, now, act) then return end
     if K.Loot.think(npc, now, act) then return end
     calm(npc, now)
 end

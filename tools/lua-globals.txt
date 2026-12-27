@@ -46,3 +46,15 @@ ItemBodyLocation
 FluidCategory
 getScriptManager
 CharacterTrait
+CharacterStat
+MoodleType
+SeatingManager
+IsoFlagType
+ISTakeWaterAction
+ISEatFoodAction
+ISDrinkFluidAction
+ISPathFindAction
+ISRestAction
+ISSitOnGround
+ISWorldObjectContextMenu
+getSleepingEvent

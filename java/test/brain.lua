@@ -700,6 +700,116 @@ assert(npc.order.kind == "hold", "not among them")
 throng, npc.lootAt = nil, nil
 tick(5)
 assert(npc.order.own and npc.order.x == 87, "down into the cellar")
+-- needs: the bottle and the bread out of the bag, the tap, the chair, the bed
+K.npcs, live = {}, {}
+newHouse("G", 60, 200, { "kitchen", "bedroom" })
+player.x, player.y = 62, 202
+npc = Npc.spawn(square(62, 202, 0))
+npc.noLoot = true
+local sack = newBag("Bag_Schoolbag")
+npc.body.back = sack
+local bottle, loaf, apple = newDrink("WaterBottle", 0.8, "water"), newFood("Bread", 0.6), newFood("Apple", 0.15, { getOffAgeMax = 8 })
+for _, item in ipairs({ bottle, loaf, apple }) do sack:getInventory():put(item) end
+local body = npc.body
+tick(80)
+assert(npc.need == nil and npc.state == "holding", "wants nothing yet: " .. npc.state)
+body.stats.THIRST = 0.18
+tick(150)
+assert(body.stats.THIRST < 0.12 and math.abs(bottle:getFluidContainer():getAmount() - 0.4) < 0.01, "drinks half of the bottle, no more")
+body.stats.HUNGER = 0.4
+tick(250)
+assert(not sack:getInventory():contains(apple) and not body.inventory:contains(apple), "what spoils is eaten first")
+assert(body.stats.HUNGER < 0.15 and math.abs(loaf:getHungChange() + 0.3) < 0.01, "then half of the loaf: " .. loaf:getHungChange())
+body.moods.eaten, body.stats.HUNGER, eaten = 3, 0.3, nil
+tick(150)
+assert(eaten == nil, "nobody eats when full")
+body.moods.eaten, body.stats.HUNGER = 0, 0
+-- a tap: drinks there and fills the bottle
+local foul = newObject(square(61, 201, 0), { hasWater = function() return true end, tainted = true })
+local sink = newObject(square(64, 203, 0), { hasWater = function() return true end })
+npc.needAt, npc.needFailed = nil, nil
+body.stats.THIRST = 0.3
+tick(400)
+assert(taps == 2 and body.stats.THIRST == 0 and bottle:getFluidContainer():getAmount() == 1, "drinks from the tap and fills the bottle: " .. tostring(taps))
+-- a tap that gives nothing is not tried for ever
+dry, body.stats.THIRST = true, 0.3
+bottle:getFluidContainer():set(0)
+tick(600)
+assert(files[K.Journal.file]:find("PROBLEM drinking came to nothing", 1, true), "gives a dry tap up")
+dry, body.stats.THIRST = nil, 0
+square(64, 203, 0).things = nil
+-- out of breath: a chair, and up again with its breath back
+newObject(square(63, 201, 0), { seat = true })
+body.stats.ENDURANCE = 0.4
+tick(150)
+assert(body.state == "sitonfurniture" and npc.state == "resting", "sits on the chair: " .. npc.state)
+body.stats.ENDURANCE = 0.96
+tick(30)
+assert(body.state == nil and npc.need == nil, "gets up rested")
+noSeat, body.stats.ENDURANCE = true, 0.4
+npc.needAt = nil
+tick(150)
+assert(body.state == "sitonground-sitting", "or sits on the ground: " .. tostring(body.state))
+-- a zombie: first up, then the fight (the world here asserts that nobody swings sitting)
+zombie = newZombie(body.x + 5, body.y)
+body.stats.ENDURANCE = 1
+tick(300)
+assert(zombie == nil and body.state == nil, "gets up and kills it")
+-- tired: into the bed in the other room, as long as a player sleeps
+newObject(square(67, 202, 0), { bed = true, BedType = "goodBed" })
+body.stats.FATIGUE = 0.7
+body.moods.pain, npc.needAt = 2, nil
+tick(80)
+assert(not body.asleep and npc.need == nil, "too much pain to sleep")
+body.moods.pain = 0
+tick(400)
+assert(body.asleep and body.state == "onbed" and body.lies == "Asleep", "asleep in the bed: " .. npc.state)
+assert(math.abs(slept - 7) < 0.01 and math.abs(body.wakes - 19) < 0.01, "for as long as a player: " .. slept)
+tick(100)
+assert(body.asleep, "sleeps on")
+hours = 19.1
+tick(60)
+assert(not body.asleep and body.state == nil and npc.need == nil, "wakes and gets up: " .. tostring(body.state))
+-- no way into the bed: beside it; and a zombie wakes it, farther ones do not
+noBed, body.stats.FATIGUE, hours = true, 0.7, 12
+npc.needAt = nil
+tick(500)
+assert(body.asleep and body.state == "sitonground-sitting", "sleeps beside the bed: " .. npc.state)
+zombie = newZombie(body.x + 6, body.y)
+tick(60)
+assert(body.asleep, "does not notice one six tiles away")
+zombie.x = body.x + 2
+for _ = 1, 400 do if zombie then tick(1) end end
+assert(not body.asleep and zombie == nil and body.stats.PANIC >= 70, "wakes, and fights for its life")
+body.stats.PANIC = 0
+-- an order wakes it, too
+noBed, body.stats.FATIGUE = nil, 0.7
+npc.needAt, npc.needFailed = nil, nil
+for _ = 1, 600 do if not body.asleep then tick(1) end end
+assert(body.asleep, "asleep again")
+Npc.go(npc, square(61, 202, 0))
+for _ = 1, 300 do if npc.order.kind == "go" then tick(1) end end
+assert(not body.asleep and math.abs(body.x - 61.5) < 1, "gets up and goes")
+-- outside at bedtime: into the house; told to stay, it sleeps where it stands
+K.npcs, live = {}, {}
+npc = Npc.spawn(square(50, 202, 0))
+npc.noLoot, npc.body.stats.FATIGUE = true, 0.7
+for _ = 1, 900 do if not npc.body.asleep then tick(1) end end
+assert(npc.body.asleep and npc.body.x > 60, "goes to sleep in the house: " .. npc.body.x)
+K.npcs, live = {}, {}
+npc = Npc.spawn(square(50, 202, 0))
+Npc.hold(npc)
+npc.body.stats.FATIGUE = 0.7
+tick(200)
+assert(npc.body.asleep and math.abs(npc.body.x - 50.5) < 0.1, "sleeps where it was told to stay")
+story = files[K.Journal.file]
+for _, part in ipairs({ "drinking: thirst 0.18, 50% of my Base.WaterBottle", "drank 50% of Base.WaterBottle", "ate 100% of Base.Apple", "ate 50% of Base.Bread",
+    "drank from the tap", "filled Base.WaterBottle", "thirst 0 -> 1 of 4", "hungry, and nothing I can eat", "resting: breath 0.40, there is a seat",
+    "I have my breath back", "the ground will do", "too much pain to sleep", "asleep on goodBed, for 7.0 h", "slept enough", "a zombie is very close",
+    "an order", "not out here: into that house", "feels: thirst" }) do
+    assert(story:find(part, 1, true), "the journal tells about: " .. part)
+end
+
 -- two that are still after it are no reason to run on: it lets them come
 K.npcs, live = {}, {}
 npc = Npc.spawn(square(38, 160, 0))
@@ -739,4 +849,4 @@ local far = Npc.spawn(square(12, 12, 0))
 player.x = 200
 tick(5)
 assert(#K.npcs == 0 and not live[far.body], "taken out when the player is far")
-done = "brain: walk, fight, windows, looting, orders, journal, debug window, death, distance"
+done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance"

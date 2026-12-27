@@ -45,7 +45,8 @@ function getModStorage()
     return { writer = function(_, name) files[name] = "" return out(name) end, appender = function(_, name) return out(name) end,
         reader = function(_, name) return files[name] and { readLine = function() return files[name] end, close = function() end } end }
 end
-function getGameTime() return { getHour = function() return 12 end, getMinutes = function() return 5 end,
+hours = 12       -- of the world
+function getGameTime() return { getTimeOfDay = function() return hours % 24 end, getWorldAgeHours = function() return hours end, getHour = function() return 12 end, getMinutes = function() return 5 end,
     getTrueMultiplier = function() return ({ 1, 5, 20, 40 })[gameSpeed] end } end
 function getCore() return { getVersion = function() return "test" end, isKey = function(_, name, key) return key == 37 end } end
 function getActivatedMods() return { size = function() return 1 end, get = function() return "KinOfTheWastes" end } end
@@ -144,16 +145,18 @@ function newWeapon(kind, damage, more)
 end
 function newFood(kind, still, more)
     local o = newThing(kind, "Food", { getHungChange = -still, isRotten = false, isBurnt = false, isbDangerousUncooked = false,
-        isCooked = false, isSpice = false, getActualWeight = 0.2 })
+        isCooked = false, isSpice = false, getActualWeight = 0.2, getOffAgeMax = 1000000000 })
     for k, v in pairs(more or {}) do o[k] = function() return v end end
     return o
 end
 FluidCategory = { Water = "water", Beverage = "beverage", Alcoholic = "alcohol" }
 function newDrink(kind, litres, what, poison)
     local fluid = { isEmpty = function() return litres == 0 end, getAmount = function() return litres end,
+        getCapacity = function() return 1 end, canPlayerEmpty = function() return true end, set = function(_, v) litres = v end,
         isPoisonous = function() return poison == true end, isTainted = function() return false end,
         getPrimaryFluid = function() return { isCategory = function(_, c) return c == what end } end }
-    return newThing(kind, "InventoryItem", { getFluidContainer = function() return fluid end, getActualWeight = litres })
+    return newThing(kind, "InventoryItem", { getFluidContainer = function() return fluid end, getActualWeight = litres,
+        canStoreWater = true })
 end
 function newBag(kind)
     local inside = newInventory()
@@ -164,7 +167,7 @@ end
 -- What is inside is not there before somebody looks
 function newContainer(at, kind, things, corpse)
     local c = newInventory()
-    local parent = { class = corpse and "IsoDeadBody" or "IsoObject", getContainerCount = function() return 1 end,
+    local parent = { class = corpse and "IsoDeadBody" or "IsoObject", hasWater = function() return false end, getSprite = function() return nil end, getContainerCount = function() return 1 end,
         getContainerByIndex = function() return c end, getContainer = function() return c end, isAnimal = function() return false end }
     c.secret, c.getParent, c.getType = things, function() return parent end, function() return kind end
     c.isExplored = function(s) return s.explored == true end
@@ -188,6 +191,56 @@ function getScriptManager() return { getCraftRecipe = function(_, name)
     local time = assert(RECIPES[name], name)
     return { getTime = function() return time end }
 end } end
+-- Hunger, thirst, sleep: what the game does with them
+CharacterStat = { HUNGER = "HUNGER", THIRST = "THIRST", FATIGUE = "FATIGUE", ENDURANCE = "ENDURANCE", PANIC = "PANIC", STRESS = "STRESS" }
+MoodleType = { FOOD_EATEN = "eaten", PAIN = "pain", PANIC = "panic" }
+IsoFlagType = { bed = "bed" }
+DOWN = { ["sitonground-sitting"] = true, sitonfurniture = true, onbed = true }
+function newObject(at, more)
+    local o = { class = "IsoObject", getContainerCount = function() return 0 end, hasWater = function() return false end,
+        isTaintedWater = function(s) return s.tainted == true end, getFluidAmount = function() return 20 end, getSprite = function() return {} end,
+        getProperties = function(s) return { has = function(_, f) return s.bed and f == "bed" end, get = function(_, n) return s[n] end } end,
+        isFurnitureOccupied = function() return false end, hasSpriteGrid = function() return true end, getSquare = function() return at end }
+    for k, v in pairs(more) do o[k] = v end
+    at.things = at.things or {}
+    table.insert(at.things, o)
+    return o
+end
+SeatingManager = { getInstance = function() return { getTilePositionCount = function(_, o) return o.seat and 1 or 0 end,
+    getFacingDirection = function() return "N" end } end }
+ISEatFoodAction = { new = function(_, c, item, share) return { character = c, ticks = 30, perform = function()
+    assert(c.inventory:contains(item), "eats out of the bag")
+    c.stats.HUNGER = math.max(0, c.stats.HUNGER + item:getHungChange() * share)
+    if share == 1 then c.inventory:Remove(item) else
+        local left = item:getHungChange() * (1 - share)
+        item.getHungChange = function() return left end
+    end
+    eaten = share
+end } end }
+ISDrinkFluidAction = { new = function(_, c, item, share) return { character = c, ticks = 30, perform = function()
+    assert(c.inventory:contains(item), "drinks out of the bag")
+    local f = item:getFluidContainer()
+    c.stats.THIRST = math.max(0, c.stats.THIRST - f:getAmount() * share / 2)
+    f:set(f:getAmount() * (1 - share))
+end } end }
+ISTakeWaterAction = { new = function(_, c, item, tap) return { character = c, ticks = 30, perform = function()
+    assert(math.abs(c.x - tap:getSquare():getX() - 0.5) < 1.7 and math.abs(c.y - tap:getSquare():getY() - 0.5) < 1.7, "drinks from afar")
+    if dry then return end
+    if item then item:getFluidContainer():set(1) else c.stats.THIRST = 0 end
+    taps = (taps or 0) + 1
+end } end }
+ISPathFindAction = { pathToSitOnFurniture = function(_, c, seat)
+    local a = { character = c, ticks = 20 }
+    a.perform = function() if not noSeat then a.goalFurnitureObject = seat c.x = seat:getSquare():getX() + 0.5 end end
+    return a
+end }
+ISRestAction = { new = function(_, c, seat) return { character = c, ticks = 10, perform = function() c.state = "sitonfurniture" end } end }
+ISSitOnGround = { new = function(_, c) return { character = c, ticks = 10, perform = function()
+    assert(c.state == nil, "sits down from " .. tostring(c.state)) c.state = "sitonground-sitting" end } end }
+ISWorldObjectContextMenu = { getBedQuality = function(_, bed) return bed and "goodBed" or "floor" end,
+    onGetOnBed = function(c, bed) ISTimedActionQueue.add({ character = c, ticks = 30, perform = function()
+        if not noBed then c.state = "onbed" c.x, c.y = bed:getSquare():getX() + 0.5, bed:getSquare():getY() + 0.5 end end }) end }
+function getSleepingEvent() return { setPlayerFallAsleep = function(_, c, h) slept = h end } end
 -- A house of several rooms in a row, five by five each
 function newHouse(id, x, y, names)
     local house, rooms = {}, {}
@@ -303,10 +356,19 @@ function newBody(x, y, z)
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end,
         getCurrentActionContextStateName = function(s) return s.state or "idle" end, playSound = function() end,
         setVariable = function(s, name, v)
+            if name == "forceGetUp" and DOWN[s.state] then s.state, s.stateTicks = "getup", 10 end
+            if name == "OnBedAnim" then s.lies = v end
             if name == "bOpenWindow" and not v and s.state == "openwindow" then s.state, s.stateTicks = nil, nil letGos = letGos + 1 end
         end, faceThisObject = function(s, o) s.facing = o end,
         Say = function(s) s.said = s.said + 1 end,
         inventory = newInventory(), getInventory = function(s) s.inventory.mine = true return s.inventory end,
+        stats = { HUNGER = 0, THIRST = 0, FATIGUE = 0, ENDURANCE = 1, PANIC = 0, STRESS = 0 }, moods = {},
+        getStats = function(s) return { get = function(_, k) return s.stats[k] end, set = function(_, k, v) s.stats[k] = v end,
+            add = function(_, k, v) s.stats[k] = s.stats[k] + v end } end,
+        getMoodles = function(s) return { getMoodleLevel = function(_, k) return s.moods[k] or 0 end } end,
+        isAsleep = function(s) return s.asleep == true end, setAsleep = function(s, v) s.asleep = v end, forceAwake = function(s) s.forced = true end,
+        setBed = function() end, setBedType = function() end, setAsleepTime = function() end, setLastHourSleeped = function() end,
+        setForceWakeUpTime = function(s, v) s.wakes = v end, getSleepingTabletEffect = function() return 0 end, getHoursSurvived = function() return 5 end,
         shouldBeTurning = function() return false end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
         getWornItem = function(s, place) return place == "shoes" and not barefoot and s or nil end,
         hasTrait = function() return false end, isWearingAwkwardGloves = function() return false end,
@@ -413,6 +475,7 @@ KinNative = {
         assert(how ~= "stomp" or zombie.down and KinNative.stompGap(b) < 0.6, "a stomp beside it")
         hows[how] = (hows[how] or 0) + 1
         assert(b.facing == zombie, "swing without facing")
+        assert(not DOWN[b.state] and not b.asleep, "swings sitting")
         b.armsUntil = now + 1000
         attacks = attacks + 1
         held = nil
@@ -455,6 +518,7 @@ function ISWalkToTimedAction:new(c, l) local o = ISBaseTimedAction.new(self, c) 
 current = {}
 ISTimedActionQueue = { queues = {}, clear = function(c) current[c] = nil end,
     add = function(a) assert(current[a.character] == nil, "two walks at once") current[a.character] = a end,
+    getTimedActionQueue = function(c) return { queue = { current[c] } } end,
     hasAction = function(a) return current[a.character] == a end }
 ISContextMenu = {}
 function tick(n)
@@ -467,6 +531,10 @@ function tick(n)
             end
         end
         for b in pairs(live) do
+            -- As processWakingUp: at that hour, or when told to
+            if b.asleep and (b.forced or (hours % 24 >= b.wakes and hours % 24 < b.wakes + 1)) then
+                b.asleep, b.forced, b.stats.FATIGUE = false, nil, b.forced and b.stats.FATIGUE or 0
+            end
             if b.step then b.x = b.x + math.cos(b.step) * 0.05 b.y = b.y + math.sin(b.step) * 0.05 end
         end
         if zombie and zombie.after then
@@ -474,6 +542,8 @@ function tick(n)
             if math.abs(d) > 0.4 then zombie.x = zombie.x + (d > 0 and 1 or -1) * zombie.speed end
         end
         for b, a in pairs(current) do
+            assert(not b.asleep, "acts in its sleep")
+            assert(not a.location or not DOWN[b.state], "walks off sitting")
             if not a.location then
                 if a.maxTime and not a.ticks then
                     assert(a:isValid() and not a:waitToStart(), "an action that cannot be")

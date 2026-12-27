@@ -71,6 +71,7 @@ local function litres(item)
 end
 
 local function drinkable(fluid)
+    if not fluid:canPlayerEmpty() then return false end     -- sealed
     if fluid:isPoisonous() or fluid:isTainted() then return false end
     local what = fluid:getPrimaryFluid()
     if not what or what:isCategory(FluidCategory.Alcoholic) then return false end
@@ -86,6 +87,8 @@ local function edible(item)
     if item:isSpice() then return false, "a spice" end
     return true
 end
+
+L.litres, L.drinkable, L.edible = litres, drinkable, edible
 
 -- What it has, in the pockets and in the bag
 function L.stock(body)
@@ -360,6 +363,8 @@ local function inSight(body, f)
     end
 end
 
+L.tiles, L.leashed, L.standAt, L.reaches, L.inSight = tiles, leashed, standAt, reaches, inSight
+
 -- The best thing to pick up from the floor
 local function nextOnFloor(npc)
     local body, known, best = npc.body, memory(npc), nil
@@ -423,6 +428,8 @@ local function houseOf(square)
     return building and building:getDef() or nil
 end
 
+L.feared, L.houseOf = feared, houseOf
+
 -- Another room of this house; the nearest first, other floors last
 local function nextRoom(npc, house)
     local known, best, bestGap = memory(npc), nil, nil
@@ -478,6 +485,8 @@ local function safe(body)
         and KinNative.hunters(body, L.BEHIND_TILES, false) == 0
         and KinNative.barred(body, K.Npc.BARRED_TILES) == 0
 end
+L.safe = safe
+
 
 -- Give up what is being done: an order came, or a zombie
 function L.drop(npc)
