@@ -116,7 +116,7 @@ player = { x = 10, y = 10, getZ = function() return 0 end,
 function getSpecificPlayer() return player end
 function getPlayer() return player end
 function addZombiesInOutfit() end
-bat = { class = "HandWeapon", getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
+bat = { class = "HandWeapon", getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
 worn = 0
 function newBody(x, y, z)
     return { class = "IsoPlayer", x = x + 0.5, y = y + 0.5, z = z, said = 0,
@@ -142,15 +142,29 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 3 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 4 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
     despawn = function(b) live[b] = nil end, isBody = function(b) return live[b] == true end,
     aim = function(b, on) b.aim = on end,
+    run = function(b, on) b.running = on end,
+    step = function(b, angle) b.step = angle >= 0 and angle or nil if b.step then steps = steps + 1 end end,
+    wayBack = function(b, tiles)
+        if cornered or not zombie then return -1 end
+        return b.x >= zombie.x and 0 or math.pi
+    end,
+    arms = function(b) return now < (b.armsUntil or 0) and "recovering" or "ready" end,
+    standing = function(b, r)
+        if not zombie or math.abs(zombie.x - b.x) > r then return 0 end
+        return crowd or 1
+    end,
     attack = function(b)
         assert(b.aim, "swing without aiming")
         assert(b.facing == zombie, "swing without facing")
+        b.armsUntil = now + 1000
+        attacks = attacks + 1
+        if math.abs(zombie.x - b.x) < 0.61 then shoves = shoves + 1 return end
         if zombie.tough then return end
         zombie.hits = zombie.hits + 1
         landed = landed + 1
@@ -167,8 +181,10 @@ KinNative = {
     end,
     report = function() return "bodies=1 updates=5 avg" end, silentPatches = function() return "" end,
 }
+steps, attacks, shoves = 0, 0, 0
 function newZombie(x, y)
-    return { x = x, y = y, hits = 0, getX = function(s) return s.x end, getY = function(s) return s.y end,
+    return { x = x, y = y, hits = 0, isOnFloor = function() return false end,
+        getCurrentActionContextStateName = function(s) return s.state or "idle" end, getX = function(s) return s.x end, getY = function(s) return s.y end,
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end }
 end
 ISWalkToTimedAction = { new = function(_, c, l) return { character = c, location = l } end }
@@ -185,6 +201,13 @@ function tick(n)
                 b.stateTicks = b.stateTicks - 1
                 if b.stateTicks == 0 then b.state, b.stateTicks = nil, nil end
             end
+        end
+        for b in pairs(live) do
+            if b.step then b.x = b.x + math.cos(b.step) * 0.05 b.y = b.y + math.sin(b.step) * 0.05 end
+        end
+        if zombie and zombie.after then
+            local d = zombie.after.x - zombie.x
+            if math.abs(d) > 0.4 then zombie.x = zombie.x + (d > 0 and 1 or -1) * zombie.speed end
         end
         for b, a in pairs(current) do
             if not a.location then current[b] = nil a:perform()

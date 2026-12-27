@@ -168,7 +168,11 @@ public final class Bridge {
         AIBrainPlayerControlVars vars = ai.getHumanControlVars();
         boolean moving = body.hasPath() && body.getPathFindBehavior2().shouldBeMoving();
         vars.aiming = n.aim;
-        vars.justMoved = moving;
+        boolean stepping = n.stepping && n.aim && !moving && !Fight.swinging(body);
+        vars.justMoved = moving || stepping;
+        vars.strafeX = 0;
+        vars.strafeY = 0;
+        if (stepping) Fight.step(n, body, vars);
         vars.running = n.run && moving && !n.aim;
         if (n.wantAttack) {
             n.wantAttack = false;
@@ -366,6 +370,19 @@ public final class Bridge {
     static int notice(IsoPlayer body, double radius) {
         Npc n = BODIES.get(body);
         return n == null ? 0 : Senses.notice(n, body, radius);
+    }
+
+    /** Step with the weapon up towards an angle of the world; below 0: stand. */
+    static void step(IsoPlayer body, double angle) {
+        Npc n = BODIES.get(body);
+        if (n == null) return;
+        n.stepping = angle >= 0;
+        n.stepAngle = angle;
+    }
+
+    static double wayBack(IsoPlayer body, double tiles, double leash) {
+        Npc n = BODIES.get(body);
+        return n == null ? -1 : Senses.wayBack(n, body, tiles, leash);
     }
 
     /** The oldest journal line about this body, or null. */

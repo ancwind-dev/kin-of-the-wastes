@@ -99,6 +99,43 @@ blocked = true
 tick(130)
 assert(K.Journal.problems == before + 2 and not npc.fighting, "leaves alone what it cannot reach")
 zombie, blocked = nil, false
+tick(200)
+
+-- several at once: the weapon is up in time, it steps back between swings and seldom shoves
+local home = npc.body.x
+steps, attacks, shoves, crowd = 0, 0, 0, 2
+zombie = newZombie(home + 6, npc.body.y)
+zombie.after, zombie.speed, zombie.tough = npc.body, 0.03, true
+tick(300)
+assert(attacks >= 5 and steps > 10, "swings and steps back: " .. attacks .. " " .. steps)
+assert(shoves <= attacks / 3, "keeps room for the weapon: " .. shoves .. " shoves of " .. attacks)
+assert(npc.body.x < home, "backs off from them")
+-- in a corner it fights on
+cornered, attacks = true, 0
+tick(200)
+assert(attacks >= 3 and not npc.body.step, "fights with its back to the wall: " .. attacks)
+cornered = nil
+zombie = nil
+tick(5)
+assert(not npc.fighting and not npc.body.step and not npc.body.aim, "stands easy afterwards")
+
+-- too many: runs until they are far, then stops running
+crowd = 5
+zombie = newZombie(npc.body.x + 4, npc.body.y)
+attacks = 0
+tick(3)
+assert(npc.state == "fleeing" and npc.body.running and not npc.body.aim, "runs from five")
+tick(200)
+assert(math.abs(npc.body.x - zombie.x) > 10 and not npc.body.running and attacks == 0, "until it is safe")
+-- an order that leads back to them is given up after a while
+local danger = square(math.floor(zombie.x), 12, 0)
+npc.body.said = 0
+Npc.go(npc, danger)
+tick(3000)
+assert(npc.order.kind == "hold" and npc.body.said == 1, "gives up an order that is too dangerous")
+zombie, crowd = nil, nil
+Npc.go(npc, square(12, 12, 0))
+tick(400)
 bites, health = 1, 80
 tick(5)
 bites, health = 0, 100
@@ -141,7 +178,7 @@ table.insert(news, "ERROR from Java")
 tick(30)
 local story = files[K.Journal.file]
 for _, part in ipairs({ "order: go to 22,12,0", "window: trying to open it", "window: does not give", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
-    "PROBLEM fighting", "leaving it alone", "=== MARK 1", "ERROR from Java", "fight over", "now: at" }) do
+    "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

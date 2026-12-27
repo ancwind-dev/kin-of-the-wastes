@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 3;
+    public static final int API_VERSION = 4;
 
     private KinNative() {}
 
@@ -78,6 +78,26 @@ public final class KinNative {
     /** Run instead of walk along the path. */
     public static void run(IsoPlayer body, boolean on) {
         Bridge.run(body, on);
+    }
+
+    /** Step towards an angle of the world (radians, 0 is east) while aiming, still facing the enemy; below 0: stand. */
+    public static void step(IsoPlayer body, double angle) {
+        Bridge.step(body, angle);
+    }
+
+    /** The best direction to get away from the zombies around with so many free tiles, or -1. */
+    public static double wayBack(IsoPlayer body, double tiles, double leash) {
+        return Bridge.wayBack(body, tiles, leash);
+    }
+
+    /** "ready", "swinging" or "recovering". */
+    public static String arms(IsoPlayer body) {
+        return Fight.arms(body);
+    }
+
+    /** How many zombies on their feet could get at the body. */
+    public static double standing(IsoPlayer body, double radius) {
+        return Senses.standing(body, radius);
     }
 
     /** Swing at whatever is in front, in the body's next update; attackResult then says how it went. */

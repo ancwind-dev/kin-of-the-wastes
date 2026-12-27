@@ -5,12 +5,15 @@ import java.util.Locale;
 import java.util.Map;
 import zombie.AttackType;
 import zombie.CombatManager;
+import zombie.ai.AIBrainPlayerControlVars;
 import zombie.ai.states.SwipeStatePlayer;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
+import zombie.core.skinnedmodel.animation.AnimationPlayer;
 import zombie.inventory.types.HandWeapon;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoWorld;
+import zombie.iso.Vector2;
 import zombie.network.fields.hit.HitInfo;
 
 /**
@@ -37,6 +40,26 @@ final class Fight {
         n.note("swing " + n.attacks + ": started, " + (body.isDoShove() ? "a shove" : "with the weapon")
             + (body.isAimAtFloor() ? ", at the ground" : "") + ", targets in reach " + body.getHitInfoList().size());
         return "started";
+    }
+
+    static boolean swinging(IsoPlayer body) {
+        return body.isAttackStarted() || body.isPerformingAttackAnimation();
+    }
+
+    /** What the arms are up to; an attack asked for in any state but "ready" comes to nothing. */
+    static String arms(IsoPlayer body) {
+        if (swinging(body)) return "swinging";
+        return !body.CanAttack() || body.getRecoilDelay() > 0 || body.getMeleeDelay() > 0 ? "recovering" : "ready";
+    }
+
+    /** The step in the body's own terms, x to its right and y ahead: IsoPlayer.updateMovementFromInput while aiming. */
+    static void step(Npc n, IsoPlayer body, AIBrainPlayerControlVars vars) {
+        AnimationPlayer anim = body.getAnimationPlayer();
+        if (anim == null || !anim.isReady()) return;
+        Vector2 v = new Vector2((float) Math.cos(n.stepAngle), (float) -Math.sin(n.stepAngle));
+        v.rotate(anim.getRenderedAngle());
+        vars.strafeX = v.x;
+        vars.strafeY = v.y;
     }
 
     /** An attack whose animation never came would block every later one. */

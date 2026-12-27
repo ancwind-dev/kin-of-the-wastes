@@ -26,6 +26,7 @@
     "IGUI_KinWastes_Reported": "The report is in the journal",
     "IGUI_KinWastes_Marked": "Marked in the journal",
     "IGUI_KinWastes_NoSpawn": "Nobody can stand there",
+    "IGUI_KinWastes_Danger": "Too dangerous",
     "IGUI_KinWastes_NoWay": "I can't get there",
     "IGUI_KinWastes_SinglePlayerOnly": "single player only",
     "IGUI_KinWastes_NoJava": "the Java part is not loaded, check ZombieBuddy",

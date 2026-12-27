@@ -9,9 +9,11 @@ import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.characters.Stats;
 import zombie.iso.IsoCell;
+import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoMovingObject;
 import zombie.iso.IsoWorld;
 import zombie.iso.LosUtil;
+import zombie.pathfind.PolygonalMap2;
 
 /**
  * Who sees whom. Zombies notice a player from inside the player's updateLOS, which bodies skip, so it is done here in
@@ -24,6 +26,8 @@ import zombie.iso.LosUtil;
  */
 final class Senses {
     private static final double SIGHT_TILES = 16;
+    private static final double DOWN_TILES = 2.5;
+    private static final int DIRECTIONS = 16;
 
     private Senses() {}
 
@@ -75,21 +79,96 @@ final class Senses {
             && distSq(z, body) < SIGHT_TILES * SIGHT_TILES && sees(cell, z, body);
     }
 
-    /** The nearest zombie the body could walk up to and hit; one behind a window is not. */
+    /**
+     * The zombie to deal with first: the nearest one the body could walk up to and hit; one behind a window is not. One
+     * on its feet comes before one lying down that is up to DOWN_TILES closer.
+     */
     static IsoZombie nearest(IsoPlayer body, double radius) {
         IsoCell cell = IsoWorld.instance.currentCell;
         if (cell == null || body.getCurrentSquare() == null) return null;
         IsoZombie best = null;
-        double bestSq = radius * radius;
+        double bestScore = Double.MAX_VALUE;
         for (IsoZombie z : cell.getZombieList()) {
             double d = distSq(z, body);
-            if (d > bestSq || !isEnemy(z, body)) continue;
-            LosUtil.TestResults r = line(cell, body, z);
-            if (!clear(r) || r == LosUtil.TestResults.ClearThroughWindow) continue;
+            if (d > radius * radius || !isEnemy(z, body)) continue;
+            double score = Math.sqrt(d) + (isDown(z) ? DOWN_TILES : 0);
+            if (score >= bestScore || !reachable(cell, body, z)) continue;
             best = z;
-            bestSq = d;
+            bestScore = score;
         }
         return best;
+    }
+
+    /** How many zombies on their feet (or crawling) could get at the body. */
+    static int standing(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z) && reachable(cell, body, z)) count++;
+        }
+        return count;
+    }
+
+    /**
+     * The direction (radians, 0 is east) in which so many tiles are free and which ends farthest from the nearest
+     * zombie, or -1. No farther than the leash from the player: beyond it the world is not loaded.
+     */
+    static double wayBack(Npc n, IsoPlayer body, double tiles, double leash) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return -1;
+        List<IsoZombie> enemies = new ArrayList<>();
+        double sight = tiles + 8;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) enemies.add(z);
+        }
+        if (enemies.isEmpty()) return -1;
+        IsoPlayer player = IsoPlayer.players[0];
+        double now = nearestGap(enemies, body.getX(), body.getY());
+        double best = -1;
+        double bestScore = now;   // a way that ends closer to one of them is none
+        for (int i = 0; i < DIRECTIONS; i++) {
+            double angle = 2 * Math.PI * i / DIRECTIONS;
+            double x = body.getX() + Math.cos(angle) * tiles;
+            double y = body.getY() + Math.sin(angle) * tiles;
+            if (player != null && Math.hypot(x - player.getX(), y - player.getY()) > leash) continue;
+            double score = nearestGap(enemies, x, y);
+            // Halfway too: not past one of them
+            score = Math.min(score, nearestGap(enemies, (x + body.getX()) / 2, (y + body.getY()) / 2) + tiles / 4);
+            // Keep to the last direction rather than waver between two equal ones
+            if (n.stepping) score += 0.2 * Math.cos(angle - n.stepAngle);
+            if (score <= bestScore || !free(cell, body, x, y)) continue;
+            best = angle;
+            bestScore = score;
+        }
+        return best;
+    }
+
+    private static double nearestGap(List<IsoZombie> enemies, double x, double y) {
+        double best = Double.MAX_VALUE;
+        for (IsoZombie z : enemies) best = Math.min(best, Math.hypot(z.getX() - x, z.getY() - y));
+        return best;
+    }
+
+    /** Can the body walk there in a straight line? */
+    private static boolean free(IsoCell cell, IsoPlayer body, double x, double y) {
+        int z = (int) Math.floor(body.getZ());
+        IsoGridSquare end = cell.getGridSquare((int) Math.floor(x), (int) Math.floor(y), z);
+        if (end == null || !end.isFree(false)) return false;
+        LosUtil.TestResults r = LosUtil.lineClear(cell, (int) Math.floor(body.getX()), (int) Math.floor(body.getY()), z,
+            end.getX(), end.getY(), z, false);
+        // True: something is in the way
+        return r == LosUtil.TestResults.Clear
+            && !PolygonalMap2.instance.lineClearCollide(body.getX(), body.getY(), (float) x, (float) y, z);
+    }
+
+    private static boolean isDown(IsoZombie z) {
+        return z.isOnFloor() && !z.isCrawling();
+    }
+
+    private static boolean reachable(IsoCell cell, IsoPlayer body, IsoZombie z) {
+        LosUtil.TestResults r = line(cell, body, z);
+        return clear(r) && r != LosUtil.TestResults.ClearThroughWindow;
     }
 
     /** The closest zombies around, what they do and whom they want: for the journal and the debug window. */

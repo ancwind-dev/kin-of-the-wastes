@@ -1,9 +1,11 @@
--- One NPC: its body, its order ("hold" or "go") and the reflex to fight zombies that come close.
+-- One NPC: its body, its order ("hold" or "go") and the reflex to deal with zombies that come close
+-- (KinWastes/Combat).
 -- Every decision is written to the journal together with its reason (KinWastes/Journal).
 -- Not saved: an NPC is gone after the game is closed (docs/PLAN.md, stage 0).
 
 require "KinWastes/Journal"
 require "KinWastes/Windows"
+require "KinWastes/Combat"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
 
@@ -13,16 +15,10 @@ local Npc = {
     NOTICE_MS = 400,        -- how often zombies get a chance to see the NPC
     NOTICE_TILES = 14,
     FIGHT_TILES = 7,        -- a zombie this close is fought, farther ones are left alone
-    AIM_MS = 400,           -- weapon up for this long before the first swing
-    SWING_MS = 300,         -- between tries; the game itself decides when the arms are free
-    REPATH_MS = 700,        -- while chasing something that moves
-    CHASE_MS = 5000,        -- a zombie not one step closer for this long cannot be reached ...
-    IGNORE_MS = 8000,       -- ... and is left alone for a while
     CHECK_MS = 3000,        -- after spawning: one line in the log on whether the body really works
     SETTLE_MS = 2000,       -- after a fight: wait at most this long for the arms to come down before walking
     MAX_FAILS = 2,          -- walks that ended short of the goal before looking for another way
     STUCK_MS = 6000,        -- walking without moving
-    FRUITLESS_MS = 15000,   -- fighting without hurting anything
     BUSY_SNAPSHOT_MS = 5000,
     IDLE_SNAPSHOT_MS = 30000,
     MAX_ERRORS = 5,
@@ -123,6 +119,7 @@ local function setOrder(npc, order)
     halt(npc)
     npc.order = order
     npc.fails = 0
+    npc.flights = 0
     npc.entry, npc.triedWindows, npc.windowsTried = nil, nil, nil
 end
 
@@ -179,69 +176,7 @@ function Npc.toggleFight(npc)
     K.log("order: fight zombies " .. tostring(npc.fight), npc)
 end
 
-local function reach(body)
-    local weapon = body:getPrimaryHandItem()
-    if weapon and instanceof(weapon, "HandWeapon") then return math.max(0.8, weapon:getMaxRange() - 0.15) end
-    return 0.8
-end
-
-local function beginFight(npc, now)
-    halt(npc)
-    npc.fighting = { since = now, hits = KinNative.hits(npc.body), swings = npc.swings }
-    K.note(npc, "a zombie is close, fighting. " .. KinNative.threats(npc.body, Npc.FIGHT_TILES))
-end
-
-local function endFight(npc, why, now)
-    local f = npc.fighting
-    K.log(string.format("fight over (%s): %.1f s, %d swings asked, %d hits, health %.0f", why, (now - f.since) / 1000,
-        npc.swings - f.swings, KinNative.hits(npc.body) - f.hits, npc.body:getBodyDamage():getOverallBodyHealth()), npc)
-    npc.fighting = nil
-    npc.fails = 0
-    npc.settleUntil = now + Npc.SETTLE_MS
-    halt(npc)
-end
-
--- False when the zombie cannot be reached
-local function chase(npc, zombie, gap, now)
-    if npc.quarry ~= zombie or gap < npc.quarryGap - 0.3 then
-        npc.quarry, npc.quarryGap, npc.quarryAt = zombie, gap, now
-    elseif now - npc.quarryAt > Npc.CHASE_MS then
-        K.log(string.format("PROBLEM no closer than %.1f tiles to the zombie for %d s, leaving it alone", gap,
-            Npc.CHASE_MS / 1000), npc)
-        npc.quarry = nil
-        npc.ignoreUntil = now + Npc.IGNORE_MS
-        return false
-    end
-    setState(npc, "closing in", string.format("the zombie is %.1f tiles away", gap))
-    setAim(npc, false, now)
-    if now >= npc.nextPath then
-        npc.nextPath = now + Npc.REPATH_MS
-        walk(npc, zombie:getCurrentSquare())
-    end
-    return true
-end
-
-local function fight(npc, zombie, now)
-    local body = npc.body
-    local gap = distance(body, zombie:getX(), zombie:getY())
-    if gap > reach(body) then return chase(npc, zombie, gap, now) end
-    npc.quarry = nil
-    setState(npc, "fighting", string.format("within reach, %.1f tiles", gap))
-    halt(npc)
-    setAim(npc, true, now)
-    body:faceThisObject(zombie)
-    if now - npc.aimSince >= Npc.AIM_MS and now >= npc.nextSwing then
-        npc.nextSwing = now + Npc.SWING_MS
-        npc.swings = npc.swings + 1
-        KinNative.attack(body)
-    end
-    local f = npc.fighting
-    if now - f.since > Npc.FRUITLESS_MS and not f.told and KinNative.hits(body) == f.hits then
-        f.told = true
-        K.log("PROBLEM fighting for " .. Npc.FRUITLESS_MS / 1000 .. " s and hurt nobody. " .. Npc.snapshot(npc), npc)
-    end
-    return true
-end
+local act = { halt = halt, walk = walk, busy = busy, setAim = setAim, setState = setState }
 
 -- A walk that begins while the arms are still up ends at once
 local function settling(npc, now)
@@ -359,14 +294,13 @@ local function think(npc, player, now)
     end
     -- Half through a window nothing else can be done
     if npc.bodyState:find("^climb") then return end
-    -- One that could not be reached is still hit when it comes by itself
-    local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
-    local zombie = npc.fight and KinNative.nearestZombie(body, ignoring and reach(body) or Npc.FIGHT_TILES) or nil
-    if zombie then
-        if not npc.fighting then beginFight(npc, now) end
-        if fight(npc, zombie, now) then return end
+    if K.Combat.think(npc, now, act) then return end
+    -- An order that leads into them again and again is not worth dying for
+    if npc.order.kind == "go" and (npc.flights or 0) >= K.Combat.MAX_FLIGHTS then
+        setOrder(npc, { kind = "hold" })
+        K.log("gave up: too dangerous there", npc)
+        body:Say(getText("IGUI_KinWastes_Danger"))
     end
-    if npc.fighting then endFight(npc, zombie and "out of reach" or "nobody left", now) end
     calm(npc, now)
 end
 

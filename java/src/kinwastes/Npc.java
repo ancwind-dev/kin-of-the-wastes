@@ -16,6 +16,9 @@ final class Npc {
     boolean aim;
     boolean run;
     boolean wantAttack;
+    /** Stepping with the weapon up, in this direction of the world (radians, 0 is east). */
+    boolean stepping;
+    double stepAngle;
     String attackResult = "none";
     long attacks;
     long landed;

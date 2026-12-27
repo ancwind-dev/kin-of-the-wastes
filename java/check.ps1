@@ -56,7 +56,7 @@ if ($failed) { throw "$failed run(s) failed, logs in $out" }
 # The Lua brain against a fake world (java\test\world.lua), in the game's own Lua engine; it wants stdlib.lua from the game folder
 Write-Host '== brain'
 $lua = Join-Path $root '..\mod\42\media\lua\client\KinWastes'
-$files = @((Join-Path $root 'test\world.lua')) + @('Core', 'Journal', 'Windows', 'Npc', 'DebugWindow', 'DebugMenu' | ForEach-Object { Join-Path $lua "$_.lua" }) + @((Join-Path $root 'test\brain.lua'))
+$files = @((Join-Path $root 'test\world.lua')) + @('Core', 'Journal', 'Windows', 'Combat', 'Npc', 'DebugWindow', 'DebugMenu' | ForEach-Object { Join-Path $lua "$_.lua" }) + @((Join-Path $root 'test\brain.lua'))
 Push-Location -LiteralPath $KinPzDir
 try { & "$KinJdk\bin\java.exe" -cp $KinPzJar (Join-Path $root 'test\BrainRun.java') @files } finally { Pop-Location }
 if ($LASTEXITCODE) { throw 'the brain test failed' }

@@ -26,6 +26,7 @@
     "IGUI_KinWastes_Reported": "Отчёт в журнале",
     "IGUI_KinWastes_Marked": "Отмечено в журнале",
     "IGUI_KinWastes_NoSpawn": "Там никто не встанет",
+    "IGUI_KinWastes_Danger": "Там слишком опасно",
     "IGUI_KinWastes_NoWay": "Мне туда не пройти",
     "IGUI_KinWastes_SinglePlayerOnly": "только одиночная игра",
     "IGUI_KinWastes_NoJava": "Java-часть не загружена, проверь ZombieBuddy",
