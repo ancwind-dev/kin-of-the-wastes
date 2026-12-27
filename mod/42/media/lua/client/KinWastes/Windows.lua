@@ -1,20 +1,25 @@
--- Getting in through a window. The game's pathfinding walks a character through a window that is open or has no glass
--- left, and takes any other for a wall. So when there is no way to the goal, the NPC picks a window that could
--- make one, walks up to it and opens it, or breaks it and clears the glass. The climbing itself is the pathfinder's.
+-- Getting in through a window. The game's pathfinding takes a shut window for a wall, and a locked door for a way in:
+-- even next to an open window it leads to the door (seen in game, 0.0.3). So when a walk ends short of the goal, the
+-- NPC picks a window that leads there, walks up to it, opens it, or breaks it and clears the glass, and climbs
+-- through by itself. Only then the pathfinder is asked again, from the other side.
 -- The game's own "open window" is of no use: for anyone but a real player it plays the animation and opens nothing.
 
 require "KinWastes/Journal"
 require "TimedActions/ISBaseTimedAction"
 require "TimedActions/ISSmashWindow"
 require "TimedActions/ISRemoveBrokenGlass"
+require "TimedActions/ISClimbThroughWindow"
 
 local K = KinWastes
 local W = {
     NEAR_NPC = 8,           -- tiles searched around the NPC ...
     NEAR_GOAL = 12,         -- ... and around its goal
     MAX_TRIED = 4,          -- windows per order
+    OPEN_BONUS = 15,        -- an open window is worth this many tiles more
     MAX_WORK = 5,           -- actions on one window
-    SETTLE_MS = 700,        -- the pathfinder learns about an opened window a little later
+    MAX_CLIMBS = 3,         -- tries to get through one window
+    CLIMB_START_MS = 1500,  -- the body may take this long to begin climbing ...
+    CLIMB_MS = 12000,       -- ... and this long to be through
 }
 K.Windows = W
 
@@ -70,21 +75,26 @@ local function otherSide(window)
     return getCell():getGridSquare(s:getX() - 1, s:getY(), s:getZ())
 end
 
+-- Would this window help? Its far side must be in the building the goal is in, or outside if the goal is.
 local function consider(npc, window, list)
     local a, b = window:getSquare(), otherSide(window)
     if not a or not b or npc.triedWindows[window] then return end
-    if passable(window) or window:isInvincible() or window:isBarricaded() then return end
+    if window:isInvincible() or window:isBarricaded() then return end
     local body, goal = npc.body, npc.order
     local here = body:getCurrentSquare()
-    local room = here and here:getRoom()
+    local target = getCell():getGridSquare(goal.x, goal.y, goal.z)
+    if not here or not target then return end
+    local room = here:getRoom()
     local near, far = a, b
     local aSame, bSame = a:getRoom() == room, b:getRoom() == room
     if (bSame and not aSame) or (aSame == bSame
             and distance(b, body:getX(), body:getY()) < distance(a, body:getX(), body:getY())) then
         near, far = b, a
     end
+    if far:getBuilding() ~= target:getBuilding() then return end
     table.insert(list, { window = window, near = near, far = far,
-        cost = distance(near, body:getX(), body:getY()) + distance(far, goal.x, goal.y) })
+        cost = distance(near, body:getX(), body:getY()) + distance(far, goal.x, goal.y)
+            - (passable(window) and W.OPEN_BONUS or 0) })
 end
 
 local function search(npc, cx, cy, radius, list, seen)
@@ -114,49 +124,84 @@ function W.begin(npc)
         if not best or c.cost < best.cost then best = c end
     end
     if not best then
-        K.note(npc, "windows: none that could be opened")
+        K.note(npc, "windows: none that would lead there")
         return false
     end
     npc.triedWindows[best.window] = true
     npc.windowsTried = npc.windowsTried + 1
-    npc.entry = { window = best.window, near = best.near, far = best.far, walks = 0, work = 0 }
+    npc.entry = { window = best.window, near = best.near, far = best.far, walks = 0, work = 0, climbs = 0 }
     K.log("trying the window at " .. where(best.window:getSquare()) .. " (" .. #list .. " to choose from), from "
         .. where(best.near) .. " to " .. where(best.far), npc)
     return true
 end
 
-local function drop(npc, why)
-    K.note(npc, "window: " .. why)
+local function drop(npc, why, problem)
+    K.log((problem and "PROBLEM window: " or "window: ") .. why, npc)
     npc.entry = nil
     return "failed"
 end
 
--- One step of the present window; called while no action is running. "busy", "ready" (the way is open) or "failed".
+-- Is the body on the far side of the window by now?
+local function across(body, e)
+    local s = e.window:getSquare()
+    local inside                            -- on the window's own square's side of its edge
+    if e.window:isNorth() then inside = body:getY() >= s:getY() else inside = body:getX() >= s:getX() end
+    return inside == (e.far == s)
+end
+
+local function climb(npc, e, now, start)
+    if e.climbs >= W.MAX_CLIMBS then return drop(npc, "could not climb through in " .. e.climbs .. " tries", true) end
+    if not e.window:canClimbThrough(npc.body) then
+        return drop(npc, "it is open, but the game will not let me climb", true)
+    end
+    e.climbs = e.climbs + 1
+    e.climbAt = now
+    K.note(npc, "window: the way is open, climbing")
+    start(npc, ISClimbThroughWindow:new(npc.body, e.window, 0))
+    return "busy"
+end
+
+-- After climb(): nil when it has to be tried again
+local function climbing(npc, e, now)
+    local body = npc.body
+    local state = tostring(body:getCurrentActionContextStateName())
+    local spent = now - e.climbAt
+    if state:find("climb") or state == "falldown" or state == "onground" or state == "getup" then
+        if spent < W.CLIMB_MS then return "busy" end
+        return drop(npc, "stuck in it, body " .. state, true)
+    end
+    if across(body, e) then
+        K.log(string.format("window: I am through, %.1f s", spent / 1000), npc)
+        npc.entry = nil
+        return "ready"
+    end
+    if spent < W.CLIMB_START_MS then return "busy" end
+    K.note(npc, "window: still on the same side, body " .. state)
+    e.climbAt = nil
+    return nil
+end
+
+-- One step of the present window; called while no action is running. "busy", "ready" (on the other side) or "failed".
 -- start(npc, action) and walk(npc, square) come from Npc.lua.
 function W.step(npc, now, start, walk)
     local e, body = npc.entry, npc.body
     local window = e.window
-    if window:getObjectIndex() == -1 then return drop(npc, "it is gone") end
-    if passable(window) then
-        if not e.openAt then
-            e.openAt = now
-            K.note(npc, "window: the way is open")
-        end
-        if now - e.openAt < W.SETTLE_MS then return "busy" end
-        npc.entry = nil
-        if not window:canClimbThrough(body) then K.note(npc, "WARN window: open, but the game will not let me climb") end
-        return "ready"
+    if e.climbAt then
+        local result = climbing(npc, e, now)
+        if result then return result end
     end
+    if window:getObjectIndex() == -1 then return drop(npc, "it is gone") end
     local here = body:getCurrentSquare()
     if here ~= e.near then
-        if e.walks >= 2 then return drop(npc, "cannot get to it") end
+        if e.walks >= 3 then return drop(npc, "cannot get to it") end
         e.walks = e.walks + 1
         walk(npc, e.near)
         return "busy"
     end
-    if e.work >= W.MAX_WORK then return drop(npc, "PROBLEM still shut after " .. e.work .. " tries") end
-    e.work = e.work + 1
     if window:isBarricaded() then return drop(npc, "it is barricaded") end
+    if passable(window) then return climb(npc, e, now, start) end
+    if e.work >= W.MAX_WORK then return drop(npc, "still shut after " .. e.work .. " tries", true) end
+    e.work = e.work + 1
     if window:isSmashed() then
         K.note(npc, "window: clearing the glass")
         start(npc, ISRemoveBrokenGlass:new(body, window))

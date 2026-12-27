@@ -1,5 +1,6 @@
 -- The journal: the story of every NPC, written to be read afterwards, when nobody can look at the screen any more.
--- %USERPROFILE%\Zomboid\Lua\KinWastes_journal_<1..5>.txt, a new one each session, the oldest is overwritten.
+-- %USERPROFILE%\Zomboid\mod_storage\kinofthewastes\KinWastes_journal_<1..5>.txt (the game gives each mod its own
+-- folder), a new one each session, the oldest is overwritten.
 --   K.log   what matters: also goes to console.txt
 --   K.note  everything else: the journal only
 -- Write down changes and reasons, not repetitions. Lines that begin with PROBLEM, WARN or ERROR are what to look for.
@@ -8,6 +9,7 @@ require "KinWastes/Core"
 
 local K = KinWastes
 local J = {
+    FOLDER = "Zomboid/mod_storage/kinofthewastes/",
     SLOTS = 5,
     FLUSH_MS = 1000,        -- the file is closed after every write, so a crash loses a second at most
     MAX_LINES = 60000,      -- about 6 MB
@@ -52,7 +54,7 @@ end
 
 function J.flush()
     if not J.file or #J.pending == 0 then return end
-    local writer = getFileWriter(J.file, true, true)
+    local writer = getModStorage():appender(J.file)
     if writer then
         writer:write(table.concat(J.pending, "\r\n") .. "\r\n")
         writer:close()
@@ -63,13 +65,13 @@ end
 local function nextSlot()
     local name = "KinWastes_journal_slot.txt"
     local slot = 0
-    local reader = getFileReader(name, true)
+    local reader = getModStorage():reader(name)
     if reader then
         slot = tonumber(reader:readLine() or "") or 0
         reader:close()
     end
     slot = slot % J.SLOTS + 1
-    local writer = getFileWriter(name, true, false)
+    local writer = getModStorage():writer(name)
     writer:write(string.format("%d", slot))
     writer:close()
     return slot
@@ -92,10 +94,10 @@ function J.start()
         return
     end
     J.file = string.format("KinWastes_journal_%d.txt", slot)
-    local writer = getFileWriter(J.file, true, false)   -- empties what the slot held
+    local writer = getModStorage():writer(J.file)   -- empties what the slot held
     writer:write("Kin of the Wastes journal. Columns: real seconds, game clock | who | what\r\n")
     writer:close()
-    K.log("journal: Zomboid/Lua/" .. J.file)
+    K.log("journal: " .. J.FOLDER .. J.file)
     K.note(nil, "game " .. getCore():getVersion() .. ", debug " .. tostring(getDebug()) .. ", mods: " .. modList())
 end
 

@@ -24,8 +24,8 @@ UIFont
 addAreaHighlightForPlayer
 getActivatedMods
 getCore
-getFileReader
-getFileWriter
+getModStorage
+ISClimbThroughWindow
 getGameTime
 getMouseXScaled
 getMouseYScaled

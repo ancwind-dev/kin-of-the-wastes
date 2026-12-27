@@ -21,17 +21,19 @@ squares = {}
 function square(x, y, z)
     local key = x .. "," .. y .. "," .. z
     squares[key] = squares[key] or { getX = function() return x end, getY = function() return y end, getZ = function() return z end,
-        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, isOutside = function(s) return s.room == nil end }
+        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room end, isOutside = function(s) return s.room == nil end }
     return squares[key]
 end
 function getCell() return { getGridSquare = function(_, x, y, z) return square(x, y, z) end } end
 -- files, the clock, the interface: just enough to run
 files = {}
-function getFileWriter(name, _, append)
-    if not append then files[name] = "" end
+local function out(name)
     return { write = function(_, t) files[name] = (files[name] or "") .. t end, close = function() end }
 end
-function getFileReader(name) return { readLine = function() return files[name] end, close = function() end } end
+function getModStorage()
+    return { writer = function(_, name) files[name] = "" return out(name) end, appender = function(_, name) return out(name) end,
+        reader = function(_, name) return files[name] and { readLine = function() return files[name] end, close = function() end } end }
+end
 function getGameTime() return { getHour = function() return 12 end, getMinutes = function() return 5 end } end
 function getCore() return { getVersion = function() return "test" end, isKey = function(_, name, key) return key == 37 end } end
 function getActivatedMods() return { size = function() return 1 end, get = function() return "KinOfTheWastes" end } end
@@ -83,6 +85,14 @@ function ISBaseTimedAction:new(character) local o = { character = character } se
 function ISBaseTimedAction:perform() end
 ISSmashWindow = { new = function(_, c, w) return { character = c, window = w, perform = function() w.smashed = true end } end }
 ISRemoveBrokenGlass = { new = function(_, c, w) return { character = c, window = w, perform = function() w.cleared = true end } end }
+-- The body is in the window for a while, then on the other side
+ISClimbThroughWindow = { new = function(_, c, w) return { character = c, window = w, perform = function()
+    assert(w.open or w.cleared, "climbs through a shut window")
+    climbs = climbs + 1
+    if stuck then return end
+    c.state, c.stateTicks, c.x = "climbwindow", 20, w:getSquare():getX() + (c.x < w:getSquare():getX() and 0.5 or -0.5)
+end } end }
+climbs = 0
 function newWindow(near)
     local w = { near = near, getSquare = function(s) return s.near end, isNorth = function() return false end,
         IsOpen = function(s) return s.open == true end, isSmashed = function(s) return s.smashed == true end,
@@ -105,7 +115,7 @@ function newBody(x, y, z)
         getX = function(s) return s.x end, getY = function(s) return s.y end, getZ = function(s) return s.z end,
         isDead = function(s) return s.dead == true end,
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end,
-        getCurrentActionContextStateName = function() return "idle" end, playSound = function() end, faceThisObject = function(s, o) s.facing = o end,
+        getCurrentActionContextStateName = function(s) return s.state or "idle" end, playSound = function() end, faceThisObject = function(s, o) s.facing = o end,
         Say = function(s) s.said = s.said + 1 end,
         getInventory = function() return { AddItem = function(_, n)
             if n == "Base.BaseballBat" then return bat end
@@ -115,7 +125,8 @@ function newBody(x, y, z)
         getPrimaryHandItem = function(s) return s.hand end,
         getBodyDamage = function() return { getOverallBodyHealth = function() return health end, getNumPartsBitten = function() return bites end,
             getNumPartsScratched = function() return 0 end, getNumPartsBleeding = function() return 0 end, IsInfected = function() return false end } end,
-        getDescriptor = function() return { getForename = function() return "Test" end, getSurname = function() return "Body" end } end }
+        getDescriptor = function() return { getForename = function() return "Test" end, getSurname = function() return "Body" end,
+            getVoicePrefix = function() return "VoiceMale" end, getVoiceType = function() return 1 end } end }
 end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
@@ -158,12 +169,18 @@ ISContextMenu = {}
 function tick(n)
     for _ = 1, n do
         now = now + 50
+        for b in pairs(live) do
+            if b.stateTicks then
+                b.stateTicks = b.stateTicks - 1
+                if b.stateTicks == 0 then b.state, b.stateTicks = nil, nil end
+            end
+        end
         for b, a in pairs(current) do
             if not a.location then current[b] = nil a:perform()
             else
             local dx, dy = a.location:getX() + 0.5 - b.x, a.location:getY() + 0.5 - b.y
             local d = math.sqrt(dx * dx + dy * dy)
-            if (wall and not wall() and a.location:getX() >= 20) or (blocked and a.location ~= allowed) or d < 0.2 then current[b] = nil
+            if (wall and (a.location:getX() >= 20) ~= (b.x >= 20)) or (blocked and a.location ~= allowed) or d < 0.2 then current[b] = nil
             else b.x = b.x + dx / d * 0.15 b.y = b.y + dy / d * 0.15 end
             end
         end

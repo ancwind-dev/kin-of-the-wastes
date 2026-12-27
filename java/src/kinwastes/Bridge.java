@@ -1,12 +1,16 @@
 package kinwastes;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
+
 import zombie.AttackType;
 import zombie.ai.AIBrainPlayerControlVars;
 import zombie.ai.states.SwipeStatePlayer;
@@ -17,6 +21,8 @@ import zombie.characters.SurvivorDesc;
 import zombie.characters.SurvivorFactory;
 import zombie.characters.component.AIComponent;
 import zombie.characters.component.CharacterInputComponent;
+import zombie.core.skinnedmodel.population.VoiceStyle;
+import zombie.core.skinnedmodel.population.VoiceStyles;
 import zombie.iso.IsoCamera;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoGridSquare;
@@ -220,6 +226,7 @@ public final class Bridge {
         if (square == null) return fail("that square is not loaded");
         if (!square.isFree(false)) return fail("that square is occupied");
         SurvivorDesc desc = SurvivorFactory.CreateSurvivor(SurvivorFactory.SurvivorType.Neutral, female);
+        giveVoice(desc, female);   // before the body: its constructor reads the voice
         IsoPlayer body = new IsoPlayer(cell, desc, x, y, z);   // the constructor puts it on the cell's object list
         BODIES.put(body, new Npc());
         body.setNpc(true);
@@ -230,6 +237,21 @@ public final class Bridge {
         body.setCurrentSquareFromPosition();
         body.setSceneCulled(false);
         return body;
+    }
+
+    /** A descriptor speaks with a woman's voice unless told otherwise; the choice is the one of character creation. */
+    private static void giveVoice(SurvivorDesc desc, boolean female) {
+        desc.setVoicePrefix(female ? "VoiceFemale" : "VoiceMale");
+        desc.setVoicePitch(ThreadLocalRandom.current().nextInt(-30, 31));   // the game's slider goes from -100 to 100
+        if (VoiceStyles.instance == null) return;
+        List<VoiceStyle> fitting = new ArrayList<>();
+        for (VoiceStyle style : VoiceStyles.instance.styles) {
+            if (style.prefix != null && style.bodyTypeDefault == (female ? 1 : 2)) fitting.add(style);
+        }
+        if (fitting.isEmpty()) return;
+        VoiceStyle style = fitting.get(ThreadLocalRandom.current().nextInt(fitting.size()));
+        desc.setVoicePrefix(style.prefix);
+        desc.setVoiceType(style.voiceType);
     }
 
     private static IsoPlayer fail(String why) {

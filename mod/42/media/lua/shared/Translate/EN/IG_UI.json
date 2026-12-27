@@ -17,7 +17,7 @@
     "IGUI_KinWastes_Report": "Report",
     "IGUI_KinWastes_Mark": "Mark a problem",
     "IGUI_KinWastes_PickHint": "%1: click on the ground. Shift: several times, right button: cancel.",
-    "IGUI_KinWastes_Status": "NPCs: %1. Problems noticed: %2. Journal: Zomboid/Lua/%3",
+    "IGUI_KinWastes_Status": "NPCs: %1. Problems noticed: %2. Journal: %3",
     "IGUI_KinWastes_LineState": "Does: %1. Order: %2",
     "IGUI_KinWastes_LineBody": "Place: %1. Body: %2. Action: %3",
     "IGUI_KinWastes_LineHealth": "Health: %1 (%2)",

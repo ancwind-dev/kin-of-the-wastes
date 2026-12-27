@@ -19,6 +19,7 @@ local Npc = {
     CHASE_MS = 5000,        -- a zombie not one step closer for this long cannot be reached ...
     IGNORE_MS = 8000,       -- ... and is left alone for a while
     CHECK_MS = 3000,        -- after spawning: one line in the log on whether the body really works
+    SETTLE_MS = 2000,       -- after a fight: wait at most this long for the arms to come down before walking
     MAX_FAILS = 2,          -- walks that ended short of the goal before looking for another way
     STUCK_MS = 6000,        -- walking without moving
     FRUITLESS_MS = 15000,   -- fighting without hurting anything
@@ -66,7 +67,8 @@ function Npc.spawn(square)
     table.insert(K.npcs, npc)
     local ok, err = pcall(equip, body)
     if not ok then K.log("ERROR could not equip: " .. tostring(err), npc) end
-    K.log("spawned at " .. square:getX() .. "," .. square:getY() .. "," .. square:getZ(), npc)
+    K.log("spawned at " .. square:getX() .. "," .. square:getY() .. "," .. square:getZ() .. (female and ", a woman, " or ", a man, ")
+        .. tostring(desc:getVoicePrefix()) .. " " .. tostring(desc:getVoiceType()), npc)
     return npc
 end
 
@@ -167,6 +169,7 @@ local function endFight(npc, why, now)
         npc.swings - f.swings, KinNative.hits(npc.body) - f.hits, npc.body:getBodyDamage():getOverallBodyHealth()), npc)
     npc.fighting = nil
     npc.fails = 0
+    npc.settleUntil = now + Npc.SETTLE_MS
     halt(npc)
 end
 
@@ -212,9 +215,19 @@ local function fight(npc, zombie, now)
     return true
 end
 
+-- A walk that begins while the arms are still up ends at once
+local function settling(npc, now)
+    if not npc.settleUntil or now >= npc.settleUntil or npc.bodyState == "idle" or npc.bodyState == "movement" then
+        npc.settleUntil = nil
+        return false
+    end
+    return true
+end
+
 local function calm(npc, now)
     local body, order = npc.body, npc.order
     setAim(npc, false, now)
+    if settling(npc, now) then return end
     if order.kind ~= "go" then
         halt(npc)
         setState(npc, "holding", "nothing to do")
@@ -262,8 +275,9 @@ local function watch(npc, now)
     local health = damage:getOverallBodyHealth()
     local wounds = string.format("bites %d, scratches %d, bleeding %d, infected %s", damage:getNumPartsBitten(),
         damage:getNumPartsScratched(), damage:getNumPartsBleeding(), tostring(damage:IsInfected()))
-    if npc.wounds and (wounds ~= npc.wounds or health < npc.health - 1) then
-        K.log(string.format("hurt: health %.1f -> %.1f, %s", npc.health, health, wounds), npc)
+    if npc.wounds and (wounds ~= npc.wounds or health < npc.health - 5) then
+        local line = string.format("hurt: health %.1f -> %.1f, %s", npc.health, health, wounds)
+        if wounds ~= npc.wounds then K.log(line, npc) else K.note(npc, line) end
         npc.health = health
     end
     npc.wounds = wounds
@@ -315,6 +329,8 @@ local function think(npc, player, now)
         npc.nextNotice = now + Npc.NOTICE_MS
         KinNative.notice(body, Npc.NOTICE_TILES)
     end
+    -- Half through a window nothing else can be done
+    if npc.bodyState:find("^climb") then return end
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
     local zombie = npc.fight and KinNative.nearestZombie(body, ignoring and reach(body) or Npc.FIGHT_TILES) or nil
