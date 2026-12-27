@@ -246,7 +246,7 @@ function W.step(npc, now, start, walk)
         K.note(npc, "window: clearing the glass")
         start(npc, ISRemoveBrokenGlass:new(body, window))
     elseif e.force or onlyGlass(window) then
-        K.note(npc, "window: " .. (onlyGlass(window) and "only glass, nothing to open" or window:isLocked() and "locked"
+        K.note(npc, "window: " .. (e.pulls > 0 and "it does not give way" or onlyGlass(window) and "only glass, nothing to open" or window:isLocked() and "locked"
             or e.hurry and "no time to open it" or "does not open") .. ", breaking it")
         e.smashAt = now
         start(npc, ISSmashWindow:new(body, window))

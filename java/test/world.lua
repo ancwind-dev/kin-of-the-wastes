@@ -181,7 +181,13 @@ ItemPicker = { fillContainer = function(c, who)
     fills = (fills or 0) + 1
     for _, item in ipairs(c.secret) do c:put(item) end
 end }
-ItemBodyLocation = { BACK = "back" }
+ItemBodyLocation = { BACK = "back", SHOES = "shoes" }
+CharacterTrait = { DEXTROUS = "dextrous", ALL_THUMBS = "thumbs" }
+RECIPES = { RipClothing = 40, RipSheets = 40, MakeSheetSlingBag = 50 }
+function getScriptManager() return { getCraftRecipe = function(_, name)
+    local time = assert(RECIPES[name], name)
+    return { getTime = function() return time end }
+end } end
 -- A house of several rooms in a row, five by five each
 function newHouse(id, x, y, names)
     local house, rooms = {}, {}
@@ -201,7 +207,7 @@ end
 function newInventory()
     local t = {}
     return { getItems = function() return list(t) end, put = function(_, item) table.insert(t, item) end,
-        hasRoomFor = function(s) return not s.full end, isInCharacterInventory = function(s) return s.mine == true or s.bag == true end,
+        hasRoomFor = function(s) return not s.full end, getCapacityWeight = function() return 4 end, getMaxWeight = function() return 8 end, isInCharacterInventory = function(s) return s.mine == true or s.bag == true end,
         AddItem = function(_, n)
             local kind = type(n) == "string" and n:gsub("^Base%.", "") or nil
             if kind == "BaseballBat" then return bat end
@@ -231,6 +237,10 @@ end } end }
 ISBaseTimedAction = Element:derive()
 function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
 function ISBaseTimedAction:perform() end
+function ISBaseTimedAction:animEvent() end
+function ISBaseTimedAction:adjustMaxTime(time) return time end
+function ISBaseTimedAction:forceComplete() self.ticks = 0 end
+times = {}
 function ISBaseTimedAction:waitToStart() return false end
 function ISBaseTimedAction:isValid() return true end
 function ISBaseTimedAction:setAnimVariable() end
@@ -298,6 +308,8 @@ function newBody(x, y, z)
         Say = function(s) s.said = s.said + 1 end,
         inventory = newInventory(), getInventory = function(s) s.inventory.mine = true return s.inventory end,
         shouldBeTurning = function() return false end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
+        getWornItem = function(s, place) return place == "shoes" and not barefoot and s or nil end,
+        hasTrait = function() return false end, isWearingAwkwardGloves = function() return false end,
         getMaxWeight = function() return 12 end, getVehicle = function() return nil end,
         hung = {}, setAttachedItem = function(s, spot, item) s.hung[item] = spot end, removeAttachedItem = function(s, item) s.hung[item] = nil end,
         isAttachedItem = function(s, item) return s.hung[item] ~= nil end,
@@ -331,7 +343,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 10 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 11 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -391,15 +403,26 @@ KinNative = {
     company = function() return company or 1 end,
     aside = function(b, leash, tiles) return square(math.floor(b.x) - tiles, math.floor(b.y), 0) end,
     overFence = function() return zombie ~= nil and zombie.fenced == "low" end,
-    attack = function(b)
-        assert(b.aim, "swing without aiming")
+    stompGap = function(b)
+        if not zombie or not zombie.down then return -1 end
+        local d = math.sqrt((zombie.x - b.x) ^ 2 + (zombie.y - b.y) ^ 2)
+        return d < 1.1 and d + (rubble or 0) or -1
+    end,
+    attack = function(b, how)
+        assert(how == "weapon" or how == "shove" or how == "stomp", "swings how?")
+        assert(how ~= "stomp" or zombie.down and KinNative.stompGap(b) < 0.6, "a stomp beside it")
+        hows[how] = (hows[how] or 0) + 1
         assert(b.facing == zombie, "swing without facing")
         b.armsUntil = now + 1000
         attacks = attacks + 1
         held = nil
         if zombie.fenced == "unseen" then return end
         touched = touched + 1
-        if math.abs(zombie.x - b.x) < 0.61 then shoves = shoves + 1 return end
+        if how == "shove" or (how == "weapon" and math.abs(zombie.x - b.x) < 0.61 and not zombie.down) then
+            shoves = shoves + 1
+            if topples then zombie.down = true end
+            return
+        end
         if zombie.tough then return end
         zombie.hits = zombie.hits + 1
         landed = landed + 1
@@ -416,6 +439,7 @@ KinNative = {
     end,
     report = function() return "bodies=1 updates=5 avg" end, silentPatches = function() return "" end,
 }
+hows = {}
 steps, attacks, shoves, fenceClimbs, touched = 0, 0, 0, 0, 0
 gameXp = 0
 function addXp() gameXp = gameXp + 1 end
@@ -454,8 +478,11 @@ function tick(n)
                 if a.maxTime and not a.ticks then
                     assert(a:isValid() and not a:waitToStart(), "an action that cannot be")
                     a.ticks = 15 a:start()
+                    local item = a.item or a.object and a.object:getItem()
+                    if item and a.anim then times[a.anim .. " " .. tostring(item.kind)] = a.maxTime end
                 end
                 a.ticks = (a.ticks or 1) - 1
+                if a.ticks == 5 and a.animEvent then a:animEvent("attachConnect") a:animEvent("detachConnect") end
                 if a.ticks <= 0 then current[b] = nil a:perform() end
             elseif not a:isValid() then current[b] = nil
             else

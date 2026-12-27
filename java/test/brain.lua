@@ -274,6 +274,39 @@ tick(3)
 assert(npc.state == "fleeing", "but not when it is worn out: " .. npc.state)
 force, crowd, zombie = nil, nil, nil
 tick(700)
+-- one on the ground: up to it and the foot, that spares the weapon
+local function lying(gap, more)
+    zombie, hows = newZombie(npc.body.x + gap, npc.body.y), {}
+    zombie.down = true
+    for k, v in pairs(more or {}) do zombie[k] = v end
+end
+lying(1.1)
+tick(400)
+assert(zombie == nil and (hows.stomp or 0) >= 3 and not hows.weapon and not npc.body.step, "stomps: " .. tostring(hows.stomp))
+-- with another one close the weapon is quicker; without shoes the foot would suffer
+crowd = 2
+lying(1.1, { after = npc.body, speed = 0 })
+local standing = KinNative.standing
+KinNative.standing = function() return 2 end
+tick(200)
+assert(zombie == nil and hows.weapon >= 3 and not hows.stomp, "the weapon in a crowd")
+KinNative.standing, crowd, barefoot = standing, nil, true
+lying(1.1)
+tick(200)
+assert(zombie == nil and hows.weapon >= 3 and not hows.stomp, "the weapon without shoes")
+-- something in the way: not for ever
+barefoot, rubble = nil, 0.7
+lying(1.1)
+tick(300)
+assert(zombie == nil and hows.weapon and not hows.stomp, "the weapon where the foot does not get to")
+rubble = nil
+-- weak arms: a shove, and when it lies the foot
+force, topples = 0.1, true
+zombie, hows = newZombie(npc.body.x + 0.9, npc.body.y), {}
+tick(400)
+assert(zombie == nil and hows.shove == 1 and hows.stomp >= 3 and not hows.weapon, "weak arms: shoves, then stomps")
+force, topples = nil, nil
+tick(100)
 -- slipping off a tall fence is no reason to give up; too often is
 npc.body.x, npc.body.y, npc.body.said, slips = 12.5, 12.5, 0, 4
 Npc.go(npc, square(18, 12, 0))
@@ -475,7 +508,7 @@ local sword = newWeapon("Sword", 4)
 newContainer(square(math.floor(npc.body.x), 23, 0), "metal_shelves", { sword })
 npc.lootAt = nil
 tick(300)
-assert(npc.body.hand == sword and pockets:contains(axe) and not pockets:contains(first), "one spare weapon, not two")
+assert(npc.body.hand == sword and pockets:contains(axe) and not pockets:contains(first), "no third weapon without a place for it")
 -- too heavy; and one that does not come loose
 npc.body.load = 11.5
 local heavy = newContainer(square(math.floor(npc.body.x), 25, 0), "crate", { newWeapon("Sledge", 9) })
@@ -547,6 +580,14 @@ sieger = newZombie(npc.body.x + 4, npc.body.y)
 npc.told, npc.lootAt = nil, nil
 tick(5)
 assert(npc.state == "on guard" and npc.body.facing == sieger, "on guard: " .. npc.state)
+-- right behind the wall: a step away from it, and on guard again
+local stood = npc.body.x
+sieger.x = stood + 1.2
+tick(2)
+assert(npc.state == "making room", "makes room: " .. npc.state)
+tick(60)
+assert(npc.state == "on guard" and npc.body.x < stood - 1, "and watches from there: " .. npc.state)
+npc.body.x, sieger.x = stood, stood + 4
 -- four of them: out of the window, over the glass if need be, and it does not come back at once
 local pane = newWindow(square(math.floor(npc.body.x) + 1, math.floor(npc.body.y), 0))
 exit, crowd, climbs, overGlass = pane, 4, 0, 0
@@ -634,12 +675,15 @@ pockets = npc.body.inventory
 assert(#square(61, 101, 0).floor == 0 and #square(61, 102, 0).floor == 1, "picks up what it wants, leaves the rest")
 assert(npc.body.back and npc.body.back.kind == "Bag_SheetSlingBag" and not pockets:contains(linen2), "knots a bag of a sheet")
 assert(npc.body.back:getInventory():count("Bread") == 1 and pockets:count("Bread") == 0, "the bread goes into the bag")
+assert(times["RipSheets Tshirt_DefaultTEXTURE_TINT"] == 200 and times["Making Sheet"] == 250, "crafts no faster than a player")
+assert(math.abs(times["Loot Bread"] - 120 * 0.2 * 0.5) < 0.01, "picks up as fast as a player")
 assert(npc.body.clothing[belt] and npc.body.hung[knife] == "Belt Left Upside" and npc.body.hand == club, "the knife hangs on the belt")
 -- the club breaks in a fight
 club.isBroken = function() return true end
 zombie = newZombie(npc.body.x + 2, npc.body.y)
 tick(25)
 assert(npc.body.hand == knife and not npc.body.hung[knife], "draws the knife: " .. npc.state)
+assert(times["DetachItem HuntingKnife"] == 20, "from the belt, as quick as a player")
 tick(300)
 assert(zombie == nil, "and fights on")
 
@@ -667,6 +711,12 @@ crowd, zombie = 5, newZombie(npc.body.x - 5, npc.body.y)
 zombie.after, zombie.speed = npc.body, 0.03
 tick(10)
 assert(npc.state == "fleeing", "runs from five: " .. npc.state)
+-- with weak arms two are still a reason
+crowd, force = 2, 0.2
+for _ = 1, 300 do if math.abs(npc.body.x - zombie.x) < 10 then tick(1) end end
+tick(40)
+assert(npc.state == "fleeing", "runs on from two with weak arms: " .. npc.state)
+force = nil
 crowd = 1
 for _ = 1, 300 do if npc.state == "fleeing" then tick(1) end end
 assert(math.abs(npc.body.x - zombie.x) < 18, "does not run on from one: " .. npc.body.x - zombie.x)
@@ -675,7 +725,7 @@ assert(zombie == nil, "but turns and kills it")
 story = files[K.Journal.file]
 for _, part in ipairs({ "picked up Base.Bread from the floor", "made myself a bag of Base.Sheet", "put on Base.Belt2", "hung Base.HuntingKnife on: Belt Left",
     "into the bag: Base.Bread", "a spare one, ", "my weapon is gone, drawing Base.HuntingKnife", "in the cellar", "but where zombies stand about",
-    "let them come, one by one", "time goes at its normal pace" }) do
+    "let them come, one by one", "with the foot: nobody else is close", "with the foot: my arms are weak", "my foot does not get to it", "stepped closer", "making room", "time goes at its normal pace" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

@@ -24,6 +24,7 @@ import zombie.characters.SurvivorDesc;
 import zombie.characters.SurvivorFactory;
 import zombie.characters.component.AIComponent;
 import zombie.characters.component.CharacterInputComponent;
+import zombie.core.Core;
 import zombie.core.skinnedmodel.population.VoiceStyle;
 import zombie.core.skinnedmodel.population.VoiceStyles;
 import zombie.iso.IsoCamera;
@@ -83,6 +84,9 @@ public final class Bridge {
         Hooks.update++;
         n.savedInstance = IsoPlayer.getInstance();
         n.savedCamera = IsoCamera.getCameraCharacter();
+        // With this option off a player has to hold a key to hit one that lies on the ground, and a body has no keys
+        n.proneOff = !Core.getInstance().isOptionAutoProneAtk();
+        if (n.proneOff) Core.getInstance().setOptionAutoProneAtk(true);
         n.inUpdate = true;
         n.updateStart = System.nanoTime();
         body.playerIndex = INSIDE;
@@ -93,6 +97,7 @@ public final class Bridge {
         Npc n = BODIES.get(body);
         if (n == null || !n.inUpdate) return;
         n.inUpdate = false;
+        if (n.proneOff) Core.getInstance().setOptionAutoProneAtk(false);
         body.playerIndex = 0;
         body.remote = false;
         IsoPlayer.setInstance(n.savedInstance);
@@ -203,13 +208,26 @@ public final class Bridge {
         vars.strafeY = 0;
         if (stepping) Fight.step(n, body, vars);
         vars.running = n.run && moving && !n.aim;
-        if (n.wantAttack) {
-            n.wantAttack = false;
-            n.attackResult = Fight.strike(n, body);
+        if (n.wantAttack != null) {
+            String how = n.wantAttack;
+            n.wantAttack = null;
+            n.attackResult = Fight.strike(n, body, how);
         }
         Fight.watch(n, body);
         // The game clears initiateAttack from these vars every update; a started attack has to survive until its state takes over.
         vars.initiateAttack = body.isAttackStarted();
+    }
+
+    /** A swing has just begun. */
+    public static void swingBegins(IsoGameCharacter owner) {
+        Npc n = npcOf(owner);
+        if (n == null) return;
+        Hooks.start++;
+        try {
+            Fight.begins((IsoPlayer) owner);
+        } catch (Throwable t) {
+            Log.error("no sound for a shove", t);
+        }
     }
 
     /** True: ours, the hit is dealt with. */
@@ -371,9 +389,9 @@ public final class Bridge {
         body.setPathfindRunning(on);
     }
 
-    static void attack(IsoPlayer body) {
+    static void attack(IsoPlayer body, String how) {
         Npc n = BODIES.get(body);
-        if (n != null) n.wantAttack = true;
+        if (n != null) n.wantAttack = how;
     }
 
     static String attackResult(IsoPlayer body) {

@@ -22,7 +22,7 @@ public final class PatchRun {
     private static final Map<String, Integer> CALLS = Map.of(
         "zombie.characters.IsoPlayer", 4, "zombie.characters.IsoGameCharacter", 1,
         "zombie.characters.component.AIComponent", 1, "zombie.characters.component.CharacterInputComponent", 1,
-        "zombie.iso.fboRenderChunk.FBORenderCell", 1, "zombie.ai.states.SwipeStatePlayer", 2,
+        "zombie.iso.fboRenderChunk.FBORenderCell", 1, "zombie.ai.states.SwipeStatePlayer", 3,
         "zombie.characters.IsoZombie", 1, "zombie.ai.states.OpenWindowState", 2,
         "zombie.pathfind.nativeCode.PathfindNativeThread", 1);
     private static Instrumentation inst;

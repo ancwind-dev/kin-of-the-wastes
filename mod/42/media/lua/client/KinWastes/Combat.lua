@@ -23,6 +23,9 @@ local C = {
     WAIT_MS = 1800,         -- ... unless it is no closer for this long
     TIGHT = 0.12,           -- closer than the weapon's shortest range plus this: no room to swing
     SHOVE_MS = 900,         -- without room this long: shove after all
+    STOMP_TILES = 0.55,     -- the foot meets one on the ground from this close (the game: 0.6) ...
+    CLOSER_MS = 1500,       -- ... stepping up to it takes no longer, or there is something between
+    SHOVE_TILES = 1,        -- the arms reach this far without a weapon
     CROWD_TILES = 3,        -- zombies this close count as "several at once"
     KEEP_TILES = 2.2,       -- against several: step back while the next one is closer than this
     STEP_TILES = 1.5,       -- room needed behind for a step back
@@ -101,9 +104,9 @@ local function stopStep(npc)
     local along = dx * math.cos(f.stepAngle) + dy * math.sin(f.stepAngle)
     local spent = f.now - f.stepping
     f.stepping = nil
-    f.steps = f.steps + 1
-    local line = string.format("stepped back %.1f tiles in %.1f s, %.1f of them the way I wanted, body %s", moved,
-        spent / 1000, along, tostring(npc.body:getCurrentActionContextStateName()))
+    if not f.closing then f.steps = f.steps + 1 end
+    local line = string.format("stepped %s %.1f tiles in %.1f s, %.1f of them the way I wanted, body %s",
+        f.closing and "closer" or "back", moved, spent / 1000, along, tostring(npc.body:getCurrentActionContextStateName()))
     if not f.lame and ((spent > 700 and moved < 0.2) or along < -0.3) then
         f.lame = true
         K.log("PROBLEM " .. line, npc)
@@ -132,6 +135,8 @@ end
 -- True while stepping; false when there is no room behind
 local function stepBack(npc, now)
     local f = npc.fighting
+    if f.closing then stopStep(npc) end
+    f.closing = nil
     local angle = KinNative.wayBack(npc.body, C.STEP_TILES, C.LEASH)
     if angle < 0 then
         if not f.cornered then
@@ -303,7 +308,7 @@ local function breakFree(npc, now, act)
     if holder and arms == "ready" and now - npc.aimSince >= C.AIM_MS and not f.shoved then
         f.shoved = true
         npc.swings = npc.swings + 1
-        KinNative.attack(body)
+        KinNative.attack(body, "shove")
     end
     return true
 end
@@ -346,7 +351,9 @@ local function flee(npc, now, act, why)
     end
     if spent > C.LEAD_MS and KinNative.standing(body, C.LEAD_TILES) == 0 then
         local left, health = KinNative.hunters(body, C.LOST_TILES, false), body:getBodyDamage():getOverallBodyHealth()
-        if left <= C.FEW and health >= C.WORN and KinNative.around(body, C.LEAD_TILES) == 0 then
+        -- With weak arms the second one would only make it run again (seen in game, 0.0.15: five times in a row)
+        local few = KinNative.force(body) < C.WEAK and C.FEW - 1 or C.FEW
+        if left <= few and health >= C.WORN and KinNative.around(body, C.LEAD_TILES) == 0 then
             K.note(npc, string.format("ran for %.1f s, only %d still after me: let them come, one by one", spent / 1000, left))
             stopRunning(npc, act)
             return false
@@ -384,6 +391,65 @@ local function flee(npc, now, act, why)
     return true
 end
 
+-- A blow. False when the last ones met nothing, and this would be one more
+local function blow(npc, now, how, sure)
+    local body, f = npc.body, npc.fighting
+    stopStep(npc)
+    f.tightSince = nil
+    local touched = KinNative.touched(body)
+    if touched ~= f.touched then f.touched, f.missed = touched, 0 end
+    if f.missed >= C.MISSES and not sure then return false end
+    f.missed = f.missed + 1
+    npc.nextSwing = now + C.SWING_MS
+    npc.swings = npc.swings + 1
+    KinNative.attack(body, how)
+    return true
+end
+
+-- Why to finish one on the ground with the foot, as players do, and not with the weapon; or nil. Aching arms take nothing
+-- off a stomp (CombatManager.getHitDamage), and it wears out no weapon; but one has to stand right over it.
+local function foot(body, crowd)
+    local weapon = body:getPrimaryHandItem()
+    if not weapon or not instanceof(weapon, "HandWeapon") or weapon:isBroken() then return "my hands are empty" end
+    if KinNative.force(body) < C.WEAK then return string.format("my arms are weak, %.2f", KinNative.force(body)) end
+    if crowd or not body:getWornItem(ItemBodyLocation.SHOES) then return nil end
+    return "nobody else is close, that spares the weapon"
+end
+
+-- Up to the one on the ground, then the foot. False: see blow()
+local function stomp(npc, zombie, why, now, ready)
+    local body, f = npc.body, npc.fighting
+    if f.footWhy ~= why then
+        f.footWhy = why
+        K.note(npc, "with the foot: " .. why)
+    end
+    if not ready then
+        stopStep(npc)
+        return true
+    end
+    local gap = KinNative.stompGap(body)
+    if gap >= 0 and gap < C.STOMP_TILES then
+        f.closer = nil
+        return blow(npc, now, "stomp")
+    end
+    if f.closer ~= zombie then f.closer, f.closerAt = zombie, now end
+    if now - f.closerAt > C.CLOSER_MS then
+        stopStep(npc)
+        f.noFoot = zombie
+        K.note(npc, string.format("my foot does not get to it (%.2f), then with the weapon", gap))
+        return true
+    end
+    local dx, dy = zombie:getX() - body:getX(), zombie:getY() - body:getY()
+    local angle = math.atan2(dy, dx)
+    if angle < 0 then angle = angle + 2 * math.pi end
+    if f.stepping and not f.closing then stopStep(npc) end
+    if not f.stepping then
+        f.stepping, f.stepX, f.stepY, f.stepAngle, f.closing = now, body:getX(), body:getY(), angle, true
+    end
+    KinNative.step(body, angle)
+    return true
+end
+
 -- One within reach, or nearly: swing, shove or step back. False: the blows do not get to it
 local function strike(npc, zombie, gap, now, act)
     local body, f = npc.body, npc.fighting
@@ -400,22 +466,18 @@ local function strike(npc, zombie, gap, now, act)
     end
     local crowd = KinNative.standing(body, C.CROWD_TILES) >= 2
     local ready = arms == "ready" and now - npc.aimSince >= C.AIM_MS and now >= npc.nextSwing
+    local why = zombie:isOnFloor() and f.noFoot ~= zombie and foot(body, crowd)
+    if why then return stomp(npc, zombie, why, now, ready) end
     local tight = gap < near and not zombie:isOnFloor()
     if not tight then f.tightSince = nil elseif not f.tightSince then f.tightSince = now end
     if ready and gap <= C.reach(body) then
         local biting = tostring(zombie:getCurrentActionContextStateName()) == "attack"
         local waited = f.tightSince and now - f.tightSince >= C.SHOVE_MS
-        if not tight or biting or waited or not stepBack(npc, now) then
-            stopStep(npc)
-            f.tightSince = nil
-            local touched = KinNative.touched(body)
-            if touched ~= f.touched then f.touched, f.missed = touched, 0 end
-            if f.missed >= C.MISSES and not biting then return false end
-            f.missed = f.missed + 1
-            npc.nextSwing = now + C.SWING_MS
-            npc.swings = npc.swings + 1
-            KinNative.attack(body)
+        -- A blow of weak arms does next to nothing, but a shove may throw it down, under the foot
+        if not zombie:isOnFloor() and gap <= C.SHOVE_TILES and KinNative.force(body) < C.WEAK then
+            return blow(npc, now, "shove", biting)
         end
+        if not tight or biting or waited or not stepBack(npc, now) then return blow(npc, now, "weapon", biting) end
         return true
     end
     if tight or (crowd and arms == "recovering" and gap < C.KEEP_TILES) then stepBack(npc, now) else stopStep(npc) end

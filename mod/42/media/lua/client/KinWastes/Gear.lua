@@ -16,10 +16,10 @@ require "Hotbar/ISHotbarAttachDefinition"
 
 local K = KinWastes
 local G = {
-    HANDS_TIME = 50,        -- taking a weapon in hand, putting on a bag or a belt
-    DRAW_TIME = 25,         -- drawing a weapon in a fight
-    SLING_TIME = 50,        -- as the recipe MakeSheetSlingBag
-    ATTACH_TIME = 30,       -- as ISAttachItemHotbar
+    HANDS_TIME = 50,        -- a weapon out of the pocket (ISInventoryPaneContextMenu), a bag or a belt (ISWearClothing)
+    DRAW_TIME = 20,         -- a weapon that hangs at hand (ISHotbar:equipItem)
+    ATTACH_TIME = 30,       -- ISAttachItemHotbar; it ends when the thing hangs there, so this only sets the pace ...
+    ATTACH_LONGEST = 200,   -- ... unless the animation never says so
     LOOK_MS = 2000,         -- with everything in order: look again after this long
     TRIES = 3,              -- with one thing ...
     PAUSE_MS = 60000,       -- ... then it is left alone this long
@@ -93,6 +93,13 @@ function G.isBelt(body, item)
     return new
 end
 
+local function slotOf(item)
+    for _, def in ipairs(ISHotbarAttachDefinition) do
+        if def.type == item:getAttachedSlotType() then return def end
+    end
+    return nil
+end
+
 function G.takeOff(body, item)
     body:removeAttachedItem(item)
     item:setAttachedSlot(-1)
@@ -152,9 +159,34 @@ end
 local Don = action("KinWastesDon")
 
 function Don:start()
-    self:setActionAnim(self.place and "WearClothing" or "EquipItem")
-    if self.place then self:setAnimVariable("WearClothingLocation", "") end
+    if self.from then
+        self.character:setVariable("AttachItemSpeed", self.animSpeed)
+        self.character:setVariable("AttachAnim", self.from.animset)
+        self:setActionAnim("DetachItem")
+        if self.item:getEquipSound() then self.sound = self.character:playSound(self.item:getEquipSound()) end
+    elseif self.place then
+        self:setActionAnim("WearClothing")
+        self:setAnimVariable("WearClothingLocation", "")
+        self.sound = self.character:playSound("RummageInInventory")
+    else
+        self:setActionAnim("EquipItem")
+    end
     self.character:reportEvent(self.place and "EventWearClothing" or "EventAttachItem")
+end
+
+function Don:animEvent(event)
+    if event ~= "detachConnect" or not self.from then return end
+    self.character:removeAttachedItem(self.item)
+    self:setOverrideHandModels(self.item, self.item:isTwoHandWeapon() and self.item or nil)
+end
+
+function Don:stop()
+    -- Half drawn and left off: it hangs where it hung
+    if self.from and not self.character:isAttachedItem(self.item) then
+        self.character:setAttachedItem(self.item:getAttachedToModel(), self.item)
+    end
+    self:quiet()
+    ISBaseTimedAction.stop(self)
 end
 
 function Don:perform()
@@ -162,19 +194,23 @@ function Don:perform()
     if self.place then
         body:setWornItem(self.place, item)
     else
-        if body:isAttachedItem(item) then G.takeOff(body, item) end
+        if self.from or body:isAttachedItem(item) then G.takeOff(body, item) end
         body:setPrimaryHandItem(nil)
         body:setSecondaryHandItem(nil)
         body:setPrimaryHandItem(item)
         if item:isTwoHandWeapon() then body:setSecondaryHandItem(item) end
     end
-    if item:getEquipSound() then body:playSound(item:getEquipSound()) end
+    if self.place then self:quiet() end
+    if item:getEquipSound() and not self.from then body:playSound(item:getEquipSound()) end
     ISBaseTimedAction.perform(self)
 end
 
-function Don:new(body, item, place, time)
-    local o = newAction(self, body, item, time or G.HANDS_TIME)
-    o.place = place
+function Don:new(body, item, place)
+    local from = not place and body:isAttachedItem(item) and slotOf(item) or nil
+    local o = newAction(self, body, item, from and G.DRAW_TIME or G.HANDS_TIME)
+    o.place, o.from = place, from
+    if not place then o.stopOnWalk, o.stopOnAim, o.ignoreHandsWounds = false, false, true end
+    if from then o.animSpeed = G.DRAW_TIME / o:adjustMaxTime(G.DRAW_TIME) end
     return o
 end
 
@@ -182,12 +218,18 @@ end
 local Attach = action("KinWastesAttach")
 
 function Attach:start()
-    self.character:setVariable("AttachItemSpeed", 1.0)
+    self.character:setVariable("AttachItemSpeed", self.animSpeed)
     self.character:setVariable("AttachAnim", self.def.animset)
     self:setActionAnim("AttachItem")
     self:setOverrideHandModels(self.item, nil)
     self.character:reportEvent("EventAttachItem")
+end
+
+function Attach:animEvent(event)
+    if event ~= "attachConnect" then return end
     if self.item:getAttachSound() then self.character:playSound(self.item:getAttachSound()) end
+    self:setOverrideHandModels(nil, nil)
+    self:forceComplete()
 end
 
 function Attach:perform()
@@ -199,8 +241,10 @@ function Attach:perform()
 end
 
 function Attach:new(body, item, def, spot, index)
-    local o = newAction(self, body, item, G.ATTACH_TIME)
+    local o = newAction(self, body, item, G.ATTACH_LONGEST)
     o.def, o.spot, o.index = def, spot, index
+    o.stopOnWalk, o.ignoreHandsWounds = false, true
+    o.animSpeed = G.ATTACH_TIME / o:adjustMaxTime(G.ATTACH_TIME)
     return o
 end
 
@@ -259,7 +303,7 @@ local function choose(npc, now)
         -- Without a single bandage the sheet is worth more torn up
         local sheet = s.bandage > 0 and find(function(item) return G.SLINGS[item:getFullType()] ~= nil end)
         if sheet then
-            return { item = sheet, action = newAction(Sling, body, sheet, G.SLING_TIME),
+            return { item = sheet, action = newAction(Sling, body, sheet, K.Mend.craftTime(body, "MakeSheetSlingBag")),
                 done = function() return not pockets:contains(sheet) end,
                 told = "made myself a bag of " .. sheet:getFullType() }
         end
@@ -360,7 +404,7 @@ function G.arm(npc, now, act)
     K.log("my weapon is gone, drawing " .. s.weapon:getFullType()
         .. (body:isAttachedItem(s.weapon) and " from: " .. tostring(s.weapon:getAttachedSlotType()) or " from the pocket"), npc)
     act.setAim(npc, false, now)
-    act.start(npc, Don:new(body, s.weapon, nil, G.DRAW_TIME))
+    act.start(npc, Don:new(body, s.weapon))
     npc.arming = npc.action
     return true
 end

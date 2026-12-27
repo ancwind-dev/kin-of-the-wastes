@@ -19,7 +19,7 @@ local M = {
     MAX_FAILS = 3,          -- in a row: then PAUSE_MS without another try
     PAUSE_MS = 60000,
     LONGEST_MS = 20000,     -- no bandaging takes this long
-    RIP_TIME = 40,          -- as the recipe RipClothing
+    CRAFT_TIMES = 5,        -- a recipe takes a player so many times what it says (ISHandcraftAction:getDuration)
     SHEET_RAGS = 10,        -- as the recipe RipSheets
     CLEAN = 10,             -- dirt and blood, in percent, that clothes to tear up may have
     KIT = 3,                -- at most this many rags to begin with
@@ -105,6 +105,11 @@ local function tear(body, item)
     for _ = 1, count do inventory:AddItem(ZombRand(99) + 1 <= filth and M.RAG .. "Dirty" or M.RAG) end
 end
 
+-- How long a player is busy with this recipe
+function M.craftTime(body, recipe)
+    return getScriptManager():getCraftRecipe(recipe):getTime(body) * M.CRAFT_TIMES
+end
+
 local Rip = ISBaseTimedAction:derive("KinWastesRipClothes")
 M.Rip = Rip
 
@@ -140,7 +145,7 @@ end
 function Rip:new(character, item)
     local o = ISBaseTimedAction.new(self, character)
     o.item = item
-    o.maxTime = M.RIP_TIME
+    o.maxTime = M.craftTime(character, item:hasTag(ItemTag.SHEET) and "RipSheets" or "RipClothing")
     o.stopOnWalk, o.stopOnRun, o.stopOnAim = true, true, true
     return o
 end

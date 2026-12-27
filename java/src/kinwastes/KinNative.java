@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 10;
+    public static final int API_VERSION = 11;
 
     private KinNative() {}
 
@@ -163,9 +163,17 @@ public final class KinNative {
         return Senses.standing(body, radius);
     }
 
-    /** Swing at whatever is in front, in the body's next update; attackResult then says how it went. */
-    public static void attack(IsoPlayer body) {
-        Bridge.attack(body);
+    /**
+     * Swing at whatever is in front, in the body's next update; attackResult then says how it went.
+     * how: "weapon"; "shove", a player's shove key; "stomp", the same key over one that lies at the feet.
+     */
+    public static void attack(IsoPlayer body, String how) {
+        Bridge.attack(body, how);
+    }
+
+    /** How far the foot is from the nearest one on the ground in front, as the game measures it, or -1. Stomp below 0.6. */
+    public static double stompGap(IsoPlayer body) {
+        return Fight.stompGap(body);
     }
 
     public static String attackResult(IsoPlayer body) {

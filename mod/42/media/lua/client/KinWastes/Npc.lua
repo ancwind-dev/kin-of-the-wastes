@@ -21,6 +21,7 @@ local Npc = {
     BELT = 50,              -- so many of a hundred wear a belt from the start
     OWN_FLIGHTS = 1,        -- what it set out for by itself it gives up after so many flights
     GUARD_TILES = 8,        -- one after it so close, but not to be got at: keep an eye on it
+    ROOM_TILES = 2,         -- one that beats at the wall or window so close: step away from it, to have room for a blow
     NOTICE_MS = 400,        -- how often zombies get a chance to see the NPC
     NOTICE_TILES = 14,
     FIGHT_TILES = 7,        -- a zombie this close is fought, farther ones are left alone
@@ -320,6 +321,15 @@ local function calm(npc, now)
         halt(npc)
         local hunter = KinNative.hunter(body, Npc.GUARD_TILES)
         if hunter then
+            -- Seen in game, 0.0.15: stood for 23 s right behind the window it came in by
+            local square = not order.strict and now >= (npc.roomAt or 0) and distance(body, hunter:getX(), hunter:getY()) < Npc.ROOM_TILES
+                and KinNative.aside(body, K.Combat.LEASH, Npc.ROOM_TILES + 0.5)
+            if square then
+                npc.aside, npc.roomAt = true, now + Npc.ASIDE_MS
+                setState(npc, "making room", string.format("one is right behind the wall, going to %d,%d", square:getX(), square:getY()))
+                walk(npc, square)
+                return
+            end
             setState(npc, "on guard", "somebody wants to get at me. " .. KinNative.threats(body, Npc.GUARD_TILES))
             body:faceThisObject(hunter)
             return

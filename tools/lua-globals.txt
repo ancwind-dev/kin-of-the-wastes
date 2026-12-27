@@ -44,3 +44,5 @@ ISInventoryTransferAction
 ItemPicker
 ItemBodyLocation
 FluidCategory
+getScriptManager
+CharacterTrait

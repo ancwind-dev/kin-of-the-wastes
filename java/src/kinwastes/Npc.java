@@ -18,7 +18,10 @@ final class Npc {
 
     boolean aim;
     boolean run;
-    boolean wantAttack;
+    /** The blow Lua has asked for, one of Fight.WEAPON, SHOVE and STOMP, or null. */
+    String wantAttack;
+    /** The player's option "attack prone zombies by itself" was off and is switched on for this update. */
+    boolean proneOff;
     /** Stepping with the weapon up, in this direction of the world (radians, 0 is east). */
     boolean stepping;
     double stepAngle;

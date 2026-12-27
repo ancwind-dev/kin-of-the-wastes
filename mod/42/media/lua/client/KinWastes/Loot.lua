@@ -17,8 +17,8 @@ local K = KinWastes
 local L = {
     WANT = { bandage = 5, food = 1.0, water = 1.0 },   -- bandages; food by the hunger it stills (1 is all of it); litres
     BETTER = 1.15,          -- a weapon must be so many times better to be worth the change
-    WEAPONS = 2,            -- the one in the hands and a spare one
-    SPARE = 0.25,           -- the spare one may be weak, but not weaker than this
+    WEAPONS = 3,            -- the one in the hands and two spare ones, if each has its place on the back or the belt
+    SPARE = 0.25,           -- a spare one may be weak, but not weaker than this
     CROWD = 3,              -- where it sees so many zombies ...
     CROWD_TILES = 6,        -- ... this close to a place it does not go by itself
     NEAR_TILES = 8,         -- nobody on its feet closer than this ...
@@ -270,11 +270,20 @@ end
 
 function Grab:complete() return true end
 
+-- ISWorldObjectContextMenu.grabItemTime
+local function grabTime(body, item)
+    local inventory = body:getInventory()
+    local time = 120 * math.min(3, item:getActualWeight())
+        * math.max(0.4, inventory:getCapacityWeight() / inventory:getMaxWeight())
+    if body:hasTrait(CharacterTrait.DEXTROUS) then time = time * 0.5 end
+    if body:hasTrait(CharacterTrait.ALL_THUMBS) or body:isWearingAwkwardGloves() then time = time * 2 end
+    return time
+end
+
 function Grab:new(character, object, to)
     local o = ISBaseTimedAction.new(self, character)
     o.object, o.to = object, to
-    -- As ISWorldObjectContextMenu.grabItemTime with half a load
-    o.maxTime = math.max(20, 60 * math.min(3, object:getItem():getActualWeight()))
+    o.maxTime = grabTime(character, object:getItem())
     o.stopOnWalk, o.stopOnRun, o.stopOnAim = true, true, true
     return o
 end
@@ -529,8 +538,14 @@ local function handle(npc, now, act)
         return true
     end
     local s = L.stock(body)
-    -- One spare weapon, not a whole arsenal: the worst one stays here
-    if #s.weapons > L.WEAPONS and job.container then
+    -- Not a whole arsenal: when a third one has no place to hang, the worst one stays here
+    local homeless = #s.weapons > L.WEAPONS
+    for _, w in ipairs(s.weapons) do
+        if w.item ~= body:getPrimaryHandItem() and not body:isAttachedItem(w.item) and not K.Gear.placeFor(body, w.item) then
+            homeless = homeless or #s.weapons > 2
+        end
+    end
+    if homeless and job.container then
         table.sort(s.weapons, function(a, b) return a.value > b.value end)
         local worst = s.weapons[#s.weapons].item
         if body:getInventory():contains(worst) and body:getPrimaryHandItem() ~= worst and not job.failed[worst]

@@ -7,6 +7,7 @@ import zombie.AttackType;
 import zombie.CombatManager;
 import zombie.ai.AIBrainPlayerControlVars;
 import zombie.ai.states.SwipeStatePlayer;
+import zombie.audio.parameters.ParameterMeleeHitSurface;
 import zombie.characters.BodyDamage.BodyPartType;
 import zombie.characters.CharacterStat;
 import zombie.characters.IsoPlayer;
@@ -16,33 +17,80 @@ import zombie.inventory.types.HandWeapon;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoWorld;
 import zombie.iso.Vector2;
+import zombie.network.fields.hit.AttackVars;
 import zombie.network.fields.hit.HitInfo;
 import zombie.scripting.objects.MoodleType;
 
 /**
- * A body's swing. The game starts and animates it for any IsoPlayer, but three steps are only done for a "local player"
- * (one in IsoPlayer.players), which a body is not: checking what the weapon hit, the swing sound, and knocking down a
- * zombie by a critical hit. They are done here with the game's own methods (42.23.0: SwipeStatePlayer
- * .OnAnimEvent_AttackCollisionCheck / PlaySwingSound, IsoZombie.hitConsequences).
+ * A body's swing. The game starts and animates it for any IsoPlayer, but some steps are only done for a "local player"
+ * (one in IsoPlayer.players), which a body is not: checking what the weapon hit, the sounds, and knocking down a
+ * zombie by a critical hit. They are done here with the game's own methods (42.23.0: SwipeStatePlayer.enter /
+ * OnAnimEvent_AttackCollisionCheck / PlaySwingSound, CombatManager.playHitSound, IsoZombie.hitConsequences).
  */
 final class Fight {
+    static final String SHOVE = "shove";
+    static final String STOMP = "stomp";
+    /** SwipeStatePlayer.enter, CombatManager.calculateAttackVars: farther away the same key is a shove. */
+    private static final float STOMP_TILES = 0.6f;
     private static final long STUCK_ATTACK_MS = 4000;
     static long stuckAttacks;
 
     private Fight() {}
 
-    static String strike(Npc n, IsoPlayer body) {
+    static String strike(Npc n, IsoPlayer body, String how) {
         if (!n.aim) return "not aiming";
         if (body.isAttackStarted()) return "already attacking";
         if (!body.CanAttack()) return "cannot attack now";
         if (body.getRecoilDelay() > 0 || body.getMeleeDelay() > 0) return "recovering";
-        body.setDoShove(false);
+        if (STOMP.equals(how)) {
+            double gap = stompGap(body);
+            if (gap < 0 || gap >= STOMP_TILES) {
+                n.note(String.format(Locale.ROOT, "no stomp: %s", gap < 0 ? "nobody lies in front" : "too far, " + gap));
+                return "nobody under the foot";
+            }
+        }
+        body.setDoShove(STOMP.equals(how) || SHOVE.equals(how));
         body.AttemptAttack(0f);
-        if (!body.isAttackStarted()) return "refused by the game";
+        if (!body.isAttackStarted()) {
+            body.setDoShove(false);
+            return "refused by the game";
+        }
         n.attacks++;
-        n.note("swing " + n.attacks + ": started, " + (body.isDoShove() ? "a shove" : "with the weapon")
+        n.note("swing " + n.attacks + ": started, " + (STOMP.equals(how) ? "a stomp" : body.isDoShove() ? "a shove" : "with the weapon")
             + (body.isAimAtFloor() ? ", at the ground" : "") + ", targets in reach " + body.getHitInfoList().size() + condition(body));
         return "started";
+    }
+
+    /** As the game sees it when a player presses the shove key: nearest is the head, the hips or the feet; -1: nobody. */
+    static double stompGap(IsoPlayer body) {
+        if (swinging(body)) return -1;
+        boolean was = body.isDoShove();
+        body.setDoShove(true);
+        try {
+            CombatManager.getInstance().calculateAttackVars(body);
+            AttackVars vars = body.getAttackVars();
+            return vars.targetOnGround.getObject() == null ? -1 : vars.targetDistance;
+        } finally {
+            body.setDoShove(was);
+        }
+    }
+
+    /** SwipeStatePlayer.enter has run: a shove and a stomp have their sound from there, not from the animation. */
+    static void begins(IsoPlayer body) {
+        if (!body.isDoShove() || body.isGrappling()) return;
+        boolean stomp = body.isAimAtFloor() && body.targetOnGround != null && body.getAttackVars().targetDistance < STOMP_TILES;
+        body.playSound(stomp ? "AttackStomp" : "AttackShove");
+        body.setShoveStompAnim(stomp);
+    }
+
+    /** CombatManager.playHitSound is silent for an NPC that hits one on the ground: the same as it does for a player. */
+    private static void floorSound(IsoPlayer body, HandWeapon weapon) {
+        String sound = weapon.getHitFloorSound();
+        if (sound == null || sound.isEmpty()) sound = weapon.getZombieHitSound();
+        if (sound == null || sound.isEmpty()) return;
+        if (weapon.getSwingSound() != null) body.getEmitter().stopSoundByName(weapon.getSwingSound());
+        body.setMeleeHitSurface(ParameterMeleeHitSurface.Material.Body);
+        body.getEmitter().playSoundImpl(sound, null);
     }
 
     /** What is left of a blow for a tired or aching body: CombatManager.getDamage and getHitDamage, 1 is all of it. */
@@ -143,6 +191,7 @@ final class Fight {
                 z.isDead() ? " DEAD" : hurt ? "" : " (no damage)", down ? " knocked down" : ""));
         }
         if (!out.isEmpty()) n.touched++;
+        if (!out.isEmpty() && body.isAimAtFloor() && !weapon.isRanged()) floorSound(body, weapon);
         n.note("swing " + n.attacks + ": " + weapon.getType() + ", " + type + (body.isCriticalHit() ? ", critical" : "")
             + (out.isEmpty() ? " | hit nothing" : out.toString()));
     }
