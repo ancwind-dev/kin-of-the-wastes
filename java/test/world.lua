@@ -81,7 +81,7 @@ ISButton = Element:derive()
 function ISButton:new(x, y, w, h, title, target, f)
     local o = Element.new(self, x, y, w, h) o.title, o.target, o.f = title, target, f return o
 end
-Perks = {}
+Perks = { Fitness = "Fitness", Strength = "Strength" }
 ItemTag = { RIP_CLOTHING_COTTON = "cotton" }
 BodyPartType = { ToString = function(t) return t end }
 function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
@@ -126,6 +126,8 @@ end } end }
 ISBaseTimedAction = Element:derive()
 function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
 function ISBaseTimedAction:perform() end
+function ISBaseTimedAction:setActionAnim(name) self.anim = name end
+function ISBaseTimedAction:setOverrideHandModels(_, second) heldCloth = second end
 -- Pulls at the window: an unlocked one opens, a locked one is pulled at for ever
 letGos = 0
 ISOpenCloseWindow = { new = function(_, c, w) return { character = c, window = w, perform = function()
@@ -174,12 +176,19 @@ function newBody(x, y, z)
         clothing = {}, setWornItem = function(s, _, item) worn = worn + 1 s.clothing[item] = true end,
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
-        getPerkLevel = function() return 0 end, getEmitter = function() return { isPlaying = function() return false end } end,
+        levels = {}, getPerkLevel = function(s, p) return s.levels[p] or 0 end, setPerkLevelDebug = function(s, p, l) s.levels[p] = l end,
+        getXp = function() return { setXPToLevel = function() end } end,
+        getClimbingFailChanceInt = function(s) return 2 * ((s.levels.Fitness or 0) + (s.levels.Strength or 0)) end,
+        getPathFindBehavior2 = function(s) return { getPathLength = function()
+            local goal = current[s] and current[s].location
+            return goal and math.sqrt((goal:getX() + 0.5 - s.x) ^ 2 + (goal:getY() + 0.5 - s.y) ^ 2) + (detour or 0) or 0
+        end } end, getEmitter = function() return { isPlaying = function() return false end } end,
         parts = { newPart("Head"), newPart("Hand_L"), newPart("Foot_R") },
         setPrimaryHandItem = function(s, i) s.hand = i end, setSecondaryHandItem = function() end,
         getPrimaryHandItem = function(s) return s.hand end,
         getBodyDamage = function(s) return { getBodyParts = function() return list(s.parts) end, getOverallBodyHealth = function() return health end, getNumPartsBitten = function() return bites end,
-            getNumPartsScratched = function() return 0 end, getNumPartsBleeding = function() return 0 end, IsInfected = function() return false end } end,
+            getNumPartsScratched = function() return 0 end, getNumPartsBleeding = function()
+                local c = 0 for _, p in ipairs(s.parts) do if p.bleeds and not p.wrapped then c = c + 1 end end return c end, IsInfected = function() return false end } end,
         getDescriptor = function() return { getForename = function() return "Test" end, getSurname = function() return "Body" end,
             getVoicePrefix = function() return "VoiceMale" end, getVoiceType = function() return 1 end } end }
 end
@@ -200,7 +209,7 @@ KinNative = {
     end,
     arms = function(b) return now < (b.armsUntil or 0) and "recovering" or "ready" end,
     hunters = function(b, r)
-        if not zombie or not zombie.after or math.abs(zombie.x - b.x) > r then return 0 end
+        if not zombie or zombie.down or not zombie.after or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
     fence = function(b) return b.fence or "" end,
@@ -222,7 +231,7 @@ KinNative = {
         return square(math.floor(b.x + (b.x >= zombie.x and 8 or -8)), math.floor(b.y), 0)
     end,
     standing = function(b, r)
-        if not zombie or math.abs(zombie.x - b.x) > r then return 0 end
+        if not zombie or zombie.down or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
     attack = function(b)
@@ -250,7 +259,7 @@ KinNative = {
 }
 steps, attacks, shoves, fenceClimbs = 0, 0, 0, 0
 function newZombie(x, y)
-    return { x = x, y = y, hits = 0, isOnFloor = function() return false end, getTarget = function(s) return s.after end,
+    return { x = x, y = y, hits = 0, isOnFloor = function(s) return s.down == true end, getTarget = function(s) return s.after end,
         getCurrentActionContextStateName = function(s) return s.state or "idle" end, getX = function(s) return s.x end, getY = function(s) return s.y end,
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end }
 end
@@ -278,7 +287,7 @@ function tick(n)
         end
         for b, a in pairs(current) do
             if not a.location then
-                if a.maxTime and not a.ticks then a.ticks = 15 end
+                if a.maxTime and not a.ticks then a.ticks = 15 a:start() end
                 a.ticks = (a.ticks or 1) - 1
                 if a.ticks <= 0 then current[b] = nil a:perform() end
             else

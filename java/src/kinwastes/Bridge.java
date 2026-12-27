@@ -1,6 +1,8 @@
 package kinwastes;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.IdentityHashMap;
@@ -62,6 +64,11 @@ public final class Bridge {
     static long updates;
     static long nanos;
 
+    /** Bytes for the points of one way, 16 each: the game's own 3072 are too few. */
+    private static final int PATH_BYTES = 65536;
+    private static Field pathBuffer;
+    private static boolean pathFailed;
+
     private static Method renderPlayer;
     private static boolean renderFailed;
 
@@ -102,6 +109,28 @@ public final class Bridge {
         n.updates++;
         updates++;
         nanos += System.nanoTime() - n.updateStart;
+    }
+
+    /** The pathfinding thread of a world begins: a bigger buffer for its answers. */
+    public static void roomForPath(Object thread) {
+        if (pathFailed) return;
+        try {
+            if (pathBuffer == null) pathBuffer = findPathBuffer();
+            ByteBuffer old = (ByteBuffer) pathBuffer.get(thread);
+            if (old.capacity() >= PATH_BYTES) return;
+            pathBuffer.set(thread, ByteBuffer.allocateDirect(PATH_BYTES).order(old.order()));
+            Hooks.path++;
+        } catch (Throwable t) {
+            pathFailed = true;
+            Log.error("the buffer for long ways stays small", t);
+        }
+    }
+
+    /** Not public in the game; the build check looks it up too. */
+    public static Field findPathBuffer() throws ReflectiveOperationException {
+        Field f = Class.forName("zombie.pathfind.nativeCode.PathfindNativeThread").getDeclaredField("pathBb");
+        f.setAccessible(true);
+        return f;
     }
 
     /** Draw our bodies with the game's own method for one player (it checks screen, light and cutaways itself). */

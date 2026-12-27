@@ -20,6 +20,9 @@ local Npc = {
     SETTLE_MS = 2000,       -- after a fight: wait at most this long for the arms to come down before walking
     MAX_FAILS = 2,          -- walks that ended short of the goal before looking for another way
     STUCK_MS = 6000,        -- walking without moving
+    ROUND_TILES = 40,       -- a way longer than this ...
+    ROUND_TIMES = 3,        -- ... plus so many times the distance is no way: it leads round half the town
+    FIT = { 4, 6 },         -- fitness and strength, from and to: a new player has 5
     BUSY_SNAPSHOT_MS = 5000,
     IDLE_SNAPSHOT_MS = 30000,
     MAX_ERRORS = 5,
@@ -36,7 +39,18 @@ local function distance(a, x, y)
     return math.sqrt(dx * dx + dy * dy)
 end
 
+-- A new body has no skills at all. A player begins with 5 in these two, and with none the game does not even look for a
+-- way over a tall fence (PathFindRequest.init; seen in game, 0.0.9).
+local function train(body)
+    for _, perk in ipairs({ Perks.Fitness, Perks.Strength }) do
+        local level = ZombRand(Npc.FIT[1], Npc.FIT[2] + 1)
+        body:setPerkLevelDebug(perk, level)
+        body:getXp():setXPToLevel(perk, level)
+    end
+end
+
 local function equip(body)
+    train(body)
     local inventory = body:getInventory()
     for _, name in ipairs(Npc.CLOTHES) do
         local item = inventory:AddItem(name)
@@ -67,7 +81,7 @@ function Npc.spawn(square)
     if not ok then K.log("ERROR could not equip: " .. tostring(err), npc) end
     K.log("spawned at " .. square:getX() .. "," .. square:getY() .. "," .. square:getZ() .. (female and ", a woman, " or ", a man, ")
         .. tostring(desc:getVoicePrefix()) .. " " .. tostring(desc:getVoiceType()) .. ", " .. K.Mend.supply(body)
-        .. " bandages", npc)
+        .. " bandages, fitness " .. body:getPerkLevel(Perks.Fitness) .. ", strength " .. body:getPerkLevel(Perks.Strength), npc)
     return npc
 end
 
@@ -101,7 +115,7 @@ local function start(npc, action)
 end
 
 local function walk(npc, square)
-    npc.moved = nil
+    npc.moved, npc.wayKnown = nil, nil
     start(npc, ISWalkToTimedAction:new(npc.body, square))
 end
 
@@ -191,6 +205,19 @@ end
 local act = { halt = halt, start = start, walk = walk, busy = busy, setAim = setAim, setState = setState,
     settling = settling }
 
+-- Once per walk, when the game has found the way: is it worth going? Until then the length is that of the straight line.
+local function tooFarRound(npc)
+    if npc.wayKnown or npc.entry or not npc.action.location then return false end
+    local straight = distance(npc.body, npc.order.x + 0.5, npc.order.y + 0.5)
+    local way = npc.body:getPathFindBehavior2():getPathLength()
+    if way < straight + 1 then return false end
+    npc.wayKnown = true
+    local limit = Npc.ROUND_TILES + Npc.ROUND_TIMES * straight
+    K.note(npc, string.format("the way there: %.0f tiles, %.0f as the crow flies%s", way, straight,
+        way > limit and ": I am not going all the way round" or ""))
+    return way > limit
+end
+
 local function calm(npc, now)
     local body, order = npc.body, npc.order
     setAim(npc, false, now)
@@ -205,7 +232,11 @@ local function calm(npc, now)
         K.log("arrived", npc)
         return
     end
-    if busy(npc) then return end
+    if busy(npc) then
+        if not tooFarRound(npc) then return end
+        halt(npc)
+        npc.fails = Npc.MAX_FAILS
+    end
     local square = getCell():getGridSquare(order.x, order.y, order.z)
     if npc.entry then
         npc.action = nil
@@ -222,7 +253,8 @@ local function calm(npc, now)
     if npc.fails >= Npc.MAX_FAILS or not square then
         if square and K.Windows.begin(npc) then return end
         setOrder(npc, { kind = "hold" })
-        K.log("gave up: " .. (square and "no way there" or "the goal is not loaded"), npc)
+        K.log("gave up: " .. (square and "no way there" or "the goal is not loaded")
+            .. (body:getClimbingFailChanceInt() < 1 and ", and too weak for tall fences" or ""), npc)
         body:Say(getText("IGUI_KinWastes_NoWay"))
         return
     end
@@ -249,6 +281,13 @@ local function watch(npc, now)
     end
     npc.wounds = wounds
     npc.health = npc.health and math.max(npc.health, health) or health
+    if state:find("^climb") then
+        npc.moved = nil
+        if not npc.climbFrom then npc.climbFrom = string.format("%.1f,%.1f", body:getX(), body:getY()) end
+    elseif npc.climbFrom then
+        K.note(npc, string.format("climbed from %s to %.1f,%.1f", npc.climbFrom, body:getX(), body:getY()))
+        npc.climbFrom = nil
+    end
     if busy(npc) and npc.action.location then
         local m = npc.moved
         if not m or distance(body, m.x, m.y) > 0.3 then

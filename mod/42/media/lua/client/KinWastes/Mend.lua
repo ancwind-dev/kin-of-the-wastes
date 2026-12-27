@@ -22,6 +22,7 @@ local M = {
     RIP_TIME = 40,          -- as the recipe RipClothing
     KIT = 3,                -- at most this many rags to begin with
     RAG = "Base.RippedSheets",
+    CLOTH = "Base.BurlapPiece",     -- what a player holds while tearing (prop2 of the timedAction RipClothing)
 }
 K.Mend = M
 
@@ -96,7 +97,7 @@ end
 
 function Rip:start()
     self:setActionAnim("RipSheets")
-    self:setOverrideHandModels(nil, nil)
+    self:setOverrideHandModels(nil, M.CLOTH)
     self.sound = self.character:playSound("ClothesRipping")
 end
 
@@ -186,6 +187,15 @@ local function safe(body, begun, flying)
     if begun then return KinNative.standing(body, M.STOP_TILES) == 0 and KinNative.hunters(body, M.STOP_TILES + 1, false) == 0 end
     return KinNative.standing(body, flying and M.START_TILES or M.STOP_TILES) == 0
         and KinNative.hunters(body, M.HUNTED_TILES, false) == 0
+end
+
+-- Losing blood, and there is something to stop it with
+function M.urgent(body)
+    if body:getBodyDamage():getNumPartsBleeding() == 0 then return false end
+    local _, bleeding = wounds(body)
+    if not bleeding then return false end
+    local clean, dirty = bandages(body)
+    return clean ~= nil or dirty ~= nil or clothes(body) ~= nil
 end
 
 function M.equip(body)

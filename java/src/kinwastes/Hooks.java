@@ -13,13 +13,15 @@ final class Hooks {
     static long sound;
     static long sight;
     static long window;
+    /** Written by the pathfinding thread: one per world. */
+    static volatile long path;
 
     private Hooks() {}
 
     static String report() {
         return "update=" + update + " base=" + base + " controls=" + controls + " music=" + music
             + " threat=" + threat + " input=" + input + " render=" + render
-            + " swing=" + swing + " sound=" + sound + " sight=" + sight + " window=" + window;
+            + " swing=" + swing + " sound=" + sound + " sight=" + sight + " window=" + window + " path=" + path;
     }
 
     /** The patches a living body feeds every update, that have not run although it was updated; empty when all is well. */

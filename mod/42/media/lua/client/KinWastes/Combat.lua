@@ -4,7 +4,7 @@
 --   fighting  swing at one within reach; between swings step back, face to the enemy, if there are several;
 --   closing in  only on one that does not come by itself;
 --   fleeing   too many of them, or badly hurt: run until nobody is after it any more;
---   mending   bleeding, and those behind are far enough: a bandage first, then on (KinWastes/Mend);
+--   mending   bleeding, and those behind are far enough or all on the ground: a bandage first, then on (KinWastes/Mend);
 --   breaking free  held by one while running: shove it off, then run on.
 -- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners and over
 -- fences too, and not too far from the player.
@@ -29,7 +29,7 @@ local C = {
     FRUITLESS_MS = 15000,   -- fighting without hurting anything
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     HURT = 45,              -- health below which one is too many
-    WORN = 70,              -- health below which three are
+    WORN = 70,              -- health below which three are, or one while it bleeds
     HUNT_TILES = 12,        -- those after the NPC count as far as this
     RERUN_MS = 4000,        -- while running: look for the best way again
     SAFE_TILES = 11,        -- nobody closer than this ...
@@ -166,10 +166,11 @@ local function await(npc, zombie, gap, now, act)
 end
 
 -- Why to run, or nil
-local function danger(health, standing)
+local function danger(health, standing, bleeding)
     if standing == 0 then return nil end
     if standing >= C.MANY then return string.format("%d of them", standing) end
     if health < C.HURT then return string.format("health %.0f", health) end
+    if bleeding then return string.format("bleeding, health %.0f", health) end
     if health < C.WORN and standing >= 3 then return string.format("%d of them and health %.0f", standing, health) end
     return nil
 end
@@ -348,7 +349,8 @@ function C.think(npc, now, act)
     -- Those that are after it count from farther away: do not wait until they are all around
     local health = body:getBodyDamage():getOverallBodyHealth()
     local standing = math.max(KinNative.standing(body, Npc.FIGHT_TILES), KinNative.hunters(body, C.HUNT_TILES, true))
-    local why = npc.fight and danger(health, standing) or nil
+    local bleeding = health < C.WORN and K.Mend.urgent(body)
+    local why = npc.fight and danger(health, standing, bleeding) or nil
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
     local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES
@@ -371,6 +373,12 @@ function C.think(npc, now, act)
         f.now = now
     end
     if flee(npc, now, act, why) then return true end
+    -- All of them are down: the wound first. One that gets up is run from (seen in game, 0.0.9: bled to death over them)
+    if npc.mending or (bleeding and standing == 0) then
+        if npc.aiming then npc.settleUntil = now + Npc.SETTLE_MS end
+        stopStep(npc)
+        if K.Mend.think(npc, now, act, true) then return true end
+    end
     if not zombie then
         C.finish(npc, "nobody close", now, act)
         return false
