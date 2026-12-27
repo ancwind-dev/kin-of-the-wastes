@@ -13,7 +13,7 @@ function getTimestampMs() return now end
 function getGameSpeed() return gameSpeed end
 function getDebug() return true end
 function getText(k) return k end
-function ZombRand(n) return 0 end
+function ZombRand(a, b) return b and a or 0 end
 function instanceof(o, class) return o ~= nil and o.class == class end
 blocked = false
 allowed = nil
@@ -81,6 +81,48 @@ ISButton = Element:derive()
 function ISButton:new(x, y, w, h, title, target, f)
     local o = Element.new(self, x, y, w, h) o.title, o.target, o.f = title, target, f return o
 end
+Perks = {}
+ItemTag = { RIP_CLOTHING_COTTON = "cotton" }
+BodyPartType = { ToString = function(t) return t end }
+function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
+function newItem(kind, class, power, fabric, covered)
+    return { class = class, kind = kind, getType = function() return kind end, getFullType = function() return "Base." .. kind end,
+        isCanBandage = function() return power ~= nil end, getBandagePower = function() return power or 0 end,
+        isInfected = function() return false end, isAlcoholic = function() return false end, isFavorite = function() return false end,
+        hasTag = function(_, tag) return fabric == tag end, getNbrOfCoveredParts = function() return covered end,
+        getHolesNumber = function() return 0 end, getPatchesNumber = function() return 0 end, getDirtiness = function() return 0 end,
+        getBloodLevel = function() return 0 end, getBodyLocation = function() return kind == "Trousers_DefaultTEXTURE_TINT" and "base:pants_skinny" or "loc" end }
+end
+KINDS = { RippedSheets = { nil, 2 }, RippedSheetsDirty = { nil, 0.5 }, Tshirt_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 5 },
+    Trousers_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 6 }, Socks_Ankle = { "Clothing", nil, "socks", 2 },
+    Shoes_TrainerTINT = { "Clothing", nil, "Leather", 2 } }
+function newInventory()
+    local t = {}
+    return { getItems = function() return list(t) end,
+        AddItem = function(_, n)
+            local kind = n:gsub("^Base%.", "")
+            if kind == "BaseballBat" then return bat end
+            local d = assert(KINDS[kind], n)
+            table.insert(t, newItem(kind, d[1], d[2], d[3], d[4]))
+            return t[#t]
+        end,
+        contains = function(_, item) for _, i in ipairs(t) do if i == item then return true end end return false end,
+        Remove = function(_, item) for i = #t, 1, -1 do if t[i] == item then table.remove(t, i) end end end,
+        count = function(_, kind) local c = 0 for _, i in ipairs(t) do if i.kind == kind then c = c + 1 end end return c end }
+end
+function newPart(kind)
+    return { getType = function() return kind end, bandaged = function(s) return s.wrapped == true end,
+        isBandageDirty = function(s) return s.stale == true end, getBleedingTime = function(s) return s.bleeds or 0 end,
+        getDeepWoundTime = function() return 0 end, getBiteTime = function() return 0 end, getCutTime = function() return 0 end,
+        getScratchTime = function(s) return s.scratch or 0 end, setCut = function(s) s.bleeds, s.wrapped = 10, false end,
+        getBandageNeededDamageLevel = function(s) return s.wrapped and 0 or (s.bleeds or 0) / 10 + (s.scratch and 1 or 0) end }
+end
+-- Takes 40 ticks; the clothes 15
+ISApplyBandage = { new = function(_, c, _, item, part, on) return { character = c, ticks = 40, perform = function()
+    if fumbles then return end
+    if on then c:getInventory():Remove(item) end
+    part.wrapped, part.stale, wraps = on, on and item.kind == "RippedSheetsDirty", (wraps or 0) + 1
+end } end }
 ISBaseTimedAction = Element:derive()
 function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
 function ISBaseTimedAction:perform() end
@@ -128,13 +170,15 @@ function newBody(x, y, z)
             if name == "bOpenWindow" and not v and s.state == "openwindow" then s.state, s.stateTicks = nil, nil letGos = letGos + 1 end
         end, faceThisObject = function(s, o) s.facing = o end,
         Say = function(s) s.said = s.said + 1 end,
-        getInventory = function() return { AddItem = function(_, n)
-            if n == "Base.BaseballBat" then return bat end
-            return { getBodyLocation = function() return "loc" end } end } end,
-        setWornItem = function() worn = worn + 1 end,
+        inventory = newInventory(), getInventory = function(s) return s.inventory end,
+        clothing = {}, setWornItem = function(s, _, item) worn = worn + 1 s.clothing[item] = true end,
+        isEquippedClothing = function(s, item) return s.clothing[item] == true end,
+        removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
+        getPerkLevel = function() return 0 end, getEmitter = function() return { isPlaying = function() return false end } end,
+        parts = { newPart("Head"), newPart("Hand_L"), newPart("Foot_R") },
         setPrimaryHandItem = function(s, i) s.hand = i end, setSecondaryHandItem = function() end,
         getPrimaryHandItem = function(s) return s.hand end,
-        getBodyDamage = function() return { getOverallBodyHealth = function() return health end, getNumPartsBitten = function() return bites end,
+        getBodyDamage = function(s) return { getBodyParts = function() return list(s.parts) end, getOverallBodyHealth = function() return health end, getNumPartsBitten = function() return bites end,
             getNumPartsScratched = function() return 0 end, getNumPartsBleeding = function() return 0 end, IsInfected = function() return false end } end,
         getDescriptor = function() return { getForename = function() return "Test" end, getSurname = function() return "Body" end,
             getVoicePrefix = function() return "VoiceMale" end, getVoiceType = function() return 1 end } end }
@@ -142,7 +186,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 5 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 6 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -159,7 +203,21 @@ KinNative = {
         if not zombie or not zombie.after or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
-    retreat = function(b)
+    fence = function(b) return b.fence or "" end,
+    climb = function(b)
+        if not b.turned then b.turned = true return "turning" end
+        fenceClimbs = fenceClimbs + 1
+        b.fence, b.turned, yard = nil, nil, nil
+        b.state, b.stateTicks, b.x = "climbfence", 25, b.x + (b.x >= zombie.x and 1 or -1)
+        return "climbing"
+    end,
+    safe = function(b) b.fence = nil end,
+    retreat = function(b, leash, gx, gy)
+        assert(gx and gy, "retreat wants a goal or -1")
+        if yard and zombie then
+            b.fence = "low"
+            return square(math.floor(b.x), math.floor(b.y), 0)
+        end
         if cornered or not zombie then return nil end
         return square(math.floor(b.x + (b.x >= zombie.x and 8 or -8)), math.floor(b.y), 0)
     end,
@@ -190,7 +248,7 @@ KinNative = {
     end,
     report = function() return "bodies=1 updates=5 avg" end, silentPatches = function() return "" end,
 }
-steps, attacks, shoves = 0, 0, 0
+steps, attacks, shoves, fenceClimbs = 0, 0, 0, 0
 function newZombie(x, y)
     return { x = x, y = y, hits = 0, isOnFloor = function() return false end, getTarget = function(s) return s.after end,
         getCurrentActionContextStateName = function(s) return s.state or "idle" end, getX = function(s) return s.x end, getY = function(s) return s.y end,
@@ -219,7 +277,10 @@ function tick(n)
             if math.abs(d) > 0.4 then zombie.x = zombie.x + (d > 0 and 1 or -1) * zombie.speed end
         end
         for b, a in pairs(current) do
-            if not a.location then current[b] = nil a:perform()
+            if not a.location then
+                if a.maxTime and not a.ticks then a.ticks = 15 end
+                a.ticks = (a.ticks or 1) - 1
+                if a.ticks <= 0 then current[b] = nil a:perform() end
             else
             local dx, dy = a.location:getX() + 0.5 - b.x, a.location:getY() + 0.5 - b.y
             local d = math.sqrt(dx * dx + dy * dy)

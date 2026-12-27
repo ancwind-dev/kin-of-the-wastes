@@ -13,6 +13,10 @@ Events ISContextMenu ISTimedActionQueue ISWalkToTimedAction
 ZombRand addZombiesInOutfit getCell getDebug getGameSpeed getPlayer getSpecificPlayer getText getTimestampMs
 instanceof isClient isServer
 ISBaseTimedAction
+ISApplyBandage
+BodyPartType
+ItemTag
+Perks
 ISButton
 ISCollapsableWindow
 ISCoordConversion

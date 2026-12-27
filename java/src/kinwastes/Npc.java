@@ -2,12 +2,15 @@ package kinwastes;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
+import zombie.iso.IsoDirections;
+import zombie.iso.IsoGridSquare;
 
 /** What the bridge remembers about one body. */
 final class Npc {
@@ -19,6 +22,14 @@ final class Npc {
     /** Stepping with the weapon up, in this direction of the world (radians, 0 is east). */
     boolean stepping;
     double stepAngle;
+    /** The way out chosen last begins with this fence (Fences.LOW, TALL or 0), seen from this square. */
+    int fence;
+    IsoGridSquare fenceFrom;
+    IsoDirections fenceDir;
+    boolean climbed;
+    /** Where the flight leads: kept while it is as good as any other, or the body would run to and fro. */
+    IsoGridSquare refuge;
+    final Map<String, Integer> badFences = new HashMap<>();
     String attackResult = "none";
     long attacks;
     long landed;

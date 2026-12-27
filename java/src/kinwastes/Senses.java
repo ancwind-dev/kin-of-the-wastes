@@ -12,6 +12,7 @@ import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.characters.Stats;
 import zombie.iso.IsoCell;
+import zombie.iso.IsoDirections;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoMovingObject;
 import zombie.iso.IsoWorld;
@@ -31,7 +32,11 @@ final class Senses {
     private static final double SIGHT_TILES = 16;
     private static final double DOWN_TILES = 2.5;
     private static final int DIRECTIONS = 16;
-    private static final double RUN_TILES = 16;
+    private static final double RUN_TILES = 22;
+    /** What climbing costs, in tiles that could be run in the same time. */
+    private static final double LOW_FENCE = 3;
+    private static final double TALL_FENCE = 9;
+    private static final double KEEP_REFUGE = 1.5;
     /** A running body is this much faster than a walking zombie. */
     private static final double RUN_RATIO = 2;
     /** A room may have no other way out: the square must be this much better. */
@@ -42,6 +47,7 @@ final class Senses {
     static int notice(Npc n, IsoPlayer body, double radius) {
         IsoCell cell = IsoWorld.instance.currentCell;
         n.chasers.clear();
+        if (!body.getCurrentActionContextStateName().startsWith("climb")) Fences.rollForWall(body);
         if (cell == null || body.getCurrentSquare() == null || body.isDead()) return 0;
         int seen = 0;
         for (IsoZombie z : cell.getZombieList()) {
@@ -76,7 +82,8 @@ final class Senses {
         for (IsoZombie z : n.chasers) {
             if (z.isDead()) continue;
             if (z.getTarget() != body) {
-                if (z.getTarget() == null && !n.forgottenTold && isEnemy(z, body) && targetVisible(z, body)) {
+                // After a while unseen it may forget; with the sight still fresh it must not
+                if (z.getTarget() == null && z.timeSinceSeenFlesh < 10 && !n.forgottenTold && isEnemy(z, body) && targetVisible(z, body)) {
                     n.forgottenTold = true;
                     n.note(String.format(Locale.ROOT, "PROBLEM %s sees me at %.1f tiles and forgot me", id(z),
                         Math.sqrt(distSq(z, body))));
@@ -140,13 +147,18 @@ final class Senses {
         return count;
     }
 
-    private record Way(IsoGridSquare square, double cost, Way from) {}
+    /** fence: what was climbed to get to the square, in this direction. */
+    private record Way(IsoGridSquare square, double cost, Way from, int fence, IsoDirections dir) {}
 
     /**
      * Where to run: the square the body can reach before any zombie does and that is farthest from all of them, round
-     * corners too; or, when that is not in a straight line, the last square on the way there that is. Null: nowhere.
+     * corners and over fences too; or, when that is not in a straight line, the last square on the way there that is.
+     * Null: nowhere. When n.fence is set, the way begins with climbing that fence (Fences.climb). Of two ways equally
+     * good the one that brings it closer to its goal is taken (goalX, goalY; goalX below 0: no goal).
      */
-    static IsoGridSquare retreat(IsoPlayer body, double leash) {
+    static IsoGridSquare retreat(Npc n, IsoPlayer body, double leash, double goalX, double goalY) {
+        Fences.settle(n, body);
+        n.fence = 0;
         IsoCell cell = IsoWorld.instance.currentCell;
         IsoGridSquare start = body.getCurrentSquare();
         if (cell == null || start == null) return null;
@@ -160,7 +172,7 @@ final class Senses {
         double now = nearestGap(enemies, body.getX(), body.getY());
         PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
         Set<IsoGridSquare> done = new HashSet<>();
-        open.add(new Way(start, 0, null));
+        open.add(new Way(start, 0, null, 0, null));
         Way best = null;
         double bestScore = 0;
         while (!open.isEmpty()) {
@@ -169,6 +181,8 @@ final class Senses {
             double gap = nearestGap(enemies, way.square.getX() + 0.5, way.square.getY() + 0.5);
             double score = Math.min(gap, 18) - way.cost * 0.15
                 - (way.square.getRoom() != null && start.getRoom() == null ? INDOORS : 0);
+            if (goalX >= 0) score -= 0.15 * Math.hypot(way.square.getX() - goalX, way.square.getY() - goalY);
+            if (n.refuge != null && way.square.DistToProper(n.refuge) < 3) score += KEEP_REFUGE;
             if (way.cost >= 3 && gap > now + 1.5 && (best == null || score > bestScore)) {
                 best = way;
                 bestScore = score;
@@ -179,20 +193,46 @@ final class Senses {
                     double cost = way.cost + (dx != 0 && dy != 0 ? 1.41 : 1);
                     if (cost > RUN_TILES) continue;
                     IsoGridSquare next = step(cell, way.square, dx, dy);
+                    int fence = 0;
+                    IsoDirections dir = null;
+                    if (next == null && (dx == 0 || dy == 0)) {
+                        next = cell.getGridSquare(way.square.getX() + dx, way.square.getY() + dy, way.square.getZ());
+                        if (!standable(next)) continue;
+                        dir = dx > 0 ? IsoDirections.E : dx < 0 ? IsoDirections.W : dy > 0 ? IsoDirections.S : IsoDirections.N;
+                        fence = Fences.between(n, way.square, next, dir);
+                        if (fence == 0) continue;
+                        cost += fence == Fences.LOW ? LOW_FENCE : TALL_FENCE;
+                    }
                     if (next == null || done.contains(next)) continue;
                     double x = next.getX() + 0.5;
                     double y = next.getY() + 0.5;
                     if (player != null && Math.hypot(x - player.getX(), y - player.getY()) > leash) continue;
                     if (nearestGap(enemies, x, y) < cost / RUN_RATIO + 0.4) continue;
-                    open.add(new Way(next, cost, way));
+                    open.add(new Way(next, cost, way, fence, dir));
                 }
             }
         }
-        if (best == null) return null;
-        for (Way way = best; way.from != null; way = way.from) {
+        if (best == null) {
+            n.refuge = null;
+            return null;
+        }
+        n.refuge = best.square;
+        // Up to the first fence only: what is behind it comes after the climb
+        Way last = best;
+        for (Way way = best; way.from != null; way = way.from) if (way.fence != 0) last = way.from;
+        if (last.from == null && last != best) {
+            for (Way way = best; way.from != null; way = way.from) {
+                if (way.from != last) continue;
+                n.fence = way.fence;
+                n.fenceFrom = start;
+                n.fenceDir = way.dir;
+                return way.square;
+            }
+        }
+        for (Way way = last; way.from != null; way = way.from) {
             if (way.cost < 3 || free(cell, body, way.square.getX() + 0.5, way.square.getY() + 0.5)) return way.square;
         }
-        return best.square;
+        return last.square;
     }
 
     /** The neighbour, when one can walk there; a corner is not cut. */
@@ -210,7 +250,7 @@ final class Senses {
         return s != null && s.TreatAsSolidFloor() && s.isFree(false) && !s.HasStairs() && !s.isVehicleIntersecting();
     }
 
-    /** Walls, shut doors and windows, and fences: climbing takes too long with somebody behind. */
+    /** Walls, shut doors and windows, and fences (those are up to Fences). */
     private static boolean shut(IsoGridSquare a, IsoGridSquare b) {
         return a.isBlockedTo(b) || a.isWindowTo(b) || a.isHoppableTo(b);
     }

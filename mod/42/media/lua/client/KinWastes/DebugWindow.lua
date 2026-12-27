@@ -57,6 +57,16 @@ function K.spawnNpc(square)
     return npc
 end
 
+-- A bleeding cut somewhere, to see what the NPC does about it
+function K.wound(npc)
+    if npc.dead then return end
+    local parts = npc.body:getBodyDamage():getBodyParts()
+    local part = parts:get(ZombRand(parts:size()))
+    part:setCut(true)
+    npc.mendAt = nil
+    K.log("wounded by the player: " .. tostring(BodyPartType.ToString(part:getType())), npc)
+end
+
 local BUTTONS = {
     { key = "Spawn", pick = function(w, square) w.chosen = K.spawnNpc(square) or w.chosen end },
     { key = "SpawnZombie", pick = function(_, square) K.spawnZombie(square) end },
@@ -64,6 +74,7 @@ local BUTTONS = {
     { key = "Come", npc = true, click = function(w) Npc.go(w.chosen, getSpecificPlayer(0):getCurrentSquare()) end },
     { key = "Hold", npc = true, click = function(w) Npc.hold(w.chosen) end },
     { key = "FightIsOn", npc = true, click = function(w) Npc.toggleFight(w.chosen) end },
+    { key = "Wound", npc = true, click = function(w) K.wound(w.chosen) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
     { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
     { key = "Report", click = function() K.report(); say("Reported") end },
@@ -179,7 +190,7 @@ local function details(npc)
     table.insert(out, text("LineState", tostring(npc.state), o.kind == "go" and string.format("%d,%d,%d", o.x, o.y, o.z) or o.kind))
     table.insert(out, text("LineBody", string.format("%.1f, %.1f, %d", b:getX(), b:getY(), math.floor(b:getZ())),
         tostring(b:getCurrentActionContextStateName()), npc.action and tostring(npc.action.Type) or "-"))
-    table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-"))
+    table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-", string.format("%d", K.Mend.supply(b))))
     table.insert(out, text("LineSwing", KinNative.attackResult(b)))
     table.insert(out, text("LineZombies"))
     local near = KinNative.threats(b, Npc.NOTICE_TILES)

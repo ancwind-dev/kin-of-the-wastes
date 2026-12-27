@@ -148,6 +148,20 @@ assert(attacks <= 2 and math.abs(npc.body.x - zombie.x) > 5, "and runs on: " .. 
 zombie = newZombie(npc.body.x + 4, npc.body.y)
 tick(200)
 crowd = nil
+-- in a yard: over the fence, once, and on
+zombie = nil
+tick(5)
+npc.body.x = 12.5
+yard, crowd = true, 5
+zombie = newZombie(npc.body.x + 5, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0.02
+tick(4)
+for _ = 1, 300 do
+    tick(1)
+    if npc.state ~= "fleeing" then break end
+end
+assert(fenceClimbs == 1 and math.abs(npc.body.x - zombie.x) > 18, "climbs over a fence and runs on: " .. fenceClimbs)
+crowd = nil
 -- one that is shoved away comes back to a weapon that is still up
 zombie = newZombie(npc.body.x + 3, npc.body.y)
 zombie.after, zombie.speed, zombie.tough = npc.body, 0.05, true
@@ -180,6 +194,75 @@ bites, health = 1, 80
 tick(5)
 bites, health = 0, 100
 
+-- wounds: the bleeding one first, with a torn shirt; then the scratch; the trousers stay on
+local parts, bag = npc.body.parts, npc.body.inventory
+parts[1].scratch, parts[2].bleeds, wraps = 5, 10, 0
+tick(20)
+assert(npc.state == "mending" and npc.body.said >= 0, "sees to its wounds: " .. tostring(npc.state))
+for _ = 1, 100 do if not parts[2].wrapped then tick(1) end end
+assert(parts[2].wrapped and not parts[1].wrapped and bag:count("Tshirt_DefaultTEXTURE_TINT") == 0, "the bleeding one first")
+tick(150)
+assert(parts[1].wrapped and wraps == 2 and npc.state == "holding", "then the other one: " .. wraps)
+assert(bag:count("Socks_Ankle") == 1 and bag:count("Trousers_DefaultTEXTURE_TINT") == 1, "nothing but the shirt")
+-- a dirty bandage is changed, once
+parts[2].stale = true
+bag:AddItem("Base.RippedSheets")
+tick(200)
+assert(parts[2].wrapped and not parts[2].stale and wraps == 4 and npc.state == "holding", "changes a dirty bandage: " .. wraps)
+-- an order waits for the bandage and is carried out then
+parts[3].bleeds = 10
+bag:AddItem("Base.Tshirt_DefaultTEXTURE_TINT")
+Npc.go(npc, square(18, 12, 0))
+tick(20)
+assert(npc.state == "mending", "a bandage before the way")
+tick(300)
+assert(parts[3].wrapped and npc.order.kind == "hold" and math.abs(npc.body.x - 18.5) < 1, "and then it goes")
+assert(bag:count("Tshirt_DefaultTEXTURE_TINT") == 0 and bag:count("Trousers_DefaultTEXTURE_TINT") == 1, "the spare shirt, but no trousers")
+-- on the run, with a lead; a zombie that comes close interrupts it
+parts[1].wrapped, parts[1].scratch, parts[1].bleeds, crowd, wraps = false, nil, 10, 5, 0
+npc.body.x = 12.5
+zombie = newZombie(npc.body.x + 6, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0.02
+local mended
+tick(4)
+assert(npc.state == "fleeing", "runs first: " .. npc.state)
+for _ = 1, 400 do
+    tick(1)
+    if npc.state == "mending" and npc.fighting then mended = true end
+    if npc.state ~= "fleeing" and npc.state ~= "mending" then break end
+end
+assert(mended and parts[1].wrapped and wraps == 1, "bandages on the run")
+zombie = nil
+tick(20)
+parts[1].wrapped, crowd = false, nil
+bag:AddItem("Base.RippedSheets")
+npc.mendAt = nil
+for _ = 1, 100 do if npc.state ~= "mending" then tick(1) end end
+tick(4)
+assert(npc.state == "mending", "begins")
+zombie = newZombie(npc.body.x + 3, npc.body.y)
+tick(4)
+assert(npc.state ~= "mending" and not parts[1].wrapped, "leaves off for a zombie: " .. npc.state)
+tick(400)
+assert(zombie == nil and parts[1].wrapped, "and goes on afterwards")
+-- in vain; and nothing left
+parts[2].wrapped, parts[2].bleeds, fumbles = false, 10, true
+bag:AddItem("Base.RippedSheets")
+seen = K.Journal.problems
+tick(500)
+assert(K.Journal.problems == seen + 1, "notices bandaging in vain, once: " .. K.Journal.problems - seen)
+fumbles, npc.mendAt = nil, nil
+for _, kind in ipairs({ "RippedSheets", "RippedSheetsDirty" }) do
+    for _, item in ipairs(bag:getItems().t) do if item.kind == kind then bag:Remove(item) break end end
+end
+while bag:count("RippedSheets") > 0 do
+    for _, item in ipairs(bag:getItems().t) do if item.kind == "RippedSheets" then bag:Remove(item) break end end
+end
+npc.body.said = 0
+tick(200)
+assert(npc.body.said == 1 and npc.state == "holding", "says once that there is nothing left: " .. npc.body.said)
+parts[2].bleeds = nil
+
 local options = 0
 ISContextMenu.getNew = function() return context end
 context = { addOption = function() options = options + 1 return {} end, addSubMenu = function() end }
@@ -207,7 +290,7 @@ tick(2)
 assert(highlights > 0, "shows the goal")
 press("Go") fire("OnRightMouseDown", 0, 0)
 assert(not w.picking, "the right button cancels")
-for _, key in ipairs({ "Come", "Hold", "FightIsOn", "Filter", "Report", "Mark" }) do press(key) frame() end
+for _, key in ipairs({ "Come", "Hold", "Wound", "FightIsOn", "Filter", "Report", "Mark" }) do press(key) frame() end
 assert(w.chosen.fight == false and K.Journal.marks == 1, "the buttons work")
 press("Remove") frame()
 assert(#K.npcs == 1 and w.chosen == npc, "and the last one takes the NPC away")
@@ -217,7 +300,7 @@ assert(not w.visible, "the key closes the window")
 table.insert(news, "ERROR from Java")
 tick(30)
 local story = files[K.Journal.file]
-for _, part in ipairs({ "order: go to 22,12,0", "window: trying to open it", "window: does not give in 15 s", "breaking free", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
+for _, part in ipairs({ "order: go to 22,12,0", "window: trying to open it", "window: does not give in 15 s", "breaking free", "over a low fence", "tearing up Base.Tshirt_DefaultTEXTURE_TINT", "bandaging Hand_L with Base.RippedSheets", "nothing left to bandage", "disturbed while", "wounded by the player", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
     "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end

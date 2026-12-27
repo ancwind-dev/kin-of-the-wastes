@@ -4,11 +4,13 @@
 --   fighting  swing at one within reach; between swings step back, face to the enemy, if there are several;
 --   closing in  only on one that does not come by itself;
 --   fleeing   too many of them, or badly hurt: run until nobody is after it any more;
+--   mending   bleeding, and those behind are far enough: a bandage first, then on (KinWastes/Mend);
 --   breaking free  held by one while running: shove it off, then run on.
--- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners too, and not
--- too far from the player.
+-- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners and over
+-- fences too, and not too far from the player.
 
 require "KinWastes/Journal"
+require "KinWastes/Mend"
 
 local K = KinWastes
 local C = {
@@ -34,6 +36,7 @@ local C = {
     LOST_TILES = 18,        -- ... and nobody closer than this still after it: safe
     FLEE_MS = 30000,        -- think again after this long at the latest
     NOWHERE_MS = 4000,      -- no way out: look for one again after this long
+    CLIMB_MS = 1200,        -- a climb begins within this time, or not at all
     HELD_TILES = 1.2,       -- one this close can hold a runner ...
     HELD_MS = 600,          -- ... that has not moved for this long
     BREAK_MS = 3000,        -- breaking free takes no longer
@@ -98,6 +101,7 @@ function C.finish(npc, why, now, act)
     npc.fighting = nil
     npc.quarry = nil
     npc.noFlight = nil
+    npc.mendAt = nil    -- look for wounds at once
     npc.fails = 0
     npc.settleUntil = now + K.Npc.SETTLE_MS
     act.halt(npc)
@@ -170,10 +174,38 @@ local function danger(health, standing)
     return nil
 end
 
+-- Round corners and over fences; of two ways equally good the one towards the place it was sent to
+local function wayOut(npc)
+    local o = npc.order
+    if o.kind == "go" and o.z == math.floor(npc.body:getZ()) then return KinNative.retreat(npc.body, C.LEASH, o.x, o.y) end
+    return KinNative.retreat(npc.body, C.LEASH, -1, -1)
+end
+
+-- At a fence: true while there is nothing to do but wait for the climb to begin (Npc.lua waits for its end)
+local function climbing(npc, now)
+    local f = npc.fighting
+    if not f.climb then return false end
+    if f.climb == "turning" then f.climb = KinNative.climb(npc.body) end
+    if f.climb == "refused" or now - f.climbAt > C.CLIMB_MS then
+        if f.climb ~= "climbing" then K.note(npc, "the climb did not begin: " .. f.climb) end
+        f.climb, f.nextRun, f.movedAt = nil, now, now
+        return false
+    end
+    return true
+end
+
 local function runAway(npc, now, act)
     local body, f = npc.body, npc.fighting
-    local square = KinNative.retreat(body, C.LEASH)
+    local square = wayOut(npc)
     if not square then return false end
+    local fence = KinNative.fence(body)
+    if fence ~= "" then
+        act.halt(npc)
+        K.note(npc, "over a " .. fence .. " fence to " .. square:getX() .. "," .. square:getY())
+        f.climb, f.climbAt = "turning", now
+        climbing(npc, now)
+        return true
+    end
     f.nextRun = now + C.RERUN_MS
     act.walk(npc, square)
     KinNative.run(body, true)
@@ -181,7 +213,8 @@ local function runAway(npc, now, act)
 end
 
 local function stopRunning(npc, act)
-    npc.fighting.fleeing, npc.fighting.breaking = nil, nil
+    npc.fighting.fleeing, npc.fighting.breaking, npc.fighting.climb = nil, nil, nil
+    KinNative.safe(npc.body)
     KinNative.run(npc.body, false)
     act.halt(npc)
 end
@@ -223,7 +256,7 @@ local function flee(npc, now, act, why)
     local body, f = npc.body, npc.fighting
     if not f.fleeing then
         if not why or (npc.noFlight and now < npc.noFlight) then return false end
-        if not KinNative.retreat(body, C.LEASH) then
+        if not wayOut(npc) then
             npc.noFlight = now + C.NOWHERE_MS
             K.note(npc, "I would run (" .. why .. "), but there is nowhere to")
             return false
@@ -237,7 +270,13 @@ local function flee(npc, now, act, why)
         K.log("running away: " .. why .. ". " .. KinNative.threats(body, C.HUNT_TILES), npc)
         act.setAim(npc, false, now)
     end
+    if climbing(npc, now) then return true end
+    if not f.breaking and K.Mend.think(npc, now, act, true) then
+        f.movedAt, f.nextRun = now, now
+        return true
+    end
     if breakFree(npc, now, act) then return true end
+    if npc.state == "mending" then act.setState(npc, "fleeing", "on again") end
     local spent = now - f.fleeing
     if KinNative.standing(body, C.SAFE_TILES) == 0 and KinNative.hunters(body, C.LOST_TILES, false) == 0
             or spent > C.FLEE_MS then
@@ -315,7 +354,7 @@ function C.think(npc, now, act)
     local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES
     local zombie = npc.fight and KinNative.nearestZombie(body, radius) or nil
     if not zombie and why and not (npc.noFlight and now < npc.noFlight) then
-        if not KinNative.retreat(body, C.LEASH) then
+        if not wayOut(npc) then
             npc.noFlight = now + C.NOWHERE_MS
             why = nil
         end

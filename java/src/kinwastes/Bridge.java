@@ -385,6 +385,30 @@ public final class Bridge {
         return n == null ? -1 : Senses.wayBack(n, body, tiles, leash);
     }
 
+    static IsoGridSquare retreat(IsoPlayer body, double leash, double goalX, double goalY) {
+        Npc n = BODIES.get(body);
+        return n == null ? null : Senses.retreat(n, body, leash, goalX, goalY);
+    }
+
+    static String fence(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? "" : Fences.kind(n.fence);
+    }
+
+    static String climb(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? "refused" : Fences.climb(n, body);
+    }
+
+    static void safe(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        if (n == null) return;
+        Fences.settle(n, body);
+        n.refuge = null;
+        n.fence = 0;
+        n.badFences.clear();
+    }
+
     /** The oldest journal line about this body, or null. */
     static String takeNote(IsoPlayer body) {
         Npc n = BODIES.get(body);

@@ -1,11 +1,12 @@
 -- One NPC: its body, its order ("hold" or "go") and the reflex to deal with zombies that come close
--- (KinWastes/Combat).
+-- (KinWastes/Combat). Wounds come right after that (KinWastes/Mend).
 -- Every decision is written to the journal together with its reason (KinWastes/Journal).
 -- Not saved: an NPC is gone after the game is closed (docs/PLAN.md, stage 0).
 
 require "KinWastes/Journal"
 require "KinWastes/Windows"
 require "KinWastes/Combat"
+require "KinWastes/Mend"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
 
@@ -46,6 +47,7 @@ local function equip(body)
         body:setPrimaryHandItem(weapon)
         if weapon:isTwoHandWeapon() then body:setSecondaryHandItem(weapon) end
     end
+    K.Mend.equip(body)
 end
 
 function Npc.spawn(square)
@@ -64,7 +66,8 @@ function Npc.spawn(square)
     local ok, err = pcall(equip, body)
     if not ok then K.log("ERROR could not equip: " .. tostring(err), npc) end
     K.log("spawned at " .. square:getX() .. "," .. square:getY() .. "," .. square:getZ() .. (female and ", a woman, " or ", a man, ")
-        .. tostring(desc:getVoicePrefix()) .. " " .. tostring(desc:getVoiceType()), npc)
+        .. tostring(desc:getVoicePrefix()) .. " " .. tostring(desc:getVoiceType()) .. ", " .. K.Mend.supply(body)
+        .. " bandages", npc)
     return npc
 end
 
@@ -176,8 +179,6 @@ function Npc.toggleFight(npc)
     K.log("order: fight zombies " .. tostring(npc.fight), npc)
 end
 
-local act = { halt = halt, walk = walk, busy = busy, setAim = setAim, setState = setState }
-
 -- A walk that begins while the arms are still up ends at once
 local function settling(npc, now)
     if not npc.settleUntil or now >= npc.settleUntil or npc.bodyState == "idle" or npc.bodyState == "movement" then
@@ -186,6 +187,9 @@ local function settling(npc, now)
     end
     return true
 end
+
+local act = { halt = halt, start = start, walk = walk, busy = busy, setAim = setAim, setState = setState,
+    settling = settling }
 
 local function calm(npc, now)
     local body, order = npc.body, npc.order
@@ -301,6 +305,7 @@ local function think(npc, player, now)
         K.log("gave up: too dangerous there", npc)
         body:Say(getText("IGUI_KinWastes_Danger"))
     end
+    if K.Mend.think(npc, now, act, false) then return end
     calm(npc, now)
 end
 

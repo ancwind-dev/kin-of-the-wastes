@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 5;
+    public static final int API_VERSION = 6;
 
     private KinNative() {}
 
@@ -100,9 +100,27 @@ public final class KinNative {
         return Senses.hunters(body, radius, inSight);
     }
 
-    /** The square to run to from the zombies around, or null. Run there, then ask again. */
-    public static zombie.iso.IsoGridSquare retreat(IsoPlayer body, double leash) {
-        return Senses.retreat(body, leash);
+    /**
+     * The square to run to from the zombies around, or null. Run there, then ask again; if fence says so, climb first.
+     * Rather towards the goal, if there is one (goalX below 0: none).
+     */
+    public static zombie.iso.IsoGridSquare retreat(IsoPlayer body, double leash, double goalX, double goalY) {
+        return Bridge.retreat(body, leash, goalX, goalY);
+    }
+
+    /** The way found by the last retreat begins with a fence: "low", "tall", or "" for none. */
+    public static String fence(IsoPlayer body) {
+        return Bridge.fence(body);
+    }
+
+    /** Climb it: "turning" (ask again), "climbing" or "refused". */
+    public static String climb(IsoPlayer body) {
+        return Bridge.climb(body);
+    }
+
+    /** The flight is over: the next one begins without memories of this one. */
+    public static void safe(IsoPlayer body) {
+        Bridge.safe(body);
     }
 
     /** How many zombies on their feet could get at the body. */
