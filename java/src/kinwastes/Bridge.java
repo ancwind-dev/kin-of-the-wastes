@@ -13,6 +13,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import zombie.AttackType;
 import zombie.ai.AIBrainPlayerControlVars;
+import zombie.ai.states.OpenWindowState;
 import zombie.ai.states.SwipeStatePlayer;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
@@ -29,6 +30,7 @@ import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoMovingObject;
 import zombie.iso.IsoWorld;
 import zombie.iso.fboRenderChunk.FBORenderCell;
+import zombie.iso.objects.IsoWindow;
 
 /**
  * Our NPC bodies: IsoPlayer objects the game updates by itself, plus what it takes to keep them from acting as "the
@@ -212,6 +214,34 @@ public final class Bridge {
         return Senses.targetVisible(zombie, body);
     }
 
+    /** True: ours, this frame of opening a window is done: what OpenWindowState.execute does, less the player's part. */
+    public static boolean holdsWindow(IsoGameCharacter owner) {
+        Npc n = npcOf(owner);
+        if (n == null) return false;
+        Hooks.window++;
+        try {
+            if (!owner.getVariableBoolean("bOpenWindow")) return true;
+            IsoWindow window = owner.get(OpenWindowState.WINDOW);
+            if (window == null || window.getObjectIndex() == -1) owner.setVariable("bOpenWindow", false);
+            else owner.faceThisObject(window);
+        } catch (Throwable t) {
+            Log.error("no window to open", t);
+        }
+        return true;
+    }
+
+    public static void windowOpened(IsoGameCharacter owner, IsoWindow window) {
+        Npc n = npcOf(owner);
+        if (n == null) return;
+        try {
+            if (window == null || window.getObjectIndex() == -1 || window.IsOpen()) return;
+            window.ToggleWindow(owner);
+            n.note("the window " + (window.IsOpen() ? "opens" : "should open, but the game keeps it shut"));
+        } catch (Throwable t) {
+            Log.error("the window did not open", t);
+        }
+    }
+
     private static Npc npcOf(IsoGameCharacter character) {
         return BODIES.isEmpty() || !(character instanceof IsoPlayer body) ? null : BODIES.get(body);
     }
@@ -246,7 +276,9 @@ public final class Bridge {
         if (VoiceStyles.instance == null) return;
         List<VoiceStyle> fitting = new ArrayList<>();
         for (VoiceStyle style : VoiceStyles.instance.styles) {
-            if (style.prefix != null && style.bodyTypeDefault == (female ? 1 : 2)) fitting.add(style);
+            // The list also holds a nameless one without any sounds
+            if (style.prefix == null || style.prefix.isEmpty() || style.name == null || style.name.isEmpty()) continue;
+            if (style.bodyTypeDefault == (female ? 1 : 2)) fitting.add(style);
         }
         if (fitting.isEmpty()) return;
         VoiceStyle style = fitting.get(ThreadLocalRandom.current().nextInt(fitting.size()));

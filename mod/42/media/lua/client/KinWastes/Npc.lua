@@ -92,6 +92,7 @@ end
 local function halt(npc)
     if busy(npc) then ISTimedActionQueue.clear(npc.body) end
     npc.action = nil
+    K.Windows.letGo(npc.body)
 end
 
 local function start(npc, action)
@@ -135,10 +136,37 @@ function Npc.remove(npc, why)
     K.log("removed (" .. why .. ")", npc)
 end
 
-function Npc.go(npc, square)
+-- The square itself, or the nearest one in the same room somebody can stand on: the pathfinder refuses a goal under
+-- furniture at once, from wherever it is asked
+local function standable(square)
+    if square:isFree(false) then return square end
+    local best, bestGap
+    for x = square:getX() - 2, square:getX() + 2 do
+        for y = square:getY() - 2, square:getY() + 2 do
+            local s = getCell():getGridSquare(x, y, square:getZ())
+            if s and s:getRoom() == square:getRoom() and s:isFree(false) then
+                local gap = distance(square, x, y)
+                if not best or gap < bestGap then best, bestGap = s, gap end
+            end
+        end
+    end
+    return best
+end
+
+function Npc.go(npc, wanted)
+    local square = standable(wanted)
+    if not square then
+        K.log(string.format("order refused: nobody can stand at %d,%d or near it", wanted:getX(), wanted:getY()), npc)
+        npc.body:Say(getText("IGUI_KinWastes_NoWay"))
+        return
+    end
+    if square ~= wanted then
+        K.note(npc, string.format("%d,%d is taken, going next to it", wanted:getX(), wanted:getY()))
+    end
+    local room = square:getRoom()
     setOrder(npc, { kind = "go", x = square:getX(), y = square:getY(), z = square:getZ() })
-    K.log(string.format("order: go to %d,%d,%d, %.1f tiles away", npc.order.x, npc.order.y, npc.order.z,
-        distance(npc.body, npc.order.x, npc.order.y)), npc)
+    K.log(string.format("order: go to %d,%d,%d, %.1f tiles away, %s", npc.order.x, npc.order.y, npc.order.z,
+        distance(npc.body, npc.order.x, npc.order.y), room and "in a room: " .. tostring(room:getName()) or "outside"), npc)
 end
 
 function Npc.hold(npc)

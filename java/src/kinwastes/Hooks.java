@@ -12,13 +12,14 @@ final class Hooks {
     static long swing;
     static long sound;
     static long sight;
+    static long window;
 
     private Hooks() {}
 
     static String report() {
         return "update=" + update + " base=" + base + " controls=" + controls + " music=" + music
             + " threat=" + threat + " input=" + input + " render=" + render
-            + " swing=" + swing + " sound=" + sound + " sight=" + sight;
+            + " swing=" + swing + " sound=" + sound + " sight=" + sight + " window=" + window;
     }
 
     /** The patches a living body feeds every update, that have not run although it was updated; empty when all is well. */

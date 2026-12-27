@@ -32,6 +32,7 @@ blocked = false
 local function house(locked)
     K.npcs, live = {}, {}
     local room = {}
+    room.getName = function() return "kitchen" end
     for x = 20, 24 do for y = 10, 14 do square(x, y, 0).room = room end end
     local w = newWindow(square(20, 12, 0))
     w.locked = locked
@@ -45,6 +46,7 @@ local shut = house(false)
 assert(shut.open and not shut.smashed, "opens a window that is not locked")
 assert(npc.order.kind == "hold" and math.abs(npc.body.x - 22.5) < 1, "and gets in")
 shut = house(true)
+assert(letGos == 1, "pulls at a locked one first, then lets go: " .. letGos)
 assert(shut.smashed and shut.cleared, "breaks a locked one and clears the glass")
 assert(math.abs(npc.body.x - 22.5) < 1, "and gets in too")
 assert(climbs == 2, "one climb each: " .. climbs)
@@ -58,6 +60,12 @@ tick(400)
 assert(climbs == 3 and math.abs(npc.body.x - 22.5) < 1, "uses the broken window again")
 assert(not other.open and not other.smashed, "leaves alone a window that does not lead to the goal")
 square(16, 12, 0).window, square(15, 12, 0).room = nil, nil
+-- the goal is under furniture
+square(22, 12, 0).taken = true
+Npc.go(npc, square(22, 12, 0))
+assert(npc.order.x ~= 22 or npc.order.y ~= 12, "takes a square next to a taken one")
+assert(square(npc.order.x, npc.order.y, 0).room == square(22, 12, 0).room, "in the same room")
+square(22, 12, 0).taken = nil
 -- the climbing fails
 stuck = true
 K.npcs, live = {}, {}
@@ -132,7 +140,7 @@ assert(not w.visible, "the key closes the window")
 table.insert(news, "ERROR from Java")
 tick(30)
 local story = files[K.Journal.file]
-for _, part in ipairs({ "order: go to 22,12,0", "window: opening", "breaking it", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
+for _, part in ipairs({ "order: go to 22,12,0", "window: trying to open it", "window: does not give", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
     "PROBLEM fighting", "leaving it alone", "=== MARK 1", "ERROR from Java", "fight over", "now: at" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end

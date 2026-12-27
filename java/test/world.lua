@@ -21,7 +21,8 @@ squares = {}
 function square(x, y, z)
     local key = x .. "," .. y .. "," .. z
     squares[key] = squares[key] or { getX = function() return x end, getY = function() return y end, getZ = function() return z end,
-        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room end, isOutside = function(s) return s.room == nil end }
+        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room end,
+        isFree = function(s) return not s.taken end, isOutside = function(s) return s.room == nil end }
     return squares[key]
 end
 function getCell() return { getGridSquare = function(_, x, y, z) return square(x, y, z) end } end
@@ -83,6 +84,13 @@ end
 ISBaseTimedAction = Element:derive()
 function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
 function ISBaseTimedAction:perform() end
+-- Pulls at the window: an unlocked one opens, a locked one is pulled at for ever
+letGos = 0
+ISOpenCloseWindow = { new = function(_, c, w) return { character = c, window = w, perform = function()
+    if clumsy then return end
+    c.state, c.stateTicks = "openwindow", w.locked and 100000 or 20
+    if not w.locked then w.open = true end
+end } end }
 ISSmashWindow = { new = function(_, c, w) return { character = c, window = w, perform = function() w.smashed = true end } end }
 ISRemoveBrokenGlass = { new = function(_, c, w) return { character = c, window = w, perform = function() w.cleared = true end } end }
 -- The body is in the window for a while, then on the other side
@@ -115,7 +123,10 @@ function newBody(x, y, z)
         getX = function(s) return s.x end, getY = function(s) return s.y end, getZ = function(s) return s.z end,
         isDead = function(s) return s.dead == true end,
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end,
-        getCurrentActionContextStateName = function(s) return s.state or "idle" end, playSound = function() end, faceThisObject = function(s, o) s.facing = o end,
+        getCurrentActionContextStateName = function(s) return s.state or "idle" end, playSound = function() end,
+        setVariable = function(s, name, v)
+            if name == "bOpenWindow" and not v and s.state == "openwindow" then s.state, s.stateTicks = nil, nil letGos = letGos + 1 end
+        end, faceThisObject = function(s, o) s.facing = o end,
         Say = function(s) s.said = s.said + 1 end,
         getInventory = function() return { AddItem = function(_, n)
             if n == "Base.BaseballBat" then return bat end

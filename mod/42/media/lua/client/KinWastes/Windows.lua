@@ -2,10 +2,12 @@
 -- even next to an open window it leads to the door (seen in game, 0.0.3). So when a walk ends short of the goal, the
 -- NPC picks a window that leads there, walks up to it, opens it, or breaks it and clears the glass, and climbs
 -- through by itself. Only then the pathfinder is asked again, from the other side.
--- The game's own "open window" is of no use: for anyone but a real player it plays the animation and opens nothing.
+-- It opens a window as a player does, not knowing whether it is locked: a locked one is pulled at for a while, which
+-- may even break the lock, and only then smashed. The bridge does the last step (WindowOpenHook).
 
 require "KinWastes/Journal"
-require "TimedActions/ISBaseTimedAction"
+require "TimedActions/ISTimedActionQueue"
+require "TimedActions/ISOpenCloseWindow"
 require "TimedActions/ISSmashWindow"
 require "TimedActions/ISRemoveBrokenGlass"
 require "TimedActions/ISClimbThroughWindow"
@@ -17,42 +19,13 @@ local W = {
     MAX_TRIED = 4,          -- windows per order
     OPEN_BONUS = 15,        -- an open window is worth this many tiles more
     MAX_WORK = 5,           -- actions on one window
+    MAX_PULLS = 2,          -- times to take hold of it before breaking it
+    PULL_MS = 5000,         -- pulling at a window that does not open
+    STATE_MS = 12000,       -- no animation at a window lasts longer
+    START_MS = 1500,        -- the body may take this long to begin one
     MAX_CLIMBS = 3,         -- tries to get through one window
-    CLIMB_START_MS = 1500,  -- the body may take this long to begin climbing ...
-    CLIMB_MS = 12000,       -- ... and this long to be through
 }
 K.Windows = W
-
-KinOpenWindowAction = ISBaseTimedAction:derive("KinOpenWindowAction")
-
-function KinOpenWindowAction:isValid()
-    return self.window:getObjectIndex() ~= -1 and not self.window:IsOpen() and not self.window:isSmashed()
-end
-
-function KinOpenWindowAction:waitToStart()
-    self.character:faceThisObject(self.window)
-    return self.character:shouldBeTurning()
-end
-
-function KinOpenWindowAction:start()
-    self:setActionAnim("Loot")
-    self.character:SetVariable("LootPosition", "Mid")
-    self:setOverrideHandModels(nil, nil)
-end
-
-function KinOpenWindowAction:perform()
-    self.window:ToggleWindow(self.character)
-    if self.window:IsOpen() then self.character:playSound("OpenWindow") end
-    ISBaseTimedAction.perform(self)
-end
-
-function KinOpenWindowAction:new(character, window)
-    local o = ISBaseTimedAction.new(self, character)
-    o.window = window
-    o.maxTime = 50
-    o.useProgressBar = false
-    return o
-end
 
 local function passable(window)
     return window:IsOpen() or (window:isSmashed() and window:isGlassRemoved())
@@ -129,7 +102,7 @@ function W.begin(npc)
     end
     npc.triedWindows[best.window] = true
     npc.windowsTried = npc.windowsTried + 1
-    npc.entry = { window = best.window, near = best.near, far = best.far, walks = 0, work = 0, climbs = 0 }
+    npc.entry = { window = best.window, near = best.near, far = best.far, walks = 0, work = 0, climbs = 0, pulls = 0 }
     K.log("trying the window at " .. where(best.window:getSquare()) .. " (" .. #list .. " to choose from), from "
         .. where(best.near) .. " to " .. where(best.far), npc)
     return true
@@ -167,7 +140,7 @@ local function climbing(npc, e, now)
     local state = tostring(body:getCurrentActionContextStateName())
     local spent = now - e.climbAt
     if state:find("climb") or state == "falldown" or state == "onground" or state == "getup" then
-        if spent < W.CLIMB_MS then return "busy" end
+        if spent < W.STATE_MS then return "busy" end
         return drop(npc, "stuck in it, body " .. state, true)
     end
     if across(body, e) then
@@ -175,10 +148,38 @@ local function climbing(npc, e, now)
         npc.entry = nil
         return "ready"
     end
-    if spent < W.CLIMB_START_MS then return "busy" end
+    if spent < W.START_MS then return "busy" end
     K.note(npc, "window: still on the same side, body " .. state)
     e.climbAt = nil
     return nil
+end
+
+-- Take the hands off a window that is being pulled at
+function W.letGo(body)
+    if tostring(body:getCurrentActionContextStateName()) == "openwindow" then body:setVariable("bOpenWindow", false) end
+end
+
+-- After taking hold of it: true while there is nothing to do but wait
+local function pulling(npc, e, now)
+    local body = npc.body
+    local state = tostring(body:getCurrentActionContextStateName())
+    local spent = now - e.pullAt
+    if state == "openwindow" then
+        e.held = true
+        if spent > W.PULL_MS and not e.window:IsOpen() and not e.tired then
+            e.tired = true
+            K.note(npc, "window: does not give")
+            W.letGo(body)
+        end
+        return true
+    end
+    if not e.held and spent < W.START_MS then return true end
+    if not passable(e.window) then
+        if not e.held then K.note(npc, "WARN window: the body did not take hold of it, body " .. state) end
+        if e.held or e.pulls >= W.MAX_PULLS then e.force = true end
+    end
+    e.pullAt = nil
+    return false
 end
 
 -- One step of the present window; called while no action is running. "busy", "ready" (on the other side) or "failed".
@@ -191,6 +192,11 @@ function W.step(npc, now, start, walk)
         if result then return result end
     end
     if window:getObjectIndex() == -1 then return drop(npc, "it is gone") end
+    if e.pullAt and pulling(npc, e, now) then
+        if now - e.pullAt < W.STATE_MS then return "busy" end
+        return drop(npc, "stuck pulling at it", true)
+    end
+    if body:getCurrentActionContextStateName() == "smashwindow" and now - (e.smashAt or now) < W.STATE_MS then return "busy" end
     local here = body:getCurrentSquare()
     if here ~= e.near then
         if e.walks >= 3 then return drop(npc, "cannot get to it") end
@@ -205,12 +211,15 @@ function W.step(npc, now, start, walk)
     if window:isSmashed() then
         K.note(npc, "window: clearing the glass")
         start(npc, ISRemoveBrokenGlass:new(body, window))
-    elseif window:isPermaLocked() or (window:isLocked() and here:isOutside()) or e.work > 2 then
-        K.note(npc, "window: " .. (e.work > 2 and "does not open" or "locked") .. ", breaking it")
+    elseif e.force then
+        K.note(npc, "window: " .. ((window:isLocked() or window:isPermaLocked()) and "locked" or "does not open") .. ", breaking it")
+        e.smashAt = now
         start(npc, ISSmashWindow:new(body, window))
     else
-        K.note(npc, "window: opening")
-        start(npc, KinOpenWindowAction:new(body, window))
+        K.note(npc, "window: trying to open it")
+        e.pullAt, e.held, e.tired = now, false, false
+        e.pulls = e.pulls + 1
+        start(npc, ISOpenCloseWindow:new(body, window))
     end
     return "busy"
 end
