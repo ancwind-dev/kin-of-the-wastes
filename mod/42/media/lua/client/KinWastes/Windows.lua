@@ -2,8 +2,8 @@
 -- even next to an open window it leads to the door (seen in game, 0.0.3). So when a walk ends short of the goal, the
 -- NPC picks a window that leads there, walks up to it, opens it, or breaks it and clears the glass, and climbs
 -- through by itself. Only then the pathfinder is asked again, from the other side.
--- It opens a window as a player does, not knowing whether it is locked: a locked one is pulled at for a while, which
--- may even break the lock, and only then smashed. The bridge does the last step (WindowOpenHook).
+-- It opens a window as a player does, not knowing whether it is locked, and holds on until the game has decided: it
+-- opens, or the lock breaks and it never will. Only then, or when the arms are tired, it is smashed. The bridge does the last step (WindowOpenHook).
 
 require "KinWastes/Journal"
 require "TimedActions/ISTimedActionQueue"
@@ -20,7 +20,7 @@ local W = {
     OPEN_BONUS = 15,        -- an open window is worth this many tiles more
     MAX_WORK = 5,           -- actions on one window
     MAX_PULLS = 2,          -- times to take hold of it before breaking it
-    PULL_MS = 5000,         -- pulling at a window that does not open
+    PULL_MS = 15000,        -- a lock that neither gives nor breaks: tired after this long
     STATE_MS = 12000,       -- no animation at a window lasts longer
     START_MS = 1500,        -- the body may take this long to begin one
     MAX_CLIMBS = 3,         -- tries to get through one window
@@ -163,12 +163,17 @@ end
 local function pulling(npc, e, now)
     local body = npc.body
     local state = tostring(body:getCurrentActionContextStateName())
+    if e.held and now - e.heldAt > 1000 then
+        K.note(npc, "window: I was disturbed, once more")
+        e.pullAt, e.pulls, e.work = nil, e.pulls - 1, e.work - 1
+        return false
+    end
     local spent = now - e.pullAt
     if state == "openwindow" then
-        e.held = true
+        e.held, e.heldAt = true, now
         if spent > W.PULL_MS and not e.window:IsOpen() and not e.tired then
             e.tired = true
-            K.note(npc, "window: does not give")
+            K.note(npc, string.format("window: does not give in %.0f s", spent / 1000))
             W.letGo(body)
         end
         return true
@@ -176,6 +181,9 @@ local function pulling(npc, e, now)
     if not e.held and spent < W.START_MS then return true end
     if not passable(e.window) then
         if not e.held then K.note(npc, "WARN window: the body did not take hold of it, body " .. state) end
+        if e.held and not e.tired then
+            K.note(npc, string.format("window: it will not open, I know after %.1f s", spent / 1000))
+        end
         if e.held or e.pulls >= W.MAX_PULLS then e.force = true end
     end
     e.pullAt = nil
@@ -193,7 +201,7 @@ function W.step(npc, now, start, walk)
     end
     if window:getObjectIndex() == -1 then return drop(npc, "it is gone") end
     if e.pullAt and pulling(npc, e, now) then
-        if now - e.pullAt < W.STATE_MS then return "busy" end
+        if now - e.pullAt < W.PULL_MS + W.STATE_MS then return "busy" end
         return drop(npc, "stuck pulling at it", true)
     end
     if body:getCurrentActionContextStateName() == "smashwindow" and now - (e.smashAt or now) < W.STATE_MS then return "busy" end

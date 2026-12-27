@@ -39,14 +39,14 @@ local function house(locked)
     wall = true     -- as in the game: the pathfinder never uses the window, open or not
     npc = Npc.spawn(square(12, 12, 0))
     Npc.go(npc, square(22, 12, 0))
-    tick(400)
+    tick(700)
     return w
 end
 local shut = house(false)
 assert(shut.open and not shut.smashed, "opens a window that is not locked")
 assert(npc.order.kind == "hold" and math.abs(npc.body.x - 22.5) < 1, "and gets in")
 shut = house(true)
-assert(letGos == 1, "pulls at a locked one first, then lets go: " .. letGos)
+assert(letGos == 1, "pulls at a locked one until tired, then lets go: " .. letGos)
 assert(shut.smashed and shut.cleared, "breaks a locked one and clears the glass")
 assert(math.abs(npc.body.x - 22.5) < 1, "and gets in too")
 assert(climbs == 2, "one climb each: " .. climbs)
@@ -127,6 +127,46 @@ tick(3)
 assert(npc.state == "fleeing" and npc.body.running and not npc.body.aim, "runs from five")
 tick(200)
 assert(math.abs(npc.body.x - zombie.x) > 10 and not npc.body.running and attacks == 0, "until it is safe")
+-- those that are after it are seen from afar, and it runs until nobody is after it
+zombie = newZombie(npc.body.x + 10, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0.02
+tick(4)
+assert(npc.state == "fleeing", "does not wait until they are all around")
+for _ = 1, 200 do
+    tick(1)
+    if npc.state ~= "fleeing" then break end
+end
+assert(math.abs(npc.body.x - zombie.x) > 18, "runs until they have lost it: " .. math.abs(npc.body.x - zombie.x))
+-- held by one: shoves it off and runs on
+zombie = newZombie(npc.body.x + 0.8, npc.body.y)
+zombie.after, zombie.speed, zombie.tough = npc.body, 0, true
+held, attacks = true, 0
+tick(60)
+assert(attacks >= 1 and not held, "breaks free")
+tick(100)
+assert(attacks <= 2 and math.abs(npc.body.x - zombie.x) > 5, "and runs on: " .. attacks)
+zombie = newZombie(npc.body.x + 4, npc.body.y)
+tick(200)
+crowd = nil
+-- one that is shoved away comes back to a weapon that is still up
+zombie = newZombie(npc.body.x + 3, npc.body.y)
+zombie.after, zombie.speed, zombie.tough = npc.body, 0.05, true
+tick(60)
+local lowered = 0
+for _ = 1, 8 do
+    zombie.x = npc.body.x + 1.45
+    for _ = 1, 30 do
+        tick(1)
+        if not npc.body.aim then lowered = lowered + 1 end
+    end
+end
+assert(lowered == 0, "keeps the weapon up between blows: " .. lowered)
+zombie = nil
+tick(5)
+npc.body.x = 12.5
+crowd = 5
+zombie = newZombie(npc.body.x + 4, npc.body.y)
+tick(200)
 -- an order that leads back to them is given up after a while
 local danger = square(math.floor(zombie.x), 12, 0)
 npc.body.said = 0
@@ -177,7 +217,7 @@ assert(not w.visible, "the key closes the window")
 table.insert(news, "ERROR from Java")
 tick(30)
 local story = files[K.Journal.file]
-for _, part in ipairs({ "order: go to 22,12,0", "window: trying to open it", "window: does not give", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
+for _, part in ipairs({ "order: go to 22,12,0", "window: trying to open it", "window: does not give in 15 s", "breaking free", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
     "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end

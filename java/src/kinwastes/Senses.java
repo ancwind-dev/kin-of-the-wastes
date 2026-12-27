@@ -1,9 +1,12 @@
 package kinwastes;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.PriorityQueue;
+import java.util.Set;
 import zombie.GameTime;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
@@ -20,7 +23,7 @@ import zombie.pathfind.PolygonalMap2;
  * two parts (42.23.0, IsoZombie):
  *   - notice, a few times a second: IsoZombie.spotted(body, true) gives the zombie its target;
  *   - feed, every update: what a real sighting also does and the forced one leaves out. Without timeSinceSeenFlesh = 0
- *     the zombie drops the target in its next update; without targetSeenTime it lunges but never starts the bite.
+ *     the zombie drops the target in its next update (notice sets it too: the zombie may be updated before the body); without targetSeenTime it lunges but never starts the bite.
  * And isTargetVisible, which asks whether the *player on screen* sees the target's square, answers for bodies here:
  * the bite is called off as soon as it says no.
  */
@@ -28,6 +31,11 @@ final class Senses {
     private static final double SIGHT_TILES = 16;
     private static final double DOWN_TILES = 2.5;
     private static final int DIRECTIONS = 16;
+    private static final double RUN_TILES = 16;
+    /** A running body is this much faster than a walking zombie. */
+    private static final double RUN_RATIO = 2;
+    /** A room may have no other way out: the square must be this much better. */
+    private static final double INDOORS = 5;
 
     private Senses() {}
 
@@ -43,6 +51,8 @@ final class Senses {
             boolean busy = target != null && target != body && distSq(z, target) <= d;
             if (!busy && facing(z, body, d) && sees(cell, z, body)) {
                 z.spotted(body, true);
+                // Until 0.0.6 only zombies that had been hit remembered whom they were after
+                if (z.getTarget() == body) z.timeSinceSeenFlesh = 0;
                 seen++;
             }
             if (z.getTarget() == body) n.chasers.add(z);
@@ -64,7 +74,15 @@ final class Senses {
         if (n.chasers.isEmpty()) return;
         float seconds = GameTime.getInstance().getRealworldSecondsSinceLastUpdate();
         for (IsoZombie z : n.chasers) {
-            if (z.isDead() || z.getTarget() != body) continue;
+            if (z.isDead()) continue;
+            if (z.getTarget() != body) {
+                if (z.getTarget() == null && !n.forgottenTold && isEnemy(z, body) && targetVisible(z, body)) {
+                    n.forgottenTold = true;
+                    n.note(String.format(Locale.ROOT, "PROBLEM %s sees me at %.1f tiles and forgot me", id(z),
+                        Math.sqrt(distSq(z, body))));
+                }
+                continue;
+            }
             if (targetVisible(z, body)) {
                 z.timeSinceSeenFlesh = 0;
                 z.setTargetSeenTime(z.getTargetSeenTime() + seconds);
@@ -108,6 +126,93 @@ final class Senses {
             if (distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z) && reachable(cell, body, z)) count++;
         }
         return count;
+    }
+
+    /** How many zombies are after the body; inSight: only those with nothing between. */
+    static int hunters(IsoPlayer body, double radius, boolean inSight) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (z.getTarget() == body && distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z)
+                && (!inSight || reachable(cell, body, z))) count++;
+        }
+        return count;
+    }
+
+    private record Way(IsoGridSquare square, double cost, Way from) {}
+
+    /**
+     * Where to run: the square the body can reach before any zombie does and that is farthest from all of them, round
+     * corners too; or, when that is not in a straight line, the last square on the way there that is. Null: nowhere.
+     */
+    static IsoGridSquare retreat(IsoPlayer body, double leash) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        IsoGridSquare start = body.getCurrentSquare();
+        if (cell == null || start == null) return null;
+        List<IsoZombie> enemies = new ArrayList<>();
+        double sight = RUN_TILES + 10;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) enemies.add(z);
+        }
+        if (enemies.isEmpty()) return null;
+        IsoPlayer player = IsoPlayer.players[0];
+        double now = nearestGap(enemies, body.getX(), body.getY());
+        PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+        Set<IsoGridSquare> done = new HashSet<>();
+        open.add(new Way(start, 0, null));
+        Way best = null;
+        double bestScore = 0;
+        while (!open.isEmpty()) {
+            Way way = open.poll();
+            if (!done.add(way.square)) continue;
+            double gap = nearestGap(enemies, way.square.getX() + 0.5, way.square.getY() + 0.5);
+            double score = Math.min(gap, 18) - way.cost * 0.15
+                - (way.square.getRoom() != null && start.getRoom() == null ? INDOORS : 0);
+            if (way.cost >= 3 && gap > now + 1.5 && (best == null || score > bestScore)) {
+                best = way;
+                bestScore = score;
+            }
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0) continue;
+                    double cost = way.cost + (dx != 0 && dy != 0 ? 1.41 : 1);
+                    if (cost > RUN_TILES) continue;
+                    IsoGridSquare next = step(cell, way.square, dx, dy);
+                    if (next == null || done.contains(next)) continue;
+                    double x = next.getX() + 0.5;
+                    double y = next.getY() + 0.5;
+                    if (player != null && Math.hypot(x - player.getX(), y - player.getY()) > leash) continue;
+                    if (nearestGap(enemies, x, y) < cost / RUN_RATIO + 0.4) continue;
+                    open.add(new Way(next, cost, way));
+                }
+            }
+        }
+        if (best == null) return null;
+        for (Way way = best; way.from != null; way = way.from) {
+            if (way.cost < 3 || free(cell, body, way.square.getX() + 0.5, way.square.getY() + 0.5)) return way.square;
+        }
+        return best.square;
+    }
+
+    /** The neighbour, when one can walk there; a corner is not cut. */
+    private static IsoGridSquare step(IsoCell cell, IsoGridSquare s, int dx, int dy) {
+        IsoGridSquare next = cell.getGridSquare(s.getX() + dx, s.getY() + dy, s.getZ());
+        if (!standable(next)) return null;
+        if (dx == 0 || dy == 0) return shut(s, next) ? null : next;
+        IsoGridSquare a = cell.getGridSquare(s.getX() + dx, s.getY(), s.getZ());
+        IsoGridSquare b = cell.getGridSquare(s.getX(), s.getY() + dy, s.getZ());
+        if (!standable(a) || !standable(b)) return null;
+        return shut(s, a) || shut(s, b) || shut(a, next) || shut(b, next) ? null : next;
+    }
+
+    private static boolean standable(IsoGridSquare s) {
+        return s != null && s.TreatAsSolidFloor() && s.isFree(false) && !s.HasStairs() && !s.isVehicleIntersecting();
+    }
+
+    /** Walls, shut doors and windows, and fences: climbing takes too long with somebody behind. */
+    private static boolean shut(IsoGridSquare a, IsoGridSquare b) {
+        return a.isBlockedTo(b) || a.isWindowTo(b) || a.isHoppableTo(b);
     }
 
     /**

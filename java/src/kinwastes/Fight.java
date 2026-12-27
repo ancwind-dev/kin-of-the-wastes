@@ -49,6 +49,9 @@ final class Fight {
     /** What the arms are up to; an attack asked for in any state but "ready" comes to nothing. */
     static String arms(IsoPlayer body) {
         if (swinging(body)) return "swinging";
+        String state = body.getCurrentActionContextStateName();
+        if (state != null && (state.startsWith("hitreaction") || state.startsWith("bumped") || state.startsWith("knockeddown")
+            || state.equals("falldown") || state.equals("onground") || state.startsWith("getup"))) return "stunned";
         return !body.CanAttack() || body.getRecoilDelay() > 0 || body.getMeleeDelay() > 0 ? "recovering" : "ready";
     }
 

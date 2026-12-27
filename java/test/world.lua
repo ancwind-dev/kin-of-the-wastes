@@ -142,7 +142,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 4 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 5 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -155,6 +155,14 @@ KinNative = {
         return b.x >= zombie.x and 0 or math.pi
     end,
     arms = function(b) return now < (b.armsUntil or 0) and "recovering" or "ready" end,
+    hunters = function(b, r)
+        if not zombie or not zombie.after or math.abs(zombie.x - b.x) > r then return 0 end
+        return crowd or 1
+    end,
+    retreat = function(b)
+        if cornered or not zombie then return nil end
+        return square(math.floor(b.x + (b.x >= zombie.x and 8 or -8)), math.floor(b.y), 0)
+    end,
     standing = function(b, r)
         if not zombie or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
@@ -164,6 +172,7 @@ KinNative = {
         assert(b.facing == zombie, "swing without facing")
         b.armsUntil = now + 1000
         attacks = attacks + 1
+        held = nil
         if math.abs(zombie.x - b.x) < 0.61 then shoves = shoves + 1 return end
         if zombie.tough then return end
         zombie.hits = zombie.hits + 1
@@ -183,7 +192,7 @@ KinNative = {
 }
 steps, attacks, shoves = 0, 0, 0
 function newZombie(x, y)
-    return { x = x, y = y, hits = 0, isOnFloor = function() return false end,
+    return { x = x, y = y, hits = 0, isOnFloor = function() return false end, getTarget = function(s) return s.after end,
         getCurrentActionContextStateName = function(s) return s.state or "idle" end, getX = function(s) return s.x end, getY = function(s) return s.y end,
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end }
 end
@@ -215,7 +224,7 @@ function tick(n)
             local dx, dy = a.location:getX() + 0.5 - b.x, a.location:getY() + 0.5 - b.y
             local d = math.sqrt(dx * dx + dy * dy)
             if (wall and (a.location:getX() >= 20) ~= (b.x >= 20)) or (blocked and a.location ~= allowed) or d < 0.2 then current[b] = nil
-            else b.x = b.x + dx / d * 0.15 b.y = b.y + dy / d * 0.15 end
+            elseif not held then b.x = b.x + dx / d * 0.15 b.y = b.y + dy / d * 0.15 end
             end
         end
         fire("OnTick")

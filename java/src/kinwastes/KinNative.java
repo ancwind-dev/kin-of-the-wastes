@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 4;
+    public static final int API_VERSION = 5;
 
     private KinNative() {}
 
@@ -90,9 +90,19 @@ public final class KinNative {
         return Bridge.wayBack(body, tiles, leash);
     }
 
-    /** "ready", "swinging" or "recovering". */
+    /** "ready", "swinging", "recovering" or "stunned" (bitten, pushed, down: nothing can be done). */
     public static String arms(IsoPlayer body) {
         return Fight.arms(body);
+    }
+
+    /** How many zombies are after the body; inSight: only those with nothing between. */
+    public static double hunters(IsoPlayer body, double radius, boolean inSight) {
+        return Senses.hunters(body, radius, inSight);
+    }
+
+    /** The square to run to from the zombies around, or null. Run there, then ask again. */
+    public static zombie.iso.IsoGridSquare retreat(IsoPlayer body, double leash) {
+        return Senses.retreat(body, leash);
     }
 
     /** How many zombies on their feet could get at the body. */

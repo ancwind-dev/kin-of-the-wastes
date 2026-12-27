@@ -3,8 +3,10 @@
 --   ready     the weapon is up before the zombie arrives, and the zombie is let come;
 --   fighting  swing at one within reach; between swings step back, face to the enemy, if there are several;
 --   closing in  only on one that does not come by itself;
---   fleeing   too many of them, or badly hurt: run, and think again when they are far.
--- Where to step or run is KinNative.wayBack: away from all of them, not into a wall, not away from the player for good.
+--   fleeing   too many of them, or badly hurt: run until nobody is after it any more;
+--   breaking free  held by one while running: shove it off, then run on.
+-- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners too, and not
+-- too far from the player.
 
 require "KinWastes/Journal"
 
@@ -26,10 +28,15 @@ local C = {
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     HURT = 45,              -- health below which one is too many
     WORN = 70,              -- health below which three are
-    FLEE_TILES = { 9, 6, 4 },   -- how far to run, tried in this order
-    RERUN_MS = 2500,        -- while running: look for the best way again
-    SAFE_TILES = 11,        -- nobody closer: safe
-    FLEE_MS = 15000,        -- think again after this long at the latest
+    HUNT_TILES = 12,        -- those after the NPC count as far as this
+    RERUN_MS = 4000,        -- while running: look for the best way again
+    SAFE_TILES = 11,        -- nobody closer than this ...
+    LOST_TILES = 18,        -- ... and nobody closer than this still after it: safe
+    FLEE_MS = 30000,        -- think again after this long at the latest
+    NOWHERE_MS = 4000,      -- no way out: look for one again after this long
+    HELD_TILES = 1.2,       -- one this close can hold a runner ...
+    HELD_MS = 600,          -- ... that has not moved for this long
+    BREAK_MS = 3000,        -- breaking free takes no longer
     LEASH = 30,             -- do not run farther than this from the player
     MAX_FLIGHTS = 3,        -- from one order: then the order is given up
 }
@@ -90,6 +97,7 @@ function C.finish(npc, why, now, act)
         npc.body:getBodyDamage():getOverallBodyHealth()), npc)
     npc.fighting = nil
     npc.quarry = nil
+    npc.noFlight = nil
     npc.fails = 0
     npc.settleUntil = now + K.Npc.SETTLE_MS
     act.halt(npc)
@@ -164,54 +172,93 @@ end
 
 local function runAway(npc, now, act)
     local body, f = npc.body, npc.fighting
-    for _, tiles in ipairs(C.FLEE_TILES) do
-        local angle = KinNative.wayBack(body, tiles, C.LEASH)
-        if angle >= 0 then
-            local square = getCell():getGridSquare(math.floor(body:getX() + math.cos(angle) * tiles),
-                math.floor(body:getY() + math.sin(angle) * tiles), math.floor(body:getZ()))
-            if square then
-                f.nextRun = now + C.RERUN_MS
-                act.walk(npc, square)
-                KinNative.run(body, true)
-                return true
-            end
-        end
-    end
-    return false
+    local square = KinNative.retreat(body, C.LEASH)
+    if not square then return false end
+    f.nextRun = now + C.RERUN_MS
+    act.walk(npc, square)
+    KinNative.run(body, true)
+    return true
 end
 
--- True while running
+local function stopRunning(npc, act)
+    npc.fighting.fleeing, npc.fighting.breaking = nil, nil
+    KinNative.run(npc.body, false)
+    act.halt(npc)
+end
+
+-- True while one that holds the runner is being shoved off
+local function breakFree(npc, now, act)
+    local body, f = npc.body, npc.fighting
+    local x, y = body:getX(), body:getY()
+    if not f.runX or math.abs(x - f.runX) + math.abs(y - f.runY) > 0.4 then f.runX, f.runY, f.movedAt = x, y, now end
+    if not f.breaking and now - f.movedAt < C.HELD_MS then return false end
+    local arms = KinNative.arms(body)
+    local holder = KinNative.nearestZombie(body, C.HELD_TILES)
+    if holder and holder:isOnFloor() then holder = nil end
+    if not f.breaking and holder then
+        f.breaking, f.shoved = now, false
+        act.setState(npc, "breaking free", string.format("one is %.1f tiles away and I cannot get off", gapTo(body, holder)))
+    end
+    if not f.breaking then return false end
+    if arms == "stunned" and now - f.breaking < C.FLEE_MS then return true end
+    if (f.shoved and arms ~= "swinging") or (not holder and arms ~= "swinging") or now - f.breaking > C.BREAK_MS then
+        f.breaking, f.movedAt, f.nextRun = nil, now, now
+        act.setAim(npc, false, now)
+        act.setState(npc, "fleeing", "on again")
+        return false
+    end
+    act.halt(npc)
+    act.setAim(npc, true, now)
+    if holder then body:faceThisObject(holder) end
+    if holder and arms == "ready" and now - npc.aimSince >= C.AIM_MS and not f.shoved then
+        f.shoved = true
+        npc.swings = npc.swings + 1
+        KinNative.attack(body)
+    end
+    return true
+end
+
+-- True while running. why: the reason to begin, or nil
 local function flee(npc, now, act, why)
     local body, f = npc.body, npc.fighting
     if not f.fleeing then
-        if not why or (f.noFlight and now < f.noFlight) then return false end
-        stopStep(npc)
-        act.setAim(npc, false, now)
-        if not runAway(npc, now, act) then
-            f.noFlight = now + 2000
+        if not why or (npc.noFlight and now < npc.noFlight) then return false end
+        if not KinNative.retreat(body, C.LEASH) then
+            npc.noFlight = now + C.NOWHERE_MS
             K.note(npc, "I would run (" .. why .. "), but there is nowhere to")
             return false
         end
-        f.fleeing = now
+        stopStep(npc)
+        f.fleeing, f.nextRun = now, now
+        f.runX, f.movedAt = nil, now
         f.flights = f.flights + 1
         npc.flights = (npc.flights or 0) + 1
         act.setState(npc, "fleeing", why)
-        K.log("running away: " .. why .. ". " .. KinNative.threats(body, K.Npc.FIGHT_TILES), npc)
-        return true
+        K.log("running away: " .. why .. ". " .. KinNative.threats(body, C.HUNT_TILES), npc)
+        act.setAim(npc, false, now)
     end
-    if KinNative.standing(body, C.SAFE_TILES) == 0 or now - f.fleeing > C.FLEE_MS then
-        K.note(npc, string.format("ran for %.1f s", (now - f.fleeing) / 1000))
-        f.fleeing = nil
-        KinNative.run(body, false)
-        act.halt(npc)
+    if breakFree(npc, now, act) then return true end
+    local spent = now - f.fleeing
+    if KinNative.standing(body, C.SAFE_TILES) == 0 and KinNative.hunters(body, C.LOST_TILES, false) == 0
+            or spent > C.FLEE_MS then
+        K.note(npc, string.format("ran for %.1f s, %d within %d tiles still after me", spent / 1000,
+            KinNative.hunters(body, C.LOST_TILES, false), C.LOST_TILES))
+        stopRunning(npc, act)
         return false
     end
-    if (now >= f.nextRun or not act.busy(npc)) and not runAway(npc, now, act) then
-        K.note(npc, "nowhere left to run, turning round")
-        f.fleeing, f.noFlight = nil, now + 3000
-        KinNative.run(body, false)
-        act.halt(npc)
-        return false
+    if now >= f.nextRun or (not act.busy(npc) and now >= (f.standUntil or 0)) then
+        if not runAway(npc, now, act) then
+            -- Far from all of them already: stand and watch, ready to run on
+            if KinNative.standing(body, C.READY_TILES * 2) == 0 then
+                act.halt(npc)
+                f.standUntil, f.nextRun = now + 500, now + 500
+                return true
+            end
+            K.note(npc, "nowhere left to run, turning round. " .. KinNative.threats(body, C.HUNT_TILES))
+            npc.noFlight = now + C.NOWHERE_MS
+            stopRunning(npc, act)
+            return false
+        end
     end
     return true
 end
@@ -225,7 +272,8 @@ local function strike(npc, zombie, gap, now, act)
     act.setAim(npc, true, now)
     body:faceThisObject(zombie)
     local arms = KinNative.arms(body)
-    if arms == "swinging" then
+    f.awaited = nil     -- a zombie shoved away is awaited anew, with the weapon still up
+    if arms == "swinging" or arms == "stunned" then
         stopStep(npc)
         return
     end
@@ -258,11 +306,23 @@ function C.think(npc, now, act)
         if flee(npc, now, act) then return true end
         -- Safe, or turning round: go on below
     end
+    -- Those that are after it count from farther away: do not wait until they are all around
+    local health = body:getBodyDamage():getOverallBodyHealth()
+    local standing = math.max(KinNative.standing(body, Npc.FIGHT_TILES), KinNative.hunters(body, C.HUNT_TILES, true))
+    local why = npc.fight and danger(health, standing) or nil
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
     local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES
     local zombie = npc.fight and KinNative.nearestZombie(body, radius) or nil
-    if not zombie then
+    if not zombie and why and not (npc.noFlight and now < npc.noFlight) then
+        if not KinNative.retreat(body, C.LEASH) then
+            npc.noFlight = now + C.NOWHERE_MS
+            why = nil
+        end
+    elseif not zombie then
+        why = nil
+    end
+    if not zombie and not why then
         if f then C.finish(npc, ignoring and "out of reach" or "nobody left", now, act) end
         return false
     end
@@ -271,8 +331,11 @@ function C.think(npc, now, act)
         f = npc.fighting
         f.now = now
     end
-    local health = body:getBodyDamage():getOverallBodyHealth()
-    if flee(npc, now, act, danger(health, KinNative.standing(body, Npc.FIGHT_TILES))) then return true end
+    if flee(npc, now, act, why) then return true end
+    if not zombie then
+        C.finish(npc, "nobody close", now, act)
+        return false
+    end
 
     if now - f.since > C.FRUITLESS_MS and not f.told and KinNative.hits(body) == f.hits and f.flights == 0 then
         f.told = true
@@ -287,7 +350,9 @@ function C.think(npc, now, act)
         return true
     end
     stopStep(npc)
-    if gap <= C.READY_TILES and not zombie:isOnFloor() and await(npc, zombie, gap, now, act) then return true end
+    -- Several that come by themselves are awaited from afar: walking into them only helps them to get all around
+    local coming = zombie:getTarget() == body and standing >= 2
+    if (gap <= C.READY_TILES or coming) and not zombie:isOnFloor() and await(npc, zombie, gap, now, act) then return true end
     if chase(npc, zombie, gap, now, act) then return true end
     C.finish(npc, "out of reach", now, act)
     return false

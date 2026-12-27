@@ -33,6 +33,7 @@ final class Npc {
 
     /** Zombies whose target is this body; found by Senses.notice, kept interested by Senses.feed. */
     final List<IsoZombie> chasers = new ArrayList<>();
+    boolean forgottenTold;
     /** The last thing noted about each zombie, so that only changes are written down. */
     final Map<IsoZombie, String> known = new IdentityHashMap<>();
 
