@@ -8,6 +8,7 @@ import zombie.core.random.Rand;
 import zombie.iso.IsoDirections;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.SpriteDetails.IsoFlagType;
+import zombie.iso.objects.IsoWindow;
 
 /**
  * Getting over fences while running away. (On an ordinary walk the game's own pathfinding climbs them.) The low ones
@@ -16,6 +17,8 @@ import zombie.iso.SpriteDetails.IsoFlagType;
 final class Fences {
     static final int LOW = 1;
     static final int TALL = 2;
+    /** Not a fence, but a way out as well: opened or smashed by Lua (KinWastes/Windows). */
+    static final int WINDOW = 3;
     /** So often one fence may stop the body before it looks for another way. */
     private static final int TRIES = 2;
 
@@ -28,7 +31,11 @@ final class Fences {
         // A fence stands on the north or the west edge of its square
         IsoGridSquare owner = dir == IsoDirections.N || dir == IsoDirections.W ? a : b;
         boolean north = dir == IsoDirections.N || dir == IsoDirections.S;
-        if (a.isWindowTo(b) || a.isDoorTo(b)) return 0;
+        if (a.isWindowTo(b)) {
+            IsoWindow w = a.getWindowTo(b);
+            return w == null || w.isBarricaded() || w.isInvincible() ? 0 : WINDOW;
+        }
+        if (a.isDoorTo(b)) return 0;
         if (owner.has(north ? IsoFlagType.HoppableN : IsoFlagType.HoppableW)) {
             return a.isPlayerAbleToHopWallTo(dir, b) ? LOW : 0;
         }
@@ -39,12 +46,16 @@ final class Fences {
     }
 
     static String kind(int fence) {
-        return fence == LOW ? "low" : fence == TALL ? "tall" : "";
+        return fence == LOW ? "low" : fence == TALL ? "tall" : fence == WINDOW ? "window" : "";
     }
 
     /** The plan of Senses.retreat begins with a fence: turn to it, then climb. "turning", "climbing" or "refused". */
     static String climb(Npc n, IsoPlayer body) {
         if (n.fence == 0 || body.getCurrentSquare() != n.fenceFrom) return "refused";
+        if (n.fence == WINDOW) {
+            n.climbed = true;
+            return "window";
+        }
         body.faceDirection(n.fenceDir);
         if (body.shouldBeTurning()) return "turning";
         n.climbed = true;
@@ -63,11 +74,11 @@ final class Fences {
         if (!n.climbed) return;
         n.climbed = false;
         if (body.getCurrentSquare() != n.fenceFrom) {
-            n.note("over the " + kind(n.fence) + " fence");
+            n.note(n.fence == WINDOW ? "out of the window" : "over the " + kind(n.fence) + " fence");
             return;
         }
         int failed = n.badFences.merge(key(n.fenceFrom, n.fenceDir), 1, Integer::sum);
-        n.note(String.format(Locale.ROOT, "%sdid not get over the %s fence at %d,%d to the %s, %d time(s)",
+        n.note(String.format(Locale.ROOT, "%sdid not get over the fence (%s) at %d,%d to the %s, %d time(s)",
             n.fence == LOW ? "PROBLEM " : "", kind(n.fence), n.fenceFrom.getX(), n.fenceFrom.getY(), n.fenceDir, failed));
     }
 

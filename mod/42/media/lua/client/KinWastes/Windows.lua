@@ -17,6 +17,8 @@ local W = {
     NEAR_NPC = 8,           -- tiles searched around the NPC ...
     NEAR_GOAL = 12,         -- ... and around its goal
     MAX_TRIED = 4,          -- windows per order
+    OTHER_ROOM = 5,         -- one that leads into another room than the goal's costs so many tiles more
+    CLOSE_TILES = 5,        -- in flight, with one after it so close: climb over the broken glass
     OPEN_BONUS = 15,        -- an open window is worth this many tiles more
     MAX_WORK = 5,           -- actions on one window
     MAX_PULLS = 2,          -- times to take hold of it before breaking it
@@ -65,9 +67,12 @@ local function consider(npc, window, list)
         near, far = b, a
     end
     if far:getBuilding() ~= target:getBuilding() then return end
+    -- Back into a room it has not found a way from? (Seen in game, 0.0.13: in and out of the living room for the garage)
+    local into = far:getRoom()
+    if into and into ~= target:getRoom() and (into == goal.from or npc.deadEnds[into]) then return end
     table.insert(list, { window = window, near = near, far = far,
         cost = distance(near, body:getX(), body:getY()) + distance(far, goal.x, goal.y)
-            - (passable(window) and W.OPEN_BONUS or 0) })
+            - (passable(window) and W.OPEN_BONUS or 0) + (into ~= target:getRoom() and W.OTHER_ROOM or 0) })
 end
 
 local function search(npc, cx, cy, radius, list, seen)
@@ -89,6 +94,9 @@ function W.begin(npc)
     npc.triedWindows = npc.triedWindows or {}
     npc.windowsTried = npc.windowsTried or 0
     if npc.windowsTried >= W.MAX_TRIED or math.floor(npc.body:getZ()) ~= npc.order.z then return false end
+    npc.deadEnds = npc.deadEnds or {}
+    local here = npc.body:getCurrentSquare() and npc.body:getCurrentSquare():getRoom()
+    if here then npc.deadEnds[here] = true end
     local list, seen = {}, {}
     search(npc, npc.body:getX(), npc.body:getY(), W.NEAR_NPC, list, seen)
     search(npc, npc.order.x, npc.order.y, W.NEAR_GOAL, list, seen)
@@ -112,6 +120,16 @@ local function drop(npc, why, problem)
     K.log((problem and "PROBLEM window: " or "window: ") .. why, npc)
     npc.entry = nil
     return "failed"
+end
+
+-- Out of here, now: smash it and climb; the glass is cleared only if there is time. W.step does it.
+function W.flee(npc, window, near, far)
+    -- One it was busy with for its order may be tried again afterwards
+    if npc.entry and npc.triedWindows then
+        npc.triedWindows[npc.entry.window] = nil
+        npc.windowsTried = npc.windowsTried - 1
+    end
+    npc.entry = { window = window, near = near, far = far, walks = 0, work = 0, climbs = 0, pulls = 0, force = true, hurry = true }
 end
 
 -- Is the body on the far side of the window by now?
@@ -213,7 +231,8 @@ function W.step(npc, now, start, walk)
         return "busy"
     end
     if window:isBarricaded() then return drop(npc, "it is barricaded") end
-    if passable(window) then return climb(npc, e, now, start) end
+    local rush = e.hurry and window:isSmashed() and KinNative.hunters(body, W.CLOSE_TILES, false) > 0
+    if passable(window) or rush then return climb(npc, e, now, start) end
     if e.work >= W.MAX_WORK then return drop(npc, "still shut after " .. e.work .. " tries", true) end
     e.work = e.work + 1
     if window:isSmashed() then

@@ -15,6 +15,9 @@ require "TimedActions/WalkToTimedAction"
 local K = KinWastes
 local Npc = {
     THINK_MS = 100,
+    LONGEST_TICK_MS = 250,
+    OWN_FLIGHTS = 1,        -- what it set out for by itself it gives up after so many flights
+    GUARD_TILES = 8,        -- one after it so close, but not to be got at: keep an eye on it
     NOTICE_MS = 400,        -- how often zombies get a chance to see the NPC
     NOTICE_TILES = 14,
     FIGHT_TILES = 7,        -- a zombie this close is fought, farther ones are left alone
@@ -40,6 +43,15 @@ local Npc = {
 }
 K.Npc = Npc
 K.npcs = K.npcs or {}
+
+-- The time NPCs live by: it stands still while the game does. (In 0.0.13 a pause looked like walking on the spot.)
+local clock, lastTick = 1000, 0
+local function passing()
+    local real = getTimestampMs()
+    clock = clock + math.max(0, math.min(Npc.LONGEST_TICK_MS, real - lastTick))
+    lastTick = real
+    return clock
+end
 
 local function distance(a, x, y)
     local dx, dy = a:getX() - x, a:getY() - y
@@ -79,7 +91,7 @@ function Npc.spawn(square)
         return nil
     end
     local desc = body:getDescriptor()
-    local now = getTimestampMs()
+    local now = clock
     local npc = { body = body, name = desc:getForename() .. " " .. desc:getSurname(), order = { kind = "hold" },
         fight = true, fails = 0, nextThink = 0, nextNotice = 0, nextSwing = 0, nextPath = 0, swings = 0, errors = 0,
         checkAt = now + Npc.CHECK_MS, nextSnapshot = now + Npc.CHECK_MS }
@@ -123,7 +135,7 @@ end
 
 local function walk(npc, square)
     npc.moved, npc.wayKnown, npc.slipped = nil, nil, nil
-    npc.walkAt = getTimestampMs()
+    npc.walkAt = clock
     start(npc, ISWalkToTimedAction:new(npc.body, square))
 end
 
@@ -149,7 +161,9 @@ local function setOrder(npc, order)
     npc.aside = nil
     npc.loot, npc.lootAt = nil, nil
     if not order.own and (order.kind == "go" or order.strict) then npc.heading = nil end
-    npc.entry, npc.triedWindows, npc.windowsTried = nil, nil, nil
+    npc.entry, npc.triedWindows, npc.windowsTried, npc.deadEnds = nil, nil, nil, nil
+    local here = npc.body:getCurrentSquare()
+    order.from = here and here:getRoom() or nil
 end
 
 function Npc.remove(npc, why)
@@ -288,6 +302,12 @@ local function calm(npc, now)
     if order.kind ~= "go" then
         if stepAside(npc, now) then return end
         halt(npc)
+        local hunter = KinNative.hunter(body, Npc.GUARD_TILES)
+        if hunter then
+            setState(npc, "on guard", "somebody wants to get at me. " .. KinNative.threats(body, Npc.GUARD_TILES))
+            body:faceThisObject(hunter)
+            return
+        end
         setState(npc, "holding", "nothing to do")
         return
     end
@@ -450,7 +470,7 @@ local function think(npc, player, now)
     if npc.bodyState:find("^climb") then return end
     if K.Combat.think(npc, now, act) then return end
     -- An order that leads into them again and again is not worth dying for
-    if npc.order.kind == "go" and (npc.flights or 0) >= K.Combat.MAX_FLIGHTS then
+    if npc.order.kind == "go" and (npc.flights or 0) >= (npc.order.own and Npc.OWN_FLIGHTS or K.Combat.MAX_FLIGHTS) then
         say(npc, "IGUI_KinWastes_Danger")
         setOrder(npc, { kind = "hold" })
         K.log("gave up: too dangerous there", npc)
@@ -470,7 +490,7 @@ local function onTick()
     local player = getSpecificPlayer(0)
     -- Above speed 2 the game cancels walking for everybody: wait it out.
     if not player or getGameSpeed() == 0 or getGameSpeed() > 2 then return end
-    local now = getTimestampMs()
+    local now = passing()
     if now >= nextSweep then
         nextSweep = now + 1000
         KinNative.sweep()

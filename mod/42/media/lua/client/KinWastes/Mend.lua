@@ -20,6 +20,8 @@ local M = {
     PAUSE_MS = 60000,
     LONGEST_MS = 20000,     -- no bandaging takes this long
     RIP_TIME = 40,          -- as the recipe RipClothing
+    SHEET_RAGS = 10,        -- as the recipe RipSheets
+    CLEAN = 10,             -- dirt and blood, in percent, that clothes to tear up may have
     KIT = 3,                -- at most this many rags to begin with
     RAG = "Base.RippedSheets",
     CLOTH = "Base.BurlapPiece",     -- what a player holds while tearing (prop2 of the timedAction RipClothing)
@@ -66,6 +68,7 @@ end
 local function clothes(body, last)
     local best, bestCost
     each(body:getInventory():getItems(), function(item)
+        if item:hasTag(ItemTag.SHEET) and not item:isFavorite() then best, bestCost = item, -1 end
         if not instanceof(item, "Clothing") or not item:hasTag(ItemTag.RIP_CLOTHING_COTTON) or item:isFavorite() then return end
         local worn = body:isEquippedClothing(item)
         if worn and not last and coversLegs(item) then return end
@@ -75,8 +78,21 @@ local function clothes(body, last)
     return best
 end
 
--- As many rags as the game's recipe gives (RecipeCodeOnCreate.ripClothing), dirty ones from dirty clothes
+-- Something lying about that makes clean rags: what a player tears up without a second thought
+function M.tearable(item)
+    if item:isFavorite() then return false end
+    if item:hasTag(ItemTag.SHEET) then return true end
+    return instanceof(item, "Clothing") and item:hasTag(ItemTag.RIP_CLOTHING_COTTON)
+        and item:getDirtiness() + item:getBloodLevel() < M.CLEAN
+end
+
+-- As many rags as the game's recipes give (RipSheets; RecipeCodeOnCreate.ripClothing), dirty ones from dirty clothes
 local function tear(body, item)
+    if item:hasTag(ItemTag.SHEET) then
+        body:getInventory():Remove(item)
+        for _ = 1, M.SHEET_RAGS do body:getInventory():AddItem(M.RAG) end
+        return
+    end
     local most = math.max(1, item:getNbrOfCoveredParts() - item:getHolesNumber() - item:getPatchesNumber())
     local count = most == 1 and 1 or ZombRand(2, most + 1)
     count = math.max(1, math.min(most, count + math.floor(body:getPerkLevel(Perks.Tailoring) / 2)))
@@ -90,6 +106,7 @@ local function tear(body, item)
 end
 
 local Rip = ISBaseTimedAction:derive("KinWastesRipClothes")
+M.Rip = Rip
 
 function Rip:isValid()
     return self.character:getInventory():contains(self.item)

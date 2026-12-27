@@ -524,6 +524,65 @@ for _, part in ipairs({ "searched a corpse at 14,24,0", "a weapon no better than
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 
+-- a porch is no room; and "sheets" to tear up make bandages
+K.npcs, live = {}, {}
+newHouse("C", 40, 40, { "porch", "bath" })
+player.x, player.y = 44, 38
+for x = 40, 44 do for y = 40, 44 do square(x, y, 0).room = nil end end
+local linen = newContainer(square(49, 42, 0), "dresser", { newItem("Sheet", "InventoryItem", nil, "sheet"), newFood("Jam", 0.3) })
+npc = Npc.spawn(square(38, 38, 0))
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+for _ = 1, 600 do if not linen.explored then tick(1) end end
+tick(200)
+assert(linen.explored and linen:count("Sheet") == 0 and K.Mend.supply(npc.body) >= 5, "tears up a sheet: " .. K.Mend.supply(npc.body))
+story = files[K.Journal.file]
+assert(not story:find("the next room: porch", 1, true) and story:find("tore up Base.Sheet", 1, true), "never minds the porch")
+-- somebody beats at the walls: it keeps an eye on him, does not search on, and says why
+Npc.rest(npc)
+npc.heading, npc.body.x, npc.body.y = nil, 47.5, 42.5
+sieger = newZombie(npc.body.x + 4, npc.body.y)
+npc.told, npc.lootAt = nil, nil
+tick(5)
+assert(npc.state == "on guard" and npc.body.facing == sieger, "on guard: " .. npc.state)
+-- four of them: out of the window, over the glass if need be, and it does not come back at once
+local pane = newWindow(square(math.floor(npc.body.x) + 1, math.floor(npc.body.y), 0))
+exit, crowd, climbs, overGlass = pane, 4, 0, 0
+local before = npc.body.x
+tick(80)
+assert(climbs == 1 and overGlass == 1 and npc.body.x > before, "out of the window: " .. climbs .. " " .. npc.state)
+exit, sieger, crowd = nil, nil, nil
+tick(200)
+assert(not npc.fighting and #npc.fears == 1 and npc.entry == nil, "and safe: " .. npc.state)
+-- while the game stands still nothing happens to those who walk
+Npc.go(npc, square(60, 41, 0))
+tick(10)
+seen, held = K.Journal.problems, true
+gameSpeed = 0
+now = now + 60000
+fire("OnTick")
+gameSpeed, held = 1, nil
+tick(3)
+assert(K.Journal.problems == seen, "a pause is no walking on the spot")
+-- one that was let be and now comes is fought to the end, not again and again
+K.npcs, live = {}, {}
+npc = Npc.spawn(square(38, 60, 0))
+npc.noLoot = true
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+tick(3)
+npc.ignoreUntil = 1e12
+zombie = newZombie(npc.body.x + 1, npc.body.y)
+tick(3)
+assert(npc.ignoreUntil == nil and npc.fighting, "it counts again")
+zombie.x = npc.body.x + 3
+tick(3)
+assert(npc.fighting, "the fight goes on")
+tick(300)
+assert(zombie == nil and not npc.fighting, "until it is over")
+story = files[K.Journal.file]
+for _, part in ipairs({ "somebody wants to get at me", "4 of them around me", "out of the window to", "window: I am through" }) do
+    assert(story:find(part, 1, true), "the journal tells about: " .. part)
+end
+
 npc.body.dead = true
 tick(5)
 live[npc.body] = nil

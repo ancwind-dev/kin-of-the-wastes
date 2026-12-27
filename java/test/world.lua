@@ -21,7 +21,7 @@ squares = {}
 function square(x, y, z)
     local key = x .. "," .. y .. "," .. z
     squares[key] = squares[key] or { getX = function() return x end, getY = function() return y end, getZ = function() return z end,
-        getWindow = function(s) return s.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room and s.room.building or s.room end,
+        getWindow = function(s) return s.window end, getWindowTo = function(s, o) return s.window or o.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room and s.room.building or s.room end,
         getObjects = function(s) return list(s.things or {}) end, getDeadBodys = function(s) return list(s.corpses or {}) end,
         canReachTo = function(s, o) return (s.room == nil) == (o.room == nil) end,
         isFree = function(s) return not s.taken end, isOutside = function(s) return s.room == nil end }
@@ -84,7 +84,7 @@ function ISButton:new(x, y, w, h, title, target, f)
     local o = Element.new(self, x, y, w, h) o.title, o.target, o.f = title, target, f return o
 end
 Perks = { Fitness = "Fitness", Strength = "Strength" }
-ItemTag = { RIP_CLOTHING_COTTON = "cotton" }
+ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet" }
 BodyPartType = { ToString = function(t) return t end }
 function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
 function newItem(kind, class, power, fabric, covered)
@@ -107,7 +107,7 @@ function newThing(kind, class, more)
     return o
 end
 function newWeapon(kind, damage, more)
-    local o = newThing(kind, "HandWeapon", { isRanged = false, isUseSelf = false, isInstantExplosion = false, getCondition = 10,
+    local o = newThing(kind, "HandWeapon", { isRanged = false, isUseSelf = false, isInstantExplosion = true, getCondition = 10,
         getConditionMax = 10, getMinDamage = damage, getMaxDamage = damage, getCriticalChance = 0, getBaseSpeed = 1,
         getMinRange = 0.61, getMaxRange = 1.4, isTwoHandWeapon = true, getActualWeight = 2 })
     for k, v in pairs(more or {}) do o[k] = function() return v end end
@@ -231,7 +231,8 @@ ISSmashWindow = { new = function(_, c, w) return { character = c, window = w, pe
 ISRemoveBrokenGlass = { new = function(_, c, w) return { character = c, window = w, perform = function() w.cleared = true end } end }
 -- The body is in the window for a while, then on the other side
 ISClimbThroughWindow = { new = function(_, c, w) return { character = c, window = w, perform = function()
-    assert(w.open or w.cleared, "climbs through a shut window")
+    assert(w.open or w.cleared or w.smashed, "climbs through a shut window")
+    if not w.open and not w.cleared then overGlass = (overGlass or 0) + 1 end
     climbs = climbs + 1
     if stuck then return end
     c.state, c.stateTicks, c.x = "climbwindow", 20, w:getSquare():getX() + (c.x < w:getSquare():getX() and 0.5 or -0.5)
@@ -292,7 +293,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 8 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 9 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -305,12 +306,18 @@ KinNative = {
         return b.x >= zombie.x and 0 or math.pi
     end,
     arms = function(b) return now < (b.armsUntil or 0) and "recovering" or "ready" end,
-    hunters = function(b, r)
+    hunters = function(b, r, inSight)
+        if sieger and not inSight and math.abs(sieger.x - b.x) <= r then return crowd or 1 end
         if not zombie or zombie.down or not zombie.after or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
+    hunter = function(b, r)
+        local z = zombie and zombie.after == b and zombie or sieger
+        return z and math.abs(z.x - b.x) <= r and z or nil
+    end,
     fence = function(b) return b.fence or "" end,
     climb = function(b)
+        if b.fence == "window" then b.fence = nil return "window" end
         if not b.turned then b.turned = true return "turning" end
         fenceClimbs = fenceClimbs + 1
         b.fence, b.turned, yard = nil, nil, nil
@@ -320,6 +327,10 @@ KinNative = {
     safe = function(b) b.fence = nil end,
     retreat = function(b, leash, gx, gy)
         assert(gx and gy, "retreat wants a goal or -1")
+        if exit and b.x < exit:getSquare():getX() then
+            b.fence = "window"
+            return exit:getSquare()
+        end
         if yard and zombie then
             b.fence = "low"
             return square(math.floor(b.x), math.floor(b.y), 0)

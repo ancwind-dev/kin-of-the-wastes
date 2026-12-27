@@ -4,6 +4,7 @@
 --   taking is the game's own action, item after item, with its animation and time, up to the weight it can carry;
 --   first the room it is in, then the other rooms of the house, then the nearest house it has not been to. That is an
 --   order it gives itself, so doors, windows and fences are dealt with as on any other order.
+-- Without bandages it takes sheets and cotton clothes and tears them up. A place it had to run from it avoids for a while.
 -- Things are judged by what they do, not by name, so those of other mods count too.
 
 require "KinWastes/Journal"
@@ -17,7 +18,10 @@ local L = {
     BETTER = 1.15,          -- a weapon must be so many times better to be worth the change
     WEAPONS = 2,            -- the one in the hands and a spare one
     NEAR_TILES = 8,         -- nobody on its feet closer than this ...
-    HUNTED_TILES = 12,      -- ... and nobody after it closer than this
+    HUNTED_TILES = 12,      -- ... and nobody after it closer than this, or behind a wall ...
+    BEHIND_TILES = 5,       -- ... closer than this
+    FEAR_TILES = 14,        -- so far around the place where a flight began ...
+    FEAR_MS = 120000,       -- ... it does not go by itself for this long
     OUT_TILES = 10,         -- outside: things this far are seen; in a room all of them are
     HOUSE_TILES = 28,       -- a house this close is worth going to
     LEASH = 28,             -- not farther than this from the player: the world ends there
@@ -34,7 +38,7 @@ K.Loot = L
 
 -- What a player expects to find in there
 local HINTS = { medicine = "bandage", fridge = "food", freezer = "food", counter = "food", overhead = "food",
-    shelves = "food", wardrobe = "bag", locker = "bag", crate = "weapon", metal_shelves = "weapon", toolcabinet = "weapon" }
+    shelves = "food", dresser = "bandage", wardrobe = "bag", locker = "bag", crate = "weapon", metal_shelves = "weapon", toolcabinet = "weapon" }
 
 ----- what a thing is worth -----
 
@@ -46,9 +50,10 @@ local function round(value)
     return string.format("%.2f", value)
 end
 
--- What a weapon does per blow and time; nil for what is of no use in a melee
+-- What a weapon does per blow and time; nil for what is of no use in a melee. (Not to be asked: isInstantExplosion. It
+-- says yes to every weapon without a fuse; in 0.0.13 no NPC knew a weapon when it saw one.)
 function L.weaponValue(item)
-    if item:isRanged() or item:isBroken() or item:isUseSelf() or item:isInstantExplosion() then return nil end
+    if item:isRanged() or item:isBroken() or item:isUseSelf() then return nil end
     local worn = item:getConditionMax() > 0 and item:getCondition() / item:getConditionMax() or 1
     if worn < 0.15 then return nil end
     local damage = (item:getMinDamage() + item:getMaxDamage()) / 2 * (1 + item:getCriticalChance() / 100)
@@ -115,11 +120,15 @@ local function judge(item, s)
     if instanceof(item, "HandWeapon") then
         if item:isRanged() then return nil, 0, "I cannot shoot yet" end
         local value = L.weaponValue(item)
-        if not value then return nil, 0, "no weapon any more" end
+        if not value then return nil, 0, "broken, or not to hit with" end
         if value <= s.best * L.BETTER then
             return nil, 0, "a weapon no better than mine, " .. round(value) .. " against " .. round(s.best)
         end
         return "weapon", 80 + value, "a better weapon, " .. round(value) .. " against " .. round(s.best)
+    end
+    if K.Mend.tearable(item) then
+        if s.bandage >= L.WANT.bandage then return nil, 0, "bandages enough" end
+        return "cloth", 90, string.format("to tear up, I have %d bandages", s.bandage)
     end
     if instanceof(item, "InventoryContainer") then
         if item:canBeEquipped() ~= ItemBodyLocation.BACK then return nil, 0, "not for the back" end
@@ -294,6 +303,8 @@ local function memory(npc)
     return npc.known
 end
 
+local feared
+
 local function claimed(npc, container)
     for _, other in ipairs(K.npcs) do
         if other ~= npc and not other.dead and other.loot and other.loot.container == container then return true end
@@ -364,6 +375,25 @@ local function nextContainer(npc, need)
     return best, count
 end
 
+-- A flight begins here: not again of its own accord, for a while
+function L.fear(npc, now)
+    local fears = npc.fears or {}
+    npc.fears = {}
+    for _, f in ipairs(fears) do
+        if now < f.till then table.insert(npc.fears, f) end
+    end
+    table.insert(npc.fears, { x = npc.body:getX(), y = npc.body:getY(), till = now + L.FEAR_MS })
+    if npc.heading then npc.heading.scared = true end
+end
+
+function feared(npc, square)
+    for _, f in ipairs(npc.fears or {}) do
+        local dx, dy = square:getX() - f.x, square:getY() - f.y
+        if npc.lootNow < f.till and dx * dx + dy * dy < L.FEAR_TILES * L.FEAR_TILES then return true end
+    end
+    return false
+end
+
 local function houseOf(square)
     local building = square and square:getBuilding()
     return building and building:getDef() or nil
@@ -372,10 +402,16 @@ end
 -- Another room of this house; the nearest first, other floors last
 local function nextRoom(npc, house)
     local known, best, bestGap = memory(npc), nil, nil
+    npc.shunned = false
     each(house:getRooms(), function(room)
         if known.rooms[room:getIDString()] or room:getZ() < 0 or not room:getIsoRoom() then return end
         local square = room:getFreeSquare()
-        if not square or not leashed(square) then return end
+        -- Some "rooms" are a porch: nothing to get into (seen in game, 0.0.13)
+        if not square or not square:getRoom() or not leashed(square) then return end
+        if feared(npc, square) then
+            npc.shunned = true
+            return
+        end
         local gap = tiles(npc.body, square)
         if not best or gap < bestGap then best, bestGap = { room = room, square = square }, gap end
     end)
@@ -384,7 +420,7 @@ end
 
 local function nextHouse(npc)
     local body, known, seen, best, bestGap = npc.body, memory(npc), {}, nil, nil
-    local cx, cy = math.floor(body:getX()), math.floor(body:getY())
+    local cx, cy, shunned = math.floor(body:getX()), math.floor(body:getY()), false
     for x = cx - L.HOUSE_TILES, cx + L.HOUSE_TILES, 4 do
         for y = cy - L.HOUSE_TILES, cy + L.HOUSE_TILES, 4 do
             local house = houseOf(getCell():getGridSquare(x, y, 0))
@@ -392,18 +428,21 @@ local function nextHouse(npc)
             if house and not seen[id] and not known.houses[id] then
                 seen[id] = true
                 local way = nextRoom(npc, house)
+                shunned = shunned or npc.shunned
                 local gap = way and tiles(body, way.square)
                 if way and way.square:getZ() == 0 and (not best or gap < bestGap) then best, bestGap = way, gap end
             end
         end
     end
+    npc.shunned = shunned
     return best
 end
 
 ----- doing it -----
 
 local function safe(body)
-    return KinNative.standing(body, L.NEAR_TILES) == 0 and KinNative.hunters(body, L.HUNTED_TILES, false) == 0
+    return KinNative.standing(body, L.NEAR_TILES) == 0 and KinNative.hunters(body, L.HUNTED_TILES, true) == 0
+        and KinNative.hunters(body, L.BEHIND_TILES, false) == 0
         and KinNative.barred(body, K.Npc.BARRED_TILES) == 0
 end
 
@@ -468,6 +507,16 @@ local function handle(npc, act)
         job.item, job.kind = job.bag, "bag"
         return begin(npc, act, "don", Don:new(body, job.bag, true))
     end
+    if s.bandage < L.WANT.bandage then
+        local cloth
+        each(body:getInventory():getItems(), function(item)
+            if not job.failed[item] and not body:isEquippedClothing(item) and K.Mend.tearable(item) then cloth = item end
+        end)
+        if cloth then
+            job.item = cloth
+            return begin(npc, act, "tear", K.Mend.Rip:new(body, cloth))
+        end
+    end
     -- One spare weapon, not a whole arsenal: the worst one stays here
     if #s.weapons > L.WEAPONS and job.container then
         table.sort(s.weapons, function(a, b) return a.value > b.value end)
@@ -501,6 +550,9 @@ local function settle(npc, job)
     elseif job.step == "leave" then
         ok = job.container:contains(item)
         if ok then K.log("left " .. item:getFullType() .. " in " .. job.name .. ": one spare weapon is enough", npc) end
+    elseif job.step == "tear" then
+        ok = not body:getInventory():contains(item)
+        if ok then K.log("tore up " .. item:getFullType() .. ", bandages now: " .. K.Mend.supply(body), npc) end
     elseif job.step == "don" then
         ok = body:getPrimaryHandItem() == item or bagOf(body) == item
         if ok then K.log((job.kind == "bag" and "put on " or "took in hand ") .. item:getFullType(), npc) end
@@ -569,6 +621,10 @@ local function arrived(npc)
     local goal, known = npc.heading, memory(npc)
     npc.heading = nil
     if not goal then return end
+    if goal.scared then
+        K.note(npc, "I had to run from there, maybe later")
+        return
+    end
     local here = npc.body:getCurrentSquare()
     local room, house = here and here:getRoom(), houseOf(here)
     -- A room it did get into counts as searched only when nothing is left in it
@@ -608,12 +664,15 @@ end
 -- True while it is busy with that. act comes from Npc.lua.
 function L.think(npc, now, act)
     local body, order = npc.body, npc.order
+    npc.lootNow = now
     if npc.noLoot or order.kind ~= "hold" or order.strict then
         L.drop(npc)
         return false
     end
     if not safe(body) then
-        if npc.loot then K.note(npc, "somebody is close: leaving " .. npc.loot.name .. " for later") end
+        if npc.loot then
+            K.note(npc, "somebody is close: leaving " .. npc.loot.name .. " for later. " .. KinNative.threats(body, L.HUNTED_TILES))
+        end
         L.drop(npc)
         return false
     end
@@ -649,7 +708,7 @@ function L.think(npc, now, act)
     if house then
         local way = nextRoom(npc, house)
         if way then return head(npc, act, way, "nothing more here, the next room: " .. tostring(way.room:getName())) end
-        if not known.houses[house:getIDString()] then
+        if not npc.shunned and not known.houses[house:getIDString()] then
             known.houses[house:getIDString()] = true
             K.log("this house is searched", npc)
         end
@@ -657,7 +716,10 @@ function L.think(npc, now, act)
     local way = nextHouse(npc)
     if way then return head(npc, act, way, "a house I have not been to, still lacking " .. table.concat(need, ", ")) end
     npc.lootAt = now + L.REST_MS
-    if not npc.told then K.log("nothing left to search around here, still lacking " .. table.concat(need, ", "), npc) end
+    if not npc.told then
+        K.log("nothing left to search around here" .. (npc.shunned and " but where I had to run from" or "") .. ", still lacking "
+            .. table.concat(need, ", "), npc)
+    end
     npc.told = true
     return false
 end

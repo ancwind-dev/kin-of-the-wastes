@@ -39,6 +39,8 @@ final class Senses {
     private static final double LOW_FENCE = 3;
     private static final double TALL_FENCE = 9;
     private static final double DOOR = 1.5;
+    private static final double OPEN_WINDOW = 5;
+    private static final double SHUT_WINDOW = 10;
     /** ... and a zombie, which has to beat most things down. */
     private static final double ZOMBIE_OVER = 3;
     private static final double ZOMBIE_THROUGH = 10;
@@ -91,7 +93,7 @@ final class Senses {
             if (z.isDead()) continue;
             if (z.getTarget() != body) {
                 // After a while unseen it may forget; with the sight still fresh it must not
-                if (z.getTarget() == null && z.timeSinceSeenFlesh < 10 && !n.forgottenTold && isEnemy(z, body) && targetVisible(z, body)) {
+                if (z.getTarget() == null && z.timeSinceSeenFlesh < 10 && !n.forgottenTold && !body.isDead() && isEnemy(z, body) && targetVisible(z, body)) {
                     n.forgottenTold = true;
                     n.note(String.format(Locale.ROOT, "PROBLEM %s sees me at %.1f tiles and forgot me", id(z),
                         Math.sqrt(distSq(z, body))));
@@ -156,6 +158,21 @@ final class Senses {
         return count;
     }
 
+    /** The nearest one on its feet that is after the body, whatever is between them. */
+    static IsoZombie hunter(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return null;
+        IsoZombie best = null;
+        double least = radius * radius;
+        for (IsoZombie z : cell.getZombieList()) {
+            double d = distSq(z, body);
+            if (z.getTarget() != body || d > least || !isEnemy(z, body) || isDown(z)) continue;
+            best = z;
+            least = d;
+        }
+        return best;
+    }
+
     /** How many zombies are after the body and held up by a tall fence. */
     static int barred(IsoPlayer body, double radius) {
         IsoCell cell = IsoWorld.instance.currentCell;
@@ -215,6 +232,10 @@ final class Senses {
             if (!standable(next)) return Escape.NO;
             if (opens(s, next, body)) return 1 + DOOR;
             int fence = Fences.between(n, s, next, direction(dx, dy));
+            if (fence == Fences.WINDOW) {
+                IsoWindow w = s.getWindowTo(next);
+                return 1 + (w.IsOpen() || w.isSmashed() ? OPEN_WINDOW : SHUT_WINDOW);
+            }
             return fence == 0 ? Escape.NO : 1 + (fence == Fences.LOW ? LOW_FENCE : TALL_FENCE);
         }
 
@@ -256,7 +277,7 @@ final class Senses {
     }
 
     /**
-     * Where to run (Escape.find): round corners, through doors and over fences; or, when that is not in a straight
+     * Where to run (Escape.find): round corners, through doors, over fences and out of windows; or, when that is not in a straight
      * line, the last square on the way there that is, or the one behind the next door. Null: nowhere. When n.fence is
      * set, the way begins with climbing that fence (Fences.climb). Of two ways equally good the one that brings it
      * closer to its goal is taken (goalX, goalY; goalX below 0: no goal).

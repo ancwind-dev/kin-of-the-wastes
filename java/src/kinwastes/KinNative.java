@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 8;
+    public static final int API_VERSION = 9;
 
     private KinNative() {}
 
@@ -128,12 +128,17 @@ public final class KinNative {
         return Senses.company(body, zombie, radius);
     }
 
-    /** The way found by the last retreat begins with a fence: "low", "tall", or "" for none. */
+    /** The nearest zombie that is after the body, walls or not, or null. */
+    public static IsoZombie hunter(IsoPlayer body, double radius) {
+        return Senses.hunter(body, radius);
+    }
+
+    /** The way found by the last retreat begins with a fence: "low", "tall", "window", or "" for none. */
     public static String fence(IsoPlayer body) {
         return Bridge.fence(body);
     }
 
-    /** Climb it: "turning" (ask again), "climbing" or "refused". */
+    /** Climb it: "turning" (ask again), "climbing" or "refused"; "window": that is up to Lua. */
     public static String climb(IsoPlayer body) {
         return Bridge.climb(body);
     }

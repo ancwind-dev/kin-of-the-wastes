@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Escape on drawn maps. A character is a square: # wall, . free, + shut door, w broken window, f low fence, N the body,
+ * Escape on drawn maps. A character is a square: # wall, . free, + shut door, w broken window, o shut window (only the body gets out there), f low fence, N the body,
  * z zombies. Things that stand between squares in the game take a square here.
  */
 public final class EscapeRun {
@@ -15,21 +15,22 @@ public final class EscapeRun {
             return y < 0 || y >= map.length || x < 0 || x >= map[y].length() ? '#' : map[y].charAt(x);
         }
 
-        private double cost(int x, int y, int dx, int dy, double door, double window, double fence) {
+        private double cost(int x, int y, int dx, int dy, double door, double window, double fence, double out) {
             char c = at(x + dx, y + dy);
             if (c == '#') return Escape.NO;
             boolean slant = dx != 0 && dy != 0;
+            if (c == 'o' || at(x, y) == 'o') return slant ? Escape.NO : 1 + (c == 'o' ? out : 0);
             if (slant && ("#+wf".indexOf(at(x + dx, y)) >= 0 || "#+wf".indexOf(at(x, y + dy)) >= 0 || "+wf".indexOf(c) >= 0
                 || "+wf".indexOf(at(x, y)) >= 0)) return Escape.NO;
             return (slant ? 1.41 : 1) + (c == '+' ? door : c == 'w' ? window : c == 'f' ? fence : 0);
         }
 
         public double mine(int x, int y, int dx, int dy) {
-            return cost(x, y, dx, dy, 1.5, Escape.NO, 3);
+            return cost(x, y, dx, dy, 1.5, Escape.NO, 3, 10);
         }
 
         public double theirs(int x, int y, int dx, int dy) {
-            return cost(x, y, dx, dy, 10, 3, 3);
+            return cost(x, y, dx, dy, 10, 3, 3, 10);
         }
 
         public double worth(int x, int y) {
@@ -76,6 +77,17 @@ public final class EscapeRun {
             "zzzwN..#",
             "zzz#####");
         check("no way out of a closed room", way == null || way.x() < 8, way);
+        // Seen in game, 0.0.13: they come through the door, and nobody thinks of the window
+        way = run(
+            "zz####.............",
+            "zz+.No.............",
+            "zz####.............");
+        check("out of a shut window", way != null && way.x() >= 5, way);
+        way = run(
+            "zz####z............",
+            "zz+.Nozz...........",
+            "zz####z............");
+        check("but not to those outside", way == null, way);
         way = run(
             "#########",
             "#zzz.N.z#",

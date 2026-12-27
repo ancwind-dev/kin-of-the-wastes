@@ -8,8 +8,8 @@
 --   mending   bleeding, and those behind are far enough or all on the ground: a bandage first, then on (KinWastes/Mend);
 --   breaking free  held by one while running: shove it off, then run on.
 -- One behind a tall fence is no enemy at all: only spears and knives get through (KinNative.nearestZombie knows).
--- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners and over
--- fences too, and not too far from the player.
+-- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners, over fences
+-- and out of windows too, and not too far from the player.
 
 require "KinWastes/Journal"
 require "KinWastes/Mend"
@@ -35,7 +35,9 @@ local C = {
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     WEAK = 0.3,             -- less than this left of a blow (tired, aching arms): one fewer is too many
     AROUND_TILES = 6,       -- those after it this close count behind walls and windows too ...
-    AROUND = 6,             -- ... when there are so many
+    AROUND = 4,             -- ... when there are so many: as many as in plain sight, a window does not hold them long
+    LOST_MS = 3000,         -- in a place none of them comes to for so long the flight is over
+    LINGER = 1,             -- a fight goes on until they are so much farther than where it begins
     HURT = 45,              -- health below which one is too many
     WORN = 70,              -- health below which three are, or one while it bleeds
     HUNT_TILES = 12,        -- those after the NPC count as far as this
@@ -210,11 +212,36 @@ local function climbing(npc, now)
     return true
 end
 
+-- Out of a window: true while it is being smashed and climbed through
+local function leaving(npc, now, act)
+    local f = npc.fighting
+    if not f.exit then return false end
+    if npc.entry and act.busy(npc) then return true end
+    if npc.entry then
+        npc.action = nil
+        if K.Windows.step(npc, now, act.start, act.walk) == "busy" then return true end
+    end
+    f.exit, npc.entry = nil, nil
+    f.nextRun, f.movedAt = now, now
+    return false
+end
+
 local function runAway(npc, now, act)
     local body, f = npc.body, npc.fighting
     local square = wayOut(npc)
     if not square then return false end
     local fence = KinNative.fence(body)
+    if fence == "window" then
+        local here = body:getCurrentSquare()
+        local window = here:getWindowTo(square)
+        if not window or KinNative.climb(body) ~= "window" then return false end
+        act.halt(npc)
+        KinNative.run(body, false)
+        K.log("out of the window to " .. square:getX() .. "," .. square:getY(), npc)
+        K.Windows.flee(npc, window, here, square)
+        f.exit = true
+        return leaving(npc, now, act)
+    end
     if fence ~= "" then
         act.halt(npc)
         K.note(npc, "over a " .. fence .. " fence to " .. square:getX() .. "," .. square:getY())
@@ -229,6 +256,7 @@ local function runAway(npc, now, act)
 end
 
 local function stopRunning(npc, act)
+    if npc.fighting.exit then npc.fighting.exit, npc.entry = nil, nil end
     npc.fighting.fleeing, npc.fighting.breaking, npc.fighting.climb = nil, nil, nil
     KinNative.safe(npc.body)
     KinNative.run(npc.body, false)
@@ -282,16 +310,18 @@ local function flee(npc, now, act, why)
         f.runX, f.movedAt = nil, now
         f.flights = f.flights + 1
         npc.flights = (npc.flights or 0) + 1
+        K.Loot.fear(npc, now)
         act.setState(npc, "fleeing", why)
         K.log("running away: " .. why .. ". " .. KinNative.threats(body, C.HUNT_TILES), npc)
         act.setAim(npc, false, now)
     end
     if climbing(npc, now) then return true end
-    if not f.breaking and K.Mend.think(npc, now, act, true) then
+    if not f.breaking and not f.exit and K.Mend.think(npc, now, act, true) then
         f.movedAt, f.nextRun = now, now
         return true
     end
     if breakFree(npc, now, act) then return true end
+    if leaving(npc, now, act) then return true end
     if npc.state == "mending" then act.setState(npc, "fleeing", "on again") end
     local spent = now - f.fleeing
     if KinNative.standing(body, C.SAFE_TILES) == 0 and KinNative.hunters(body, C.LOST_TILES, false) == 0
@@ -306,8 +336,13 @@ local function flee(npc, now, act, why)
             -- Far from all of them already: stand and watch, ready to run on
             if KinNative.standing(body, C.READY_TILES * 2) == 0 then
                 act.halt(npc)
+                if f.stood and now - f.stood > C.LOST_MS and KinNative.hunters(body, C.HUNT_TILES, true) == 0 then
+                    K.note(npc, "nobody comes into sight, enough of running")
+                    stopRunning(npc, act)
+                    return false
+                end
                 if not f.stood then
-                    f.stood = true
+                    f.stood = now
                     K.note(npc, "no better place than this: standing and watching. " .. KinNative.threats(body, C.HUNT_TILES))
                 end
                 f.standUntil, f.nextRun = now + 500, now + 500
@@ -378,9 +413,11 @@ function C.think(npc, now, act)
     local why = npc.fight and danger(health, standing, bleeding, around, KinNative.force(body)) or nil
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
-    local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES
+    local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES + (f and C.LINGER or 0)
     if npc.vainUntil and now < npc.vainUntil then radius = 0 end
     local zombie = npc.fight and KinNative.nearestZombie(body, radius) or nil
+    -- It has come after all: from now on it counts again, or the fight would be over after every shove (0.0.13)
+    if ignoring and zombie then npc.ignoreUntil, ignoring = nil, false end
     if not zombie and why and not (npc.noFlight and now < npc.noFlight) then
         if not wayOut(npc) then
             npc.noFlight = now + C.NOWHERE_MS
