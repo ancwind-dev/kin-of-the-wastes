@@ -29,6 +29,8 @@ final class Npc {
     boolean climbed;
     /** Where the flight leads: kept while it is as good as any other, or the body would run to and fro. */
     IsoGridSquare refuge;
+    /** When a map of a place without a way out was last written down. */
+    long mapAt;
     final Map<String, Integer> badFences = new HashMap<>();
     String attackResult = "none";
     long attacks;

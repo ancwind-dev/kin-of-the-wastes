@@ -226,6 +226,34 @@ tick(150)
 assert(attacks == K.Combat.MISSES and K.Journal.problems == seen + 1 and not npc.fighting, "stops hitting the fence: " .. attacks)
 zombie = nil
 tick(200)
+-- three together that do not come are not walked up to; an order right among them is given up, another one is not
+company, zombie = 3, newZombie(npc.body.x + 5, npc.body.y)
+zombie.tough, home = true, npc.body.x
+tick(100)
+assert(math.abs(npc.body.x - home) < 0.3 and not npc.fighting, "does not walk into a group: " .. npc.body.x - home)
+npc.ignoreUntil, npc.body.said = nil, 0
+Npc.go(npc, square(math.floor(zombie.x), 12, 0))
+tick(100)
+assert(npc.order.kind == "hold" and npc.body.said == 1 and math.abs(npc.body.x - home) < 1, "nor is it sent there")
+company, zombie, npc.ignoreUntil = nil, nil, nil
+tick(100)
+-- behind a tall fence: does not climb over to them, goes out of their way, but stays when told to
+npc.body.x, npc.body.y, npc.body.said, barred = 12.5, 12.5, 0, 2
+Npc.go(npc, square(16, 12, 0))
+tick(12)
+assert(npc.order.kind == "hold" and npc.body.said == 1 and npc.body.x < 14.5, "does not climb over to them: " .. npc.body.x)
+tick(10)
+assert(npc.state == "moving away", "goes away: " .. tostring(npc.state))
+home = npc.body.x
+barred = nil
+tick(200)
+assert(npc.body.x < home - 5 and npc.state == "holding", "far enough: " .. home - npc.body.x)
+barred, home = 2, npc.body.x
+Npc.hold(npc)
+tick(100)
+assert(math.abs(npc.body.x - home) < 0.2, "stays when told to")
+barred, npc.asideAt = nil, nil
+npc.order = { kind = "hold" }
 -- with aching arms three are too many
 crowd, zombie = 3, newZombie(npc.body.x + 4, npc.body.y)
 zombie.tough = true
@@ -331,6 +359,11 @@ for _, kind in ipairs({ "RippedSheets", "RippedSheetsDirty" }) do
     for _, item in ipairs(bag:getItems().t) do if item.kind == kind then bag:Remove(item) break end end
 end
 assert(heldCloth == K.Mend.CLOTH, "holds a cloth while tearing")
+-- before it bleeds to death it gives the trousers, too
+npc.mendAt = nil
+for _ = 1, 200 do if bag:count("Trousers_DefaultTEXTURE_TINT") > 0 or not parts[2].wrapped then tick(1) end end
+assert(bag:count("Trousers_DefaultTEXTURE_TINT") == 0 and parts[2].wrapped, "the trousers are the last thing to go")
+parts[2].wrapped = false
 while bag:count("RippedSheets") > 0 do
     for _, item in ipairs(bag:getItems().t) do if item.kind == "RippedSheets" then bag:Remove(item) break end end
 end
@@ -378,7 +411,8 @@ tick(30)
 local story = files[K.Journal.file]
 for _, part in ipairs({ "order: go to 22,12,0", "not going all the way round", "climbed from", "window: trying to open it", "window: does not give in 15 s", "breaking free", "over a low fence", "running away: bleeding, health 60", "tearing up Base.Tshirt_DefaultTEXTURE_TINT", "bandaging Hand_L with Base.RippedSheets", "nothing left to bandage", "disturbed while", "wounded by the player", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
     "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at",
-    "learned: Blunt is now 1", "it stays behind the fence", "met nothing", "slipped off the fence", "little strength left" }) do
+    "learned: Blunt is now 1", "it stays behind the fence", "met nothing", "slipped off the fence", "little strength left",
+    "they wait right behind the fence", "of them together, I am not", "behind the fence, going to", "tearing up Base.Trousers" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

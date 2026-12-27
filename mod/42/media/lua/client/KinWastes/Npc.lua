@@ -20,6 +20,10 @@ local Npc = {
     SETTLE_MS = 2000,       -- after a fight: wait at most this long for the arms to come down before walking
     MAX_FAILS = 2,          -- walks that ended short of the goal before looking for another way
     MAX_SLIPS = 6,          -- slipping off tall fences does not count as such a walk, up to so many times
+    BARRED_TILES = 4,       -- zombies behind a tall fence this close: no climbing over to them ...
+    ASIDE_TILES = 10,       -- ... and no standing about there: so far away, unless told to stay
+    ASIDE_MS = 5000,        -- so often, at most
+    LOOK_MS = 300,          -- the game has found the way within this time
     STUCK_MS = 6000,        -- walking without moving
     ROUND_TILES = 40,       -- a way longer than this ...
     ROUND_TIMES = 3,        -- ... plus so many times the distance is no way: it leads round half the town
@@ -117,6 +121,7 @@ end
 
 local function walk(npc, square)
     npc.moved, npc.wayKnown, npc.slipped = nil, nil, nil
+    npc.walkAt = getTimestampMs()
     start(npc, ISWalkToTimedAction:new(npc.body, square))
 end
 
@@ -139,6 +144,7 @@ local function setOrder(npc, order)
     npc.fails = 0
     npc.slips, npc.slipped = 0, nil
     npc.flights = 0
+    npc.aside = nil
     npc.entry, npc.triedWindows, npc.windowsTried = nil, nil, nil
 end
 
@@ -186,7 +192,7 @@ function Npc.go(npc, wanted)
 end
 
 function Npc.hold(npc)
-    setOrder(npc, { kind = "hold" })
+    setOrder(npc, { kind = "hold", strict = true })
     K.log("order: hold", npc)
 end
 
@@ -220,11 +226,44 @@ local function tooFarRound(npc)
     return way > limit
 end
 
+-- The way leads over a tall fence, and those behind it are only waiting for that (seen in game, 0.0.11)
+local function guarded(npc, now)
+    if npc.entry or not npc.action.location or now - npc.walkAt < Npc.LOOK_MS then return false end
+    local x, y = npc.order.x + 0.5, npc.order.y + 0.5
+    if KinNative.barred(npc.body, Npc.BARRED_TILES) == 0 or not KinNative.fenceTo(npc.body, x, y, Npc.BARRED_TILES) then
+        return false
+    end
+    return npc.body:getPathFindBehavior2():getPathLength() < distance(npc.body, x, y) + 3
+end
+
+-- Zombies that beat at a fence do not leave while they see somebody, and draw others: go out of their way
+local function stepAside(npc, now)
+    if npc.aside then
+        if busy(npc) then return true end
+        npc.aside, npc.action = nil, nil
+        return false
+    end
+    if npc.order.strict or (npc.asideAt and now < npc.asideAt) then return false end
+    local barred = KinNative.barred(npc.body, Npc.BARRED_TILES)
+    if barred == 0 then return false end
+    npc.asideAt = now + Npc.ASIDE_MS
+    local square = KinNative.aside(npc.body, K.Combat.LEASH, Npc.ASIDE_TILES)
+    if not square then
+        K.note(npc, "zombies behind the fence, and nowhere to go from here")
+        return false
+    end
+    npc.aside = true
+    setState(npc, "moving away", string.format("%d behind the fence, going to %d,%d", barred, square:getX(), square:getY()))
+    walk(npc, square)
+    return true
+end
+
 local function calm(npc, now)
     local body, order = npc.body, npc.order
     setAim(npc, false, now)
     if settling(npc, now) then return end
     if order.kind ~= "go" then
+        if stepAside(npc, now) then return end
         halt(npc)
         setState(npc, "holding", "nothing to do")
         return
@@ -235,6 +274,12 @@ local function calm(npc, now)
         return
     end
     if busy(npc) then
+        if guarded(npc, now) then
+            setOrder(npc, { kind = "hold" })
+            K.log("gave up: they wait right behind the fence. " .. KinNative.threats(body, Npc.BARRED_TILES), npc)
+            body:Say(getText("IGUI_KinWastes_Danger"))
+            return
+        end
         if not tooFarRound(npc) then return end
         halt(npc)
         npc.fails = Npc.MAX_FAILS

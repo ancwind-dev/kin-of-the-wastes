@@ -195,7 +195,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 7 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 8 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -235,6 +235,9 @@ KinNative = {
         return crowd or 1
     end,
     force = function() return force or 1 end, touched = function() return touched end,
+    barred = function(b, r) return barred or 0 end, fenceTo = function() return barred ~= nil end,
+    company = function() return company or 1 end,
+    aside = function(b, leash, tiles) return square(math.floor(b.x) - tiles, math.floor(b.y), 0) end,
     overFence = function() return zombie ~= nil and zombie.fenced == "low" end,
     attack = function(b)
         assert(b.aim, "swing without aiming")

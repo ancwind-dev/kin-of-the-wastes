@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 7;
+    public static final int API_VERSION = 8;
 
     private KinNative() {}
 
@@ -106,6 +106,26 @@ public final class KinNative {
      */
     public static zombie.iso.IsoGridSquare retreat(IsoPlayer body, double leash, double goalX, double goalY) {
         return Bridge.retreat(body, leash, goalX, goalY);
+    }
+
+    /** A square to walk to, so many tiles from all zombies and without climbing, or null. */
+    public static zombie.iso.IsoGridSquare aside(IsoPlayer body, double leash, double tiles) {
+        return Bridge.aside(body, leash, tiles);
+    }
+
+    /** How many zombies are after the body and held up by a tall fence. */
+    public static double barred(IsoPlayer body, double radius) {
+        return Senses.barred(body, radius);
+    }
+
+    /** Is there a tall fence within so many tiles on the straight line to that place? */
+    public static boolean fenceTo(IsoPlayer body, double x, double y, double tiles) {
+        return Senses.fenceTo(body, x, y, tiles);
+    }
+
+    /** How many zombies on their feet stand together with this one, itself included. */
+    public static double company(IsoPlayer body, IsoZombie zombie, double radius) {
+        return Senses.company(body, zombie, radius);
     }
 
     /** The way found by the last retreat begins with a fence: "low", "tall", or "" for none. */

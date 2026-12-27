@@ -444,6 +444,11 @@ public final class Bridge {
     }
 
     /** The oldest journal line about this body, or null. */
+    static zombie.iso.IsoGridSquare aside(IsoPlayer body, double leash, double tiles) {
+        Npc n = BODIES.get(body);
+        return n == null ? null : Senses.aside(n, body, leash, tiles);
+    }
+
     static String takeNote(IsoPlayer body) {
         Npc n = BODIES.get(body);
         return n == null ? null : n.notes.pollFirst();

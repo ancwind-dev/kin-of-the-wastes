@@ -103,6 +103,17 @@ public final class EscapeRun {
             "...........",
             "...........");
         check("out of the back, not towards them", way != null && way.y() > 3, way);
+        Drawn d = new Drawn(new String[] {
+            "zz#.................",
+            "zz#N................",
+            "zz#................."});
+        List<int[]> behind = List.of(new int[] {1, 0}, new int[] {1, 1}, new int[] {1, 2});
+        way = Escape.aside(d, Escape.zombies(d, behind), behind, 3, 1, 10);
+        check("out of the way of those behind a fence", way != null && way.x() == 11, way);
+        d = new Drawn(new String[] {"#####", "z#N.#", "#####"});
+        behind = List.of(new int[] {0, 1});
+        way = Escape.aside(d, Escape.zombies(d, behind), behind, 2, 1, 10);
+        check("no such place in a closet", way == null, way);
         long began = System.nanoTime();
         String[] wide = new String[70];
         for (int y = 0; y < 70; y++) wide[y] = ".".repeat(70);

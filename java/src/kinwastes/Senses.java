@@ -45,6 +45,10 @@ final class Senses {
     private static final double KEEP_REFUGE = 1.5;
     /** A room may have no other way out: the square must be this much better. */
     private static final double INDOORS = 5;
+    /** The map of a place without a way out: so far around, not more often than this, and only with zombies so near. */
+    private static final int MAP_TILES = 9;
+    private static final long MAP_MS = 60000;
+    private static final double MAP_GAP = 8;
 
     private Senses() {}
 
@@ -128,13 +132,14 @@ final class Senses {
         return best;
     }
 
-    /** How many zombies on their feet (or crawling) could get at the body. */
+    /** How many zombies on their feet (or crawling) could get at the body, or are on their way in through a window. */
     static int standing(IsoPlayer body, double radius) {
         IsoCell cell = IsoWorld.instance.currentCell;
         if (cell == null || body.getCurrentSquare() == null) return 0;
         int count = 0;
         for (IsoZombie z : cell.getZombieList()) {
-            if (distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z) && reachable(cell, body, z)) count++;
+            if (distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z)
+                && (reachable(cell, body, z) || entering(z, body))) count++;
         }
         return count;
     }
@@ -146,9 +151,51 @@ final class Senses {
         int count = 0;
         for (IsoZombie z : cell.getZombieList()) {
             if (z.getTarget() == body && distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z)
-                && (inSight ? reachable(cell, body, z) : barrier(cell, body, z) != Fences.TALL)) count++;
+                && (inSight ? reachable(cell, body, z) || entering(z, body) : barrier(cell, body, z) != Fences.TALL)) count++;
         }
         return count;
+    }
+
+    /** How many zombies are after the body and held up by a tall fence. */
+    static int barred(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (z.getTarget() == body && distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z)
+                && barrier(cell, body, z) == Fences.TALL) count++;
+        }
+        return count;
+    }
+
+    /** Is there a tall fence within so many tiles on the straight line to that place? */
+    static boolean fenceTo(IsoPlayer body, double x, double y, double tiles) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        double d = Math.hypot(x - body.getX(), y - body.getY());
+        if (cell == null || d < 0.01) return false;
+        double part = Math.min(1, tiles / d);
+        return barrier(cell, body, body.getX() + (x - body.getX()) * part, body.getY() + (y - body.getY()) * part) == Fences.TALL;
+    }
+
+    /** How many zombies on their feet are with this one, itself included: those it can see within the radius. */
+    static int company(IsoPlayer body, IsoZombie zombie, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || zombie == null || zombie.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (z == zombie || distSq(z, zombie) <= radius * radius && isEnemy(z, body) && !isDown(z) && sees(cell, zombie, z)) count++;
+        }
+        return count;
+    }
+
+    private static boolean climbing(IsoZombie z) {
+        String state = z.getCurrentActionContextStateName();
+        return state != null && state.startsWith("climb");
+    }
+
+    /** Climbing in to get the body: a window between them does not hold it any more. */
+    private static boolean entering(IsoZombie z, IsoPlayer body) {
+        return z.getTarget() == body && climbing(z);
     }
 
     /** The squares around the body as Escape sees them. */
@@ -224,7 +271,7 @@ final class Senses {
         double sight = Escape.RUN_TILES + 10;
         for (IsoZombie z : cell.getZombieList()) {
             if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) {
-                enemies.add(new int[] {(int) Math.floor(z.getX()), (int) Math.floor(z.getY())});
+                place(enemies, z);
             }
         }
         if (enemies.isEmpty()) return null;
@@ -236,6 +283,10 @@ final class Senses {
         if (ms > 15) n.note(String.format(Locale.ROOT, "looking for a way out took %.0f ms, %d zombies", ms, enemies.size()));
         if (best == null) {
             n.refuge = null;
+            if (Escape.gap(theirs, start.getX(), start.getY()) < MAP_GAP && System.currentTimeMillis() - n.mapAt > MAP_MS) {
+                n.mapAt = System.currentTimeMillis();
+                draw(ground, enemies, start);
+            }
             return null;
         }
         n.refuge = ground.at(best.x(), best.y());
@@ -262,6 +313,67 @@ final class Senses {
             after = way;
         }
         return ground.at(last.x(), last.y());
+    }
+
+    /** Where a zombie is; one that climbs is on the other side already. */
+    private static void place(List<int[]> enemies, IsoZombie z) {
+        int x = (int) Math.floor(z.getX());
+        int y = (int) Math.floor(z.getY());
+        enemies.add(new int[] {x, y});
+        if (!climbing(z)) return;
+        float dx = z.getForwardDirectionX();
+        float dy = z.getForwardDirectionY();
+        if (Math.abs(dx) > Math.abs(dy)) enemies.add(new int[] {x + (dx > 0 ? 1 : -1), y});
+        else enemies.add(new int[] {x, y + (dy > 0 ? 1 : -1)});
+    }
+
+    /** A place to walk to, away from zombies that stand behind a fence and will not leave; or null. */
+    static IsoGridSquare aside(Npc n, IsoPlayer body, double leash, double tiles) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        IsoGridSquare start = body.getCurrentSquare();
+        if (cell == null || start == null) return null;
+        List<int[]> enemies = new ArrayList<>();
+        double sight = Escape.RUN_TILES + tiles;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) place(enemies, z);
+        }
+        Ground ground = new Ground(cell, n, body, leash, -1, -1, start.getZ());
+        Escape.Way way = Escape.aside(ground, Escape.zombies(ground, enemies), enemies, start.getX(), start.getY(), tiles);
+        return way == null || way.from() == null ? null : ground.at(way.x(), way.y());
+    }
+
+    /**
+     * The surroundings as the search for a way out sees them, for the journal: a square is N (the body), z, . (free) or
+     * # (nobody can stand there); between two of them | or - is a wall, + a door, w a window, f a low fence, F a tall one.
+     */
+    private static void draw(Ground g, List<int[]> enemies, IsoGridSquare at) {
+        n(g, "no way out of here. North is up, the first square is " + (at.getX() - MAP_TILES) + "," + (at.getY() - MAP_TILES));
+        for (int y = at.getY() - MAP_TILES; y <= at.getY() + MAP_TILES; y++) {
+            StringBuilder squares = new StringBuilder();
+            StringBuilder edges = new StringBuilder();
+            for (int x = at.getX() - MAP_TILES; x <= at.getX() + MAP_TILES; x++) {
+                IsoGridSquare s = g.at(x, y);
+                boolean zombie = false;
+                for (int[] e : enemies) zombie |= e[0] == x && e[1] == y;
+                squares.append(s == at ? 'N' : zombie ? 'z' : standable(s) ? '.' : '#').append(edge(s, g.at(x + 1, y), '|'));
+                edges.append(edge(s, g.at(x, y + 1), '-')).append(' ');
+            }
+            n(g, "map " + squares);
+            if (!edges.toString().isBlank()) n(g, "map " + edges);
+        }
+    }
+
+    private static void n(Ground g, String line) {
+        g.n.note(line);
+    }
+
+    private static char edge(IsoGridSquare a, IsoGridSquare b, char wall) {
+        if (a == null || b == null) return ' ';
+        if (a.getDoorTo(b) != null) return '+';
+        if (a.isWindowTo(b)) return 'w';
+        if (a.getTransparentWallTo(b) != null) return 'F';
+        if (a.isHoppableTo(b)) return 'f';
+        return a.isBlockedTo(b) ? wall : ' ';
     }
 
     /** The fence that is climbed to get to this square of the way, or 0. */
@@ -375,11 +487,15 @@ final class Senses {
 
     /** The fence on the straight line between them: Fences.TALL, LOW or 0. Only one floor, and what can be seen through. */
     private static int barrier(IsoCell cell, IsoMovingObject from, IsoMovingObject to) {
+        return barrier(cell, from, to.getX(), to.getY());
+    }
+
+    private static int barrier(IsoCell cell, IsoMovingObject from, double toX, double toY) {
         int x = (int) Math.floor(from.getX());
         int y = (int) Math.floor(from.getY());
         int z = (int) Math.floor(from.getZ());
-        int dx = (int) Math.floor(to.getX()) - x;
-        int dy = (int) Math.floor(to.getY()) - y;
+        int dx = (int) Math.floor(toX) - x;
+        int dy = (int) Math.floor(toY) - y;
         int steps = Math.max(Math.abs(dx), Math.abs(dy));
         int found = 0;
         IsoGridSquare a = cell.getGridSquare(x, y, z);

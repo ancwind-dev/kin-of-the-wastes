@@ -3,6 +3,7 @@
 --   ready     the weapon is up before the zombie arrives, and the zombie is let come;
 --   fighting  swing at one within reach; between swings step back, face to the enemy, if there are several;
 --   closing in  only on one that does not come by itself; never over a fence: that one is let come, or left alone;
+--             never into a group either: those are let be until they come;
 --   fleeing   too many of them, or badly hurt: run until nobody is after it any more;
 --   mending   bleeding, and those behind are far enough or all on the ground: a bandage first, then on (KinWastes/Mend);
 --   breaking free  held by one while running: shove it off, then run on.
@@ -28,6 +29,8 @@ local C = {
     CHASE_MS = 5000,        -- a zombie not one step closer for this long cannot be reached ...
     IGNORE_MS = 8000,       -- ... and is left alone for a while
     FRUITLESS_MS = 15000,   -- fighting without hurting anything
+    COMPANY = 3,            -- so many together ...
+    COMPANY_TILES = 4,      -- ... this close to each other are not walked up to
     MISSES = 3,             -- swings in a row that met nothing: something is between
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     WEAK = 0.3,             -- less than this left of a blow (tired, aching arms): one fewer is too many
@@ -158,9 +161,11 @@ end
 local function await(npc, zombie, gap, now, act)
     local f = npc.fighting
     if f.idler == zombie then return false end
+    -- Right behind a low fence it is about to climb over: do not lower the weapon now
+    local climber = gap < C.KEEP_TILES and zombie:getTarget() == npc.body and KinNative.overFence(npc.body, zombie)
     if f.awaited ~= zombie or gap < f.awaitedGap - 0.3 then
         f.awaited, f.awaitedGap, f.awaitedAt = zombie, gap, now
-    elseif now - f.awaitedAt > C.WAIT_MS then
+    elseif now - f.awaitedAt > (climber and C.WAIT_MS * 4 or C.WAIT_MS) then
         f.idler = zombie    -- it does not come: go all the way to it, no more waiting
         return false
     end
@@ -217,7 +222,7 @@ local function runAway(npc, now, act)
         climbing(npc, now)
         return true
     end
-    f.nextRun = now + C.RERUN_MS
+    f.nextRun, f.stood = now + C.RERUN_MS, nil
     act.walk(npc, square)
     KinNative.run(body, true)
     return true
@@ -301,6 +306,10 @@ local function flee(npc, now, act, why)
             -- Far from all of them already: stand and watch, ready to run on
             if KinNative.standing(body, C.READY_TILES * 2) == 0 then
                 act.halt(npc)
+                if not f.stood then
+                    f.stood = true
+                    K.note(npc, "no better place than this: standing and watching. " .. KinNative.threats(body, C.HUNT_TILES))
+                end
                 f.standUntil, f.nextRun = now + 500, now + 500
                 return true
             end
@@ -423,6 +432,16 @@ function C.think(npc, now, act)
     if KinNative.overFence(body, zombie) then
         npc.ignoreUntil = now + C.IGNORE_MS
         C.finish(npc, "it stays behind the fence", now, act)
+        return false
+    end
+    local company = zombie:isOnFloor() and 0 or KinNative.company(body, zombie, C.COMPANY_TILES)
+    if company >= C.COMPANY then
+        npc.ignoreUntil = now + C.IGNORE_MS
+        local o = npc.order
+        local dx, dy = (o.x or 0) + 0.5 - zombie:getX(), (o.y or 0) + 0.5 - zombie:getY()
+        -- Sent right among them: Npc.lua gives such an order up
+        if o.kind == "go" and dx * dx + dy * dy < C.COMPANY_TILES * C.COMPANY_TILES then npc.flights = C.MAX_FLIGHTS end
+        C.finish(npc, string.format("%d of them together, I am not walking into that", company), now, act)
         return false
     end
     if chase(npc, zombie, gap, now, act) then return true end

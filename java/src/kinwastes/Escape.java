@@ -23,6 +23,9 @@ final class Escape {
     private static final double LEAST = 3;
     private static final double GAIN = 1.5;
 
+    /** A step that costs more than this is a climb; a door costs 2.5. */
+    private static final double MOST_WALKED = 3;
+
     private Escape() {}
 
     /** The squares: what a step to a neighbour costs, in tiles walked, or NO. */
@@ -62,6 +65,30 @@ final class Escape {
 
     static double gap(Map<Long, Double> zombies, int x, int y) {
         return zombies.getOrDefault(key(x, y), FAR);
+    }
+
+    /** The nearest square, no fence in the way, that is so far from all of them in a straight line; or null. */
+    static Way aside(Ground ground, Map<Long, Double> zombies, List<int[]> from, int x, int y, double tiles) {
+        PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+        Set<Long> done = new HashSet<>();
+        open.add(new Way(x, y, 0, null));
+        while (!open.isEmpty()) {
+            Way way = open.poll();
+            if (!done.add(key(way.x, way.y))) continue;
+            boolean far = true;
+            for (int[] at : from) far &= Math.hypot(at[0] - way.x, at[1] - way.y) >= tiles;
+            if (far) return way;
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0 || done.contains(key(way.x + dx, way.y + dy))) continue;
+                    double step = ground.mine(way.x, way.y, dx, dy);
+                    double cost = way.cost + step;
+                    if (step > MOST_WALKED || cost > RUN_TILES || gap(zombies, way.x + dx, way.y + dy) < cost / RUN_RATIO + 0.4) continue;
+                    open.add(new Way(way.x + dx, way.y + dy, cost, way));
+                }
+            }
+        }
+        return null;
     }
 
     /** The way to the best square that can be reached before any zombie gets there, or null. */

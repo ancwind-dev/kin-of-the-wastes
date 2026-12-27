@@ -2,7 +2,7 @@
 -- even in the middle of a flight. The bandaging is the game's own action, with the animation and time a player needs:
 --   the worst wound first, bleeding ones before all others;
 --   with the best clean thing at hand; if there is none and it bleeds, clothes are torn up (first those not worn, then
---   the smallest, never what covers the legs); with a dirty rag only when nothing else is left;
+--   the smallest); with a dirty rag when nothing else is left; and before it bleeds to death, the trousers;
 --   a bandage that got dirty is changed when there is a clean one.
 
 require "KinWastes/Journal"
@@ -53,7 +53,7 @@ function M.supply(body)
     return count
 end
 
--- Without it the NPC would stand there in its underwear
+-- Without it the NPC would stand there in its underwear: the last thing to be torn up
 local function coversLegs(item)
     local where = tostring(item:getBodyLocation()):lower()
     for _, part in ipairs({ "pants", "legs", "skirt", "dress", "shorts", "boilersuit" }) do
@@ -63,12 +63,12 @@ local function coversLegs(item)
 end
 
 -- What a player can tear up with bare hands, too; everything else wants scissors
-local function clothes(body)
+local function clothes(body, last)
     local best, bestCost
     each(body:getInventory():getItems(), function(item)
         if not instanceof(item, "Clothing") or not item:hasTag(ItemTag.RIP_CLOTHING_COTTON) or item:isFavorite() then return end
         local worn = body:isEquippedClothing(item)
-        if worn and coversLegs(item) then return end
+        if worn and not last and coversLegs(item) then return end
         local cost = item:getNbrOfCoveredParts() + (worn and 100 or 0)
         if not best or cost < bestCost then best, bestCost = item, cost end
     end)
@@ -161,6 +161,8 @@ local function plan(npc, urgent)
         local item = clothes(body)
         if item then return { kind = "tear", item = item } end
         if dirty then return { kind = "bandage", part = part, item = dirty } end
+        item = clothes(body, true)
+        if item then return { kind = "tear", item = item } end
         if not npc.noBandage then
             npc.noBandage = true
             K.log("bleeding, and nothing left to bandage with", npc)
@@ -195,7 +197,7 @@ function M.urgent(body)
     local _, bleeding = wounds(body)
     if not bleeding then return false end
     local clean, dirty = bandages(body)
-    return clean ~= nil or dirty ~= nil or clothes(body) ~= nil
+    return clean ~= nil or dirty ~= nil or clothes(body, true) ~= nil
 end
 
 function M.equip(body)
