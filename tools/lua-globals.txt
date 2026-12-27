@@ -37,6 +37,8 @@ getTextManager
 isKeyDown
 keyBinding
 addXp
+setGameSpeed
+ISHotbarAttachDefinition
 xpUpdate
 ISInventoryTransferAction
 ItemPicker

@@ -1,0 +1,375 @@
+-- What it carries, and where. When the hands are free an NPC puts its things in order, one after the other, as a player
+-- does with the inventory open:
+--   the best weapon in hand, a bag on the back, a belt round the waist;
+--   without a bag it knots one from a sheet (the game's recipe MakeSheetSlingBag), if it has a bandage at all;
+--   without bandages it tears up sheets and cotton clothes;
+--   the spare weapon goes where a player's hotbar has it: on the belt or on the back;
+--   food, drink and the rest go into the bag. Bandages stay at hand: Mend looks for them in the pockets only.
+-- In a fight it draws the spare weapon when the one in its hands breaks.
+-- The game's actions for belts turn to the hotbar of the player at the screen; these do the same without it.
+
+require "KinWastes/Journal"
+require "KinWastes/Mend"
+require "TimedActions/ISBaseTimedAction"
+require "TimedActions/ISInventoryTransferAction"
+require "Hotbar/ISHotbarAttachDefinition"
+
+local K = KinWastes
+local G = {
+    HANDS_TIME = 50,        -- taking a weapon in hand, putting on a bag or a belt
+    DRAW_TIME = 25,         -- drawing a weapon in a fight
+    SLING_TIME = 50,        -- as the recipe MakeSheetSlingBag
+    ATTACH_TIME = 30,       -- as ISAttachItemHotbar
+    LOOK_MS = 2000,         -- with everything in order: look again after this long
+    TRIES = 3,              -- with one thing ...
+    PAUSE_MS = 60000,       -- ... then it is left alone this long
+}
+G.SLINGS = { ["Base.Sheet"] = "Base.Bag_SheetSlingBag" }
+K.Gear = G
+
+local function each(list, f)
+    for i = 0, list:size() - 1 do f(list:get(i)) end
+end
+
+function G.bag(body)
+    local bag = body:getClothingItem_Back()
+    return bag and instanceof(bag, "InventoryContainer") and bag or nil
+end
+
+----- the places for weapons -----
+
+-- What the clothes offer, as ISHotbar:refresh has it; swap: where things hang on the back when there is a bag, too
+local function places(body)
+    local out, have, swap = {}, {}, {}
+    local function add(kind)
+        if have[kind] then return end
+        for _, def in ipairs(ISHotbarAttachDefinition) do
+            if def.type == kind then
+                have[kind] = true
+                table.insert(out, def)
+                return
+            end
+        end
+    end
+    add("Back")
+    local worn = body:getWornItems()
+    for i = 0, worn:size() - 1 do
+        local item = worn:getItemByIndex(i)
+        if item and item:getAttachmentsProvided() then each(item:getAttachmentsProvided(), add) end
+        if item and item:getAttachmentReplacement() then
+            for _, def in ipairs(ISHotbarAttachDefinition.replacements) do
+                if def.type == item:getAttachmentReplacement() then
+                    for kind, model in pairs(def.replacement) do swap[kind] = model end
+                end
+            end
+        end
+    end
+    return out, have, swap
+end
+
+-- Where this weapon can hang: the place, the spot on the body, the number of the place; or nil
+function G.placeFor(body, item)
+    local kind = item:getAttachmentType()
+    if not kind then return nil end
+    local taken = {}
+    each(body:getInventory():getItems(), function(other)
+        if other ~= item and body:isAttachedItem(other) then taken[tostring(other:getAttachedSlotType())] = true end
+    end)
+    local list, _, swap = places(body)
+    for index, def in ipairs(list) do
+        local spot = def.attachments[kind]
+        if spot and def.type == "Back" and swap[kind] then spot = swap[kind] end
+        if spot and spot ~= "null" and not taken[def.type] then return def, spot, index end
+    end
+    return nil
+end
+
+-- Clothes that offer places it does not have yet: belts, holsters
+function G.isBelt(body, item)
+    if not instanceof(item, "Clothing") or not item:getAttachmentsProvided() then return false end
+    local _, have = places(body)
+    local new = false
+    each(item:getAttachmentsProvided(), function(kind) if not have[kind] then new = true end end)
+    return new
+end
+
+function G.takeOff(body, item)
+    body:removeAttachedItem(item)
+    item:setAttachedSlot(-1)
+    item:setAttachedSlotType(nil)
+    item:setAttachedToModel(nil)
+end
+
+----- the hands -----
+
+local function action(name)
+    local a = ISBaseTimedAction:derive(name)
+    function a:isValid() return self.character:getInventory():contains(self.item) end
+    function a:complete() return true end
+    function a:quiet()
+        if self.sound then self.character:getEmitter():stopSound(self.sound) end
+        self.sound = nil
+    end
+    function a:stop()
+        self:quiet()
+        ISBaseTimedAction.stop(self)
+    end
+    return a
+end
+
+local function newAction(class, body, item, time)
+    local o = ISBaseTimedAction.new(class, body)
+    o.item, o.maxTime = item, time
+    o.stopOnWalk, o.stopOnRun, o.stopOnAim = true, true, true
+    return o
+end
+
+-- The game's own action, but it would turn the pages of the player's loot window
+local Take = ISInventoryTransferAction:derive("KinWastesTake")
+G.Take = Take
+
+function Take:waitToStart()
+    if not self.place or not self.place:getParent() then return false end
+    self.character:faceThisObject(self.place:getParent())
+    return self.character:shouldBeTurning()
+end
+
+function Take:startActionAnim()
+    ISInventoryTransferAction.startActionAnim(self)
+    self.selectedContainer = nil
+end
+
+function Take:new(character, item, from, to)
+    local o = ISInventoryTransferAction.new(self, character, item, from, to)
+    local mine, his = from:isInCharacterInventory(character), to:isInCharacterInventory(character)
+    -- What there is to turn to: nothing when it goes from the pocket into the bag
+    if not (mine and his) then o.place = mine and to or from end
+    return o
+end
+
+-- A weapon into the hands, a bag onto the back, a belt round the waist: ISEquipWeaponAction and ISWearClothing without
+-- the player's windows
+local Don = action("KinWastesDon")
+
+function Don:start()
+    self:setActionAnim(self.place and "WearClothing" or "EquipItem")
+    if self.place then self:setAnimVariable("WearClothingLocation", "") end
+    self.character:reportEvent(self.place and "EventWearClothing" or "EventAttachItem")
+end
+
+function Don:perform()
+    local body, item = self.character, self.item
+    if self.place then
+        body:setWornItem(self.place, item)
+    else
+        if body:isAttachedItem(item) then G.takeOff(body, item) end
+        body:setPrimaryHandItem(nil)
+        body:setSecondaryHandItem(nil)
+        body:setPrimaryHandItem(item)
+        if item:isTwoHandWeapon() then body:setSecondaryHandItem(item) end
+    end
+    if item:getEquipSound() then body:playSound(item:getEquipSound()) end
+    ISBaseTimedAction.perform(self)
+end
+
+function Don:new(body, item, place, time)
+    local o = newAction(self, body, item, time or G.HANDS_TIME)
+    o.place = place
+    return o
+end
+
+-- ISAttachItemHotbar without a hotbar
+local Attach = action("KinWastesAttach")
+
+function Attach:start()
+    self.character:setVariable("AttachItemSpeed", 1.0)
+    self.character:setVariable("AttachAnim", self.def.animset)
+    self:setActionAnim("AttachItem")
+    self:setOverrideHandModels(self.item, nil)
+    self.character:reportEvent("EventAttachItem")
+    if self.item:getAttachSound() then self.character:playSound(self.item:getAttachSound()) end
+end
+
+function Attach:perform()
+    self.character:setAttachedItem(self.spot, self.item)
+    self.item:setAttachedSlot(self.index)
+    self.item:setAttachedSlotType(self.def.type)
+    self.item:setAttachedToModel(self.spot)
+    ISBaseTimedAction.perform(self)
+end
+
+function Attach:new(body, item, def, spot, index)
+    local o = newAction(self, body, item, G.ATTACH_TIME)
+    o.def, o.spot, o.index = def, spot, index
+    return o
+end
+
+-- The recipe MakeSheetSlingBag
+local Sling = action("KinWastesSling")
+
+function Sling:start()
+    self:setActionAnim("Making")
+    self:setOverrideHandModels(nil, nil)
+    self.sound = self.character:playSound("CraftSheetSlingBag")
+end
+
+function Sling:perform()
+    self:quiet()
+    local inventory = self.character:getInventory()
+    inventory:Remove(self.item)
+    inventory:AddItem(G.SLINGS[self.item:getFullType()])
+    ISBaseTimedAction.perform(self)
+end
+
+----- what comes next -----
+
+-- True for something it failed with lately
+local function clumsy(npc, item, now)
+    local c = npc.clumsy and npc.clumsy[item]
+    return c ~= nil and c.n >= G.TRIES and now < c.till
+end
+
+-- { item, action, why, done = is it so now?, told = the line for the journal }
+local function choose(npc, now)
+    local body = npc.body
+    local pockets, hand = body:getInventory(), body:getPrimaryHandItem()
+    local s, loose, best = K.Loot.stock(body), {}, nil
+    each(pockets:getItems(), function(item)
+        if item ~= hand and not body:isEquippedClothing(item) and not clumsy(npc, item, now) then table.insert(loose, item) end
+    end)
+    local function find(test)
+        for _, item in ipairs(loose) do if test(item) then return item end end
+        return nil
+    end
+    local function holds(item) return function() return body:getPrimaryHandItem() == item end end
+    local function wears(item) return function() return body:isEquippedClothing(item) end end
+
+    best = s.weapon and s.weapon ~= hand and find(function(item) return item == s.weapon end)
+    if best then
+        return { item = best, action = Don:new(body, best), done = holds(best), told = "took in hand " .. best:getFullType() }
+    end
+    if not s.bag then
+        local bag = find(function(item)
+            return instanceof(item, "InventoryContainer") and item:canBeEquipped() == ItemBodyLocation.BACK
+        end)
+        if bag then
+            return { item = bag, action = Don:new(body, bag, bag:canBeEquipped()), done = function() return G.bag(body) == bag end,
+                told = "put on " .. bag:getFullType() }
+        end
+        -- Without a single bandage the sheet is worth more torn up
+        local sheet = s.bandage > 0 and find(function(item) return G.SLINGS[item:getFullType()] ~= nil end)
+        if sheet then
+            return { item = sheet, action = newAction(Sling, body, sheet, G.SLING_TIME),
+                done = function() return not pockets:contains(sheet) end,
+                told = "made myself a bag of " .. sheet:getFullType() }
+        end
+    end
+    local belt = find(function(item) return G.isBelt(body, item) end)
+    if belt then
+        return { item = belt, action = Don:new(body, belt, belt:getBodyLocation()), done = wears(belt),
+            told = "put on " .. belt:getFullType() .. ", now I can hang things on it" }
+    end
+    if s.bandage < K.Loot.WANT.bandage then
+        local cloth = find(K.Mend.tearable)
+        if cloth then
+            return { item = cloth, action = K.Mend.Rip:new(body, cloth), done = function() return not pockets:contains(cloth) end,
+                told = "tore up " .. cloth:getFullType() }
+        end
+    end
+    for _, item in ipairs(loose) do
+        if instanceof(item, "HandWeapon") and K.Loot.weaponValue(item) then
+            local def, spot, index = G.placeFor(body, item)
+            if body:isAttachedItem(item) and spot ~= item:getAttachedToModel() then G.takeOff(body, item) end
+            if def and not body:isAttachedItem(item) then
+                return { item = item, action = Attach:new(body, item, def, spot, index),
+                    done = function() return body:isAttachedItem(item) end,
+                    told = "hung " .. item:getFullType() .. " on: " .. def.name }
+            end
+        end
+    end
+    if s.bag then
+        local inside = s.bag:getInventory()
+        local thing = find(function(item)
+            return not instanceof(item, "HandWeapon") and not instanceof(item, "InventoryContainer") and not body:isAttachedItem(item)
+                and not (item:isCanBandage() and item:getBandagePower() > 0) and inside:hasRoomFor(body, item)
+        end)
+        if thing then
+            return { item = thing, action = Take:new(body, thing, pockets, inside), done = function() return inside:contains(thing) end,
+                told = "into the bag: " .. thing:getFullType() }
+        end
+    end
+    return nil
+end
+
+-- One step of putting things in order; the hands must be free. True while that goes on; false: all is in order.
+function G.step(npc, now, act)
+    local g = npc.gear
+    if g then
+        if npc.action == g.action and act.busy(npc) then return true end
+        npc.gear, npc.action = nil, nil
+        if g.done() then
+            K.log(g.told, npc)
+        else
+            npc.clumsy = npc.clumsy or {}
+            local c = npc.clumsy[g.item]
+            if not c or now >= c.till then c = { n = 0 } end
+            c.n, c.till = c.n + 1, now + G.PAUSE_MS
+            npc.clumsy[g.item] = c
+            if c.n == G.TRIES then
+                K.log(string.format("PROBLEM %d times in vain: %s", c.n, g.told), npc)
+            end
+        end
+    end
+    g = choose(npc, now)
+    if not g then return false end
+    act.start(npc, g.action)
+    npc.gear = g
+    return true
+end
+
+-- With nothing else to do
+function G.think(npc, now, act)
+    if not npc.gear and npc.gearAt and now < npc.gearAt then return false end
+    act.setAim(npc, false, now)
+    if act.settling(npc, now) then
+        act.halt(npc)
+        return true
+    end
+    if G.step(npc, now, act) then
+        act.setState(npc, "sorting my things", "nothing more urgent")
+        return true
+    end
+    npc.gearAt = now + G.LOOK_MS
+    return false
+end
+
+-- In a fight: the weapon broke, and there is another one. True while drawing it.
+function G.arm(npc, now, act)
+    local body = npc.body
+    if npc.arming and npc.action == npc.arming and act.busy(npc) then return true end
+    if npc.arming then
+        npc.arming, npc.action = nil, nil
+        K.note(npc, "in my hands now: " .. (body:getPrimaryHandItem() and body:getPrimaryHandItem():getFullType() or "nothing"))
+    end
+    local hand = body:getPrimaryHandItem()
+    if hand and instanceof(hand, "HandWeapon") and not hand:isBroken() then return false end
+    if npc.armAt and now < npc.armAt then return false end
+    npc.armAt = now + G.LOOK_MS
+    local s = K.Loot.stock(body)
+    if not s.weapon or not body:getInventory():contains(s.weapon) then return false end
+    K.log("my weapon is gone, drawing " .. s.weapon:getFullType()
+        .. (body:isAttachedItem(s.weapon) and " from: " .. tostring(s.weapon:getAttachedSlotType()) or " from the pocket"), npc)
+    act.setAim(npc, false, now)
+    act.start(npc, Don:new(body, s.weapon, nil, G.DRAW_TIME))
+    npc.arming = npc.action
+    return true
+end
+
+-- For the debug window: what hangs where
+function G.describe(body)
+    local out = {}
+    each(body:getInventory():getItems(), function(item)
+        if body:isAttachedItem(item) then table.insert(out, item:getType()) end
+    end)
+    return #out > 0 and "at hand " .. table.concat(out, ", ") or "nothing at hand"
+end

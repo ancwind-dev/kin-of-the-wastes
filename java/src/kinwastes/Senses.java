@@ -39,8 +39,11 @@ final class Senses {
     private static final double LOW_FENCE = 3;
     private static final double TALL_FENCE = 9;
     private static final double DOOR = 1.5;
-    private static final double OPEN_WINDOW = 5;
-    private static final double SHUT_WINDOW = 10;
+    /** Two or three seconds: in 0.0.14 it was thought to take twice as long, and a body died next to a free window. */
+    private static final double OPEN_WINDOW = 3;
+    private static final double SHUT_WINDOW = 6;
+    /** With no better way: one that leaves the zombies this part of the usual lead. */
+    private static final double NARROW = 0.5;
     /** ... and a zombie, which has to beat most things down. */
     private static final double ZOMBIE_OVER = 3;
     private static final double ZOMBIE_THROUGH = 10;
@@ -154,6 +157,29 @@ final class Senses {
         for (IsoZombie z : cell.getZombieList()) {
             if (z.getTarget() == body && distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z)
                 && (inSight ? reachable(cell, body, z) || entering(z, body) : barrier(cell, body, z) != Fences.TALL)) count++;
+        }
+        return count;
+    }
+
+    /** All on their feet within the radius, whatever they want, but for those behind a tall fence. */
+    static int around(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z) && barrier(cell, body, z) != Fences.TALL) count++;
+        }
+        return count;
+    }
+
+    /** Those within the radius of a place that the body can see from where it is. */
+    static int crowd(IsoPlayer body, double x, double y, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (Math.hypot(z.getX() - x, z.getY() - y) <= radius && isEnemy(z, body) && !isDown(z)
+                && distSq(z, body) <= SIGHT_TILES * SIGHT_TILES && sees(cell, body, z)) count++;
         }
         return count;
     }
@@ -299,7 +325,14 @@ final class Senses {
         long began = System.nanoTime();
         Ground ground = new Ground(cell, n, body, leash, goalX, goalY, start.getZ());
         Map<Long, Double> theirs = Escape.zombies(ground, enemies);
-        Escape.Way best = Escape.find(ground, theirs, start.getX(), start.getY());
+        Escape.Way best = Escape.find(ground, theirs, start.getX(), start.getY(), 1);
+        if (best == null && Escape.gap(theirs, start.getX(), start.getY()) < MAP_GAP) {
+            best = Escape.find(ground, theirs, start.getX(), start.getY(), NARROW);
+            if (best != null && !n.narrow) {
+                n.narrow = true;
+                n.note("no good way out, but better a narrow one than none");
+            }
+        }
         double ms = (System.nanoTime() - began) / 1e6;
         if (ms > 15) n.note(String.format(Locale.ROOT, "looking for a way out took %.0f ms, %d zombies", ms, enemies.size()));
         if (best == null) {

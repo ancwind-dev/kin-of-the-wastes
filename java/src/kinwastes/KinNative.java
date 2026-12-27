@@ -11,7 +11,7 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 9;
+    public static final int API_VERSION = 10;
 
     private KinNative() {}
 
@@ -126,6 +126,16 @@ public final class KinNative {
     /** How many zombies on their feet stand together with this one, itself included. */
     public static double company(IsoPlayer body, IsoZombie zombie, double radius) {
         return Senses.company(body, zombie, radius);
+    }
+
+    /** How many zombies on their feet are this close, whomever they want, but for those behind a tall fence. */
+    public static double around(IsoPlayer body, double radius) {
+        return Senses.around(body, radius);
+    }
+
+    /** How many zombies the body can see around a place. */
+    public static double crowd(IsoPlayer body, double x, double y, double radius) {
+        return Senses.crowd(body, x, y, radius);
     }
 
     /** The nearest zombie that is after the body, walls or not, or null. */

@@ -1,5 +1,6 @@
 local K, Npc = KinWastes, KinWastes.Npc
 fire("OnGameStart")
+Npc.BELT = 0     -- belts come later
 -- Everybody goes looking for things; at first they shall not
 local spawnFree = Npc.spawn
 function Npc.spawn(where)
@@ -101,11 +102,13 @@ tick(150)
 
 gameSpeed = 3
 Npc.go(npc, square(18, 12, 0))
-tick(50)
-assert(npc.order.kind == "go" and npc.fails == 0, "waits out fast forward")
-gameSpeed = 1
 tick(100)
-assert(npc.order.kind == "hold", "and then arrives")
+assert(npc.order.kind == "hold" and math.abs(npc.body.x - 18.5) < 1 and gameSpeed == 3, "walks on while time flies")
+zombie = newZombie(npc.body.x + 3, npc.body.y)
+tick(5)
+assert(gameSpeed == 1, "somebody comes: time slows down")
+zombie = nil
+tick(50)
 
 -- a zombie that never gets hurt, one that cannot be reached
 zombie = newZombie(npc.body.x + 1, npc.body.y)
@@ -580,6 +583,99 @@ tick(300)
 assert(zombie == nil and not npc.fighting, "until it is over")
 story = files[K.Journal.file]
 for _, part in ipairs({ "somebody wants to get at me", "4 of them around me", "out of the window to", "window: I am through" }) do
+    assert(story:find(part, 1, true), "the journal tells about: " .. part)
+end
+
+-- on the other side of the wall it has not arrived, however near that is
+K.npcs, live = {}, {}
+player.x, player.y = 58, 62
+square(56, 60, 0).room = { getName = function() return "shed" end }
+npc = Npc.spawn(square(55, 60, 0))
+npc.body.x = 55.9
+blocked = true
+Npc.go(npc, square(56, 60, 0))
+tick(50)
+assert(npc.order.kind == "hold" and npc.body.said == 1, "near the goal, but not in the room")
+blocked = false
+
+-- glass without a sash is not pulled at
+K.npcs, live = {}, {}
+newHouse("D", 60, 80, { "shop" })
+player.x, player.y = 58, 80
+local glass = newWindow(square(60, 82, 0))
+glass.pane, wall, letGos = true, nil, 0
+npc = Npc.spawn(square(56, 82, 0))
+npc.order = { kind = "go", x = 62, y = 82, z = 0 }
+assert(K.Windows.begin(npc), "a window to go through")
+npc.entry.near = square(59, 82, 0)
+npc.body.x = 59.5
+tick(60)
+assert(glass.smashed and not glass.open and npc.body.x > 60, "through the glass")
+story = files[K.Journal.file]
+assert(story:find("only glass, nothing to open", 1, true), "and says so")
+
+-- the floor, a bag of a sheet, the belt, things into the bag
+K.npcs, live = {}, {}
+newHouse("E", 60, 100, { "bedroom" })
+player.x, player.y = 58, 102
+local knife = newWeapon("HuntingKnife", 0.5)
+knife.hangs = "Knife"
+local belt, linen2 = newBelt(), newItem("Sheet", "InventoryItem", nil, "sheet")
+local bread, stone = drop(square(61, 101, 0), newFood("Bread", 0.3)), drop(square(61, 102, 0), newThing("Stone", "InventoryItem", {}))
+drop(square(63, 103, 0), linen2)
+local chest = newContainer(square(64, 101, 0), "wardrobe", { belt, knife })
+npc = Npc.spawn(square(62, 102, 0))
+local club = newWeapon("BaseballBat", 1)
+npc.body.inventory:put(club)
+npc.body.hand = club
+npc.body.inventory:put(newItem("RippedSheets", nil, 2))
+tick(500)
+pockets = npc.body.inventory
+assert(#square(61, 101, 0).floor == 0 and #square(61, 102, 0).floor == 1, "picks up what it wants, leaves the rest")
+assert(npc.body.back and npc.body.back.kind == "Bag_SheetSlingBag" and not pockets:contains(linen2), "knots a bag of a sheet")
+assert(npc.body.back:getInventory():count("Bread") == 1 and pockets:count("Bread") == 0, "the bread goes into the bag")
+assert(npc.body.clothing[belt] and npc.body.hung[knife] == "Belt Left Upside" and npc.body.hand == club, "the knife hangs on the belt")
+-- the club breaks in a fight
+club.isBroken = function() return true end
+zombie = newZombie(npc.body.x + 2, npc.body.y)
+tick(25)
+assert(npc.body.hand == knife and not npc.body.hung[knife], "draws the knife: " .. npc.state)
+tick(300)
+assert(zombie == nil, "and fights on")
+
+-- the cellar; and a house with a throng before it is let be
+K.npcs, live = {}, {}
+newHouse("F", 80, 120, { "hall", "cellar" })
+player.x, player.y = 82, 122
+local below = square(87, 122, 0):getRoom():getRoomDef()
+below.getZ = function() return -1 end
+npc = Npc.spawn(square(82, 122, 0))
+throng = function() return 3 end
+tick(5)
+assert(npc.order.kind == "hold", "not among them")
+throng, npc.lootAt = nil, nil
+tick(5)
+assert(npc.order.own and npc.order.x == 87, "down into the cellar")
+-- two that are still after it are no reason to run on: it lets them come
+K.npcs, live = {}, {}
+npc = Npc.spawn(square(38, 160, 0))
+npc.noLoot = true
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+player.x, player.y = 38, 158
+tick(3)
+crowd, zombie = 5, newZombie(npc.body.x - 5, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0.03
+tick(10)
+assert(npc.state == "fleeing", "runs from five: " .. npc.state)
+crowd = 1
+for _ = 1, 300 do if npc.state == "fleeing" then tick(1) end end
+assert(math.abs(npc.body.x - zombie.x) < 18, "does not run on from one: " .. npc.body.x - zombie.x)
+tick(600)
+assert(zombie == nil, "but turns and kills it")
+story = files[K.Journal.file]
+for _, part in ipairs({ "picked up Base.Bread from the floor", "made myself a bag of Base.Sheet", "put on Base.Belt2", "hung Base.HuntingKnife on: Belt Left",
+    "into the bag: Base.Bread", "a spare one, ", "my weapon is gone, drawing Base.HuntingKnife", "in the cellar", "but where zombies stand about",
+    "let them come, one by one", "time goes at its normal pace" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

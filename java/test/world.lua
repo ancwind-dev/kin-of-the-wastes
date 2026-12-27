@@ -11,6 +11,7 @@ function isClient() return false end
 function isServer() return false end
 function getTimestampMs() return now end
 function getGameSpeed() return gameSpeed end
+function setGameSpeed(s) gameSpeed = s end
 function getDebug() return true end
 function getText(k) return k end
 function ZombRand(a, b) return b and a or 0 end
@@ -23,6 +24,13 @@ function square(x, y, z)
     squares[key] = squares[key] or { getX = function() return x end, getY = function() return y end, getZ = function() return z end,
         getWindow = function(s) return s.window end, getWindowTo = function(s, o) return s.window or o.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room and s.room.building or s.room end,
         getObjects = function(s) return list(s.things or {}) end, getDeadBodys = function(s) return list(s.corpses or {}) end,
+        getWorldObjects = function(s)
+            s.floor = s.floor or {}
+            local l = list(s.floor)
+            l.contains = function(_, o) for _, i in ipairs(s.floor) do if i == o then return true end end return false end
+            return l
+        end,
+        transmitRemoveItemFromSquare = function(s, o) for i = #s.floor, 1, -1 do if s.floor[i] == o then table.remove(s.floor, i) end end end,
         canReachTo = function(s, o) return (s.room == nil) == (o.room == nil) end,
         isFree = function(s) return not s.taken end, isOutside = function(s) return s.room == nil end }
     return squares[key]
@@ -37,7 +45,8 @@ function getModStorage()
     return { writer = function(_, name) files[name] = "" return out(name) end, appender = function(_, name) return out(name) end,
         reader = function(_, name) return files[name] and { readLine = function() return files[name] end, close = function() end } end }
 end
-function getGameTime() return { getHour = function() return 12 end, getMinutes = function() return 5 end } end
+function getGameTime() return { getHour = function() return 12 end, getMinutes = function() return 5 end,
+    getTrueMultiplier = function() return ({ 1, 5, 20, 40 })[gameSpeed] end } end
 function getCore() return { getVersion = function() return "test" end, isKey = function(_, name, key) return key == 37 end } end
 function getActivatedMods() return { size = function() return 1 end, get = function() return "KinOfTheWastes" end } end
 function getTextManager() return { getFontHeight = function() return 14 end, MeasureStringX = function(_, _, t) return #t * 7 end } end
@@ -94,12 +103,32 @@ function newItem(kind, class, power, fabric, covered)
         canBeEquipped = function() return nil end, getEquipSound = function() return nil end,
         isInfected = function() return false end, isAlcoholic = function() return false end, isFavorite = function() return false end,
         hasTag = function(_, tag) return fabric == tag end, getNbrOfCoveredParts = function() return covered end,
-        getHolesNumber = function() return 0 end, getPatchesNumber = function() return 0 end, getDirtiness = function() return 0 end,
+        getAttachmentsProvided = function(s) return s.gives end, getAttachmentReplacement = function() return nil end,
+        getAttachmentType = function(s) return s.hangs end, getAttachSound = function() return nil end,
+        setAttachedSlot = function() end, setAttachedSlotType = function(s, v) s.slotType = v end, getAttachedSlotType = function(s) return s.slotType end,
+        setAttachedToModel = function(s, v) s.spot = v end, getAttachedToModel = function(s) return s.spot end,
+        setWorldItem = function() end, getHolesNumber = function() return 0 end, getPatchesNumber = function() return 0 end, getDirtiness = function() return 0 end,
         getBloodLevel = function() return 0 end, getBodyLocation = function() return kind == "Trousers_DefaultTEXTURE_TINT" and "base:pants_skinny" or "loc" end }
 end
 KINDS = { RippedSheets = { nil, 2 }, RippedSheetsDirty = { nil, 0.5 }, Tshirt_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 5 },
     Trousers_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 6 }, Socks_Ankle = { "Clothing", nil, "socks", 2 },
-    Shoes_TrainerTINT = { "Clothing", nil, "Leather", 2 } }
+    Shoes_TrainerTINT = { "Clothing", nil, "Leather", 2 },
+    Belt2 = { "Clothing", nil, "belt", 0 } }
+ISHotbarAttachDefinition = { replacements = {},
+    { type = "Back", name = "Back", animset = "back", attachments = { BigWeapon = "Big Weapon On Back" } },
+    { type = "SmallBeltLeft", name = "Belt Left", animset = "belt left", attachments = { Knife = "Belt Left Upside", Hammer = "Belt Left" } } }
+function newBelt()
+    local b = newItem("Belt2", "Clothing", nil, "belt")
+    b.gives = list({ "SmallBeltLeft" })
+    return b
+end
+function drop(at, item)
+    at.floor = at.floor or {}
+    local o = { class = "IsoWorldInventoryObject", getItem = function() return item end, getSquare = function(s) return s.at end,
+        setSquare = function(s, v) s.at = v end, removeFromWorld = function() end, removeFromSquare = function() end, at = at }
+    table.insert(at.floor, o)
+    return o
+end
 -- Things to find. The bridge to Java is strict about methods a class does not have, so is this.
 function newThing(kind, class, more)
     local o = newItem(kind, class)
@@ -156,7 +185,7 @@ ItemBodyLocation = { BACK = "back" }
 -- A house of several rooms in a row, five by five each
 function newHouse(id, x, y, names)
     local house, rooms = {}, {}
-    house.getDef = function() return { getIDString = function() return id end, getRooms = function() return list(rooms) end } end
+    house.getDef = function() return { isBasement = function() return house.deep == true end, getIDString = function() return id end, getRooms = function() return list(rooms) end } end
     for i, name in ipairs(names) do
         local room, def, all, left = { building = house }, {}, {}, x + (i - 1) * 5
         for sx = left, left + 4 do for sy = y, y + 4 do
@@ -174,8 +203,10 @@ function newInventory()
     return { getItems = function() return list(t) end, put = function(_, item) table.insert(t, item) end,
         hasRoomFor = function(s) return not s.full end, isInCharacterInventory = function(s) return s.mine == true or s.bag == true end,
         AddItem = function(_, n)
-            local kind = n:gsub("^Base%.", "")
+            local kind = type(n) == "string" and n:gsub("^Base%.", "") or nil
             if kind == "BaseballBat" then return bat end
+            if kind == "Bag_SheetSlingBag" then table.insert(t, newBag(kind)) return t[#t] end
+            if type(n) ~= "string" then table.insert(t, n) return n end
             local d = assert(KINDS[kind], n)
             table.insert(t, newItem(kind, d[1], d[2], d[3], d[4]))
             return t[#t]
@@ -243,7 +274,7 @@ function newWindow(near)
         IsOpen = function(s) return s.open == true end, isSmashed = function(s) return s.smashed == true end,
         isGlassRemoved = function(s) return s.cleared == true end, isInvincible = function() return false end,
         isBarricaded = function(s) return s.barricaded == true end, isLocked = function(s) return s.locked == true end,
-        isPermaLocked = function() return false end, getObjectIndex = function() return 1 end,
+        isPermaLocked = function(s) return s.pane == true end, canOpen = function(s) return not s.pane and not s.smashed end, getObjectIndex = function() return 1 end,
         canClimbThrough = function() return true end, ToggleWindow = function(s) s.open = true end }
     near.window = w
     return w
@@ -253,7 +284,7 @@ player = { x = 10, y = 10, getZ = function() return 0 end,
 function getSpecificPlayer() return player end
 function getPlayer() return player end
 function addZombiesInOutfit() end
-bat = { class = "HandWeapon", getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
+bat = { class = "HandWeapon", isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
 worn = 0
 function newBody(x, y, z)
     return { class = "IsoPlayer", x = x + 0.5, y = y + 0.5, z = z, said = 0,
@@ -267,7 +298,14 @@ function newBody(x, y, z)
         Say = function(s) s.said = s.said + 1 end,
         inventory = newInventory(), getInventory = function(s) s.inventory.mine = true return s.inventory end,
         shouldBeTurning = function() return false end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
-        getMaxWeight = function() return 12 end, getInventoryWeight = function(s) return s.load or 5 end,
+        getMaxWeight = function() return 12 end, getVehicle = function() return nil end,
+        hung = {}, setAttachedItem = function(s, spot, item) s.hung[item] = spot end, removeAttachedItem = function(s, item) s.hung[item] = nil end,
+        isAttachedItem = function(s, item) return s.hung[item] ~= nil end,
+        getWornItems = function(s)
+            local worn = {}
+            for item in pairs(s.clothing) do table.insert(worn, item) end
+            return { size = function() return #worn end, getItemByIndex = function(_, i) return worn[i + 1] end }
+        end, getInventoryWeight = function(s) return s.load or 5 end,
         clothing = {}, setWornItem = function(s, place, item)
             worn = worn + 1 s.clothing[item] = true
             if place == "back" then s.back = item end
@@ -293,7 +331,7 @@ end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
 KinNative = {
-    apiVersion = function() return 9 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 10 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
@@ -311,6 +349,12 @@ KinNative = {
         if not zombie or zombie.down or not zombie.after or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
+    around = function(b, r)
+        if sieger and math.abs(sieger.x - b.x) <= r then return crowd or 1 end
+        if not zombie or zombie.down or barred or math.abs(zombie.x - b.x) > r then return 0 end
+        return crowd or 1
+    end,
+    crowd = function(b, x, y, r) return throng and throng(x, y) or 0 end,
     hunter = function(b, r)
         local z = zombie and zombie.after == b and zombie or sieger
         return z and math.abs(z.x - b.x) <= r and z or nil
@@ -381,7 +425,9 @@ function newZombie(x, y)
         getCurrentActionContextStateName = function(s) return s.state or "idle" end, getX = function(s) return s.x end, getY = function(s) return s.y end,
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end }
 end
-ISWalkToTimedAction = { new = function(_, c, l) return { character = c, location = l } end }
+ISWalkToTimedAction = ISBaseTimedAction:derive()
+function ISWalkToTimedAction:isValid() return gameSpeed <= 2 end
+function ISWalkToTimedAction:new(c, l) local o = ISBaseTimedAction.new(self, c) o.location = l return o end
 current = {}
 ISTimedActionQueue = { queues = {}, clear = function(c) current[c] = nil end,
     add = function(a) assert(current[a.character] == nil, "two walks at once") current[a.character] = a end,
@@ -411,6 +457,7 @@ function tick(n)
                 end
                 a.ticks = (a.ticks or 1) - 1
                 if a.ticks <= 0 then current[b] = nil a:perform() end
+            elseif not a:isValid() then current[b] = nil
             else
             if (slips or 0) > 0 and not b.state then
                 slips, b.state, b.stateTicks, current[b] = slips - 1, "climbwall", 20, nil

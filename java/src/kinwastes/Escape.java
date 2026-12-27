@@ -91,8 +91,11 @@ final class Escape {
         return null;
     }
 
-    /** The way to the best square that can be reached before any zombie gets there, or null. */
-    static Way find(Ground ground, Map<Long, Double> zombies, int x, int y) {
+    /**
+     * The way to the best square that can be reached before any zombie gets there, or null. lead: 1 for a safe way; less
+     * lets the zombies come so much closer.
+     */
+    static Way find(Ground ground, Map<Long, Double> zombies, int x, int y, double lead) {
         double now = gap(zombies, x, y);
         if (now >= FAR) return null;    // none of them can get here
         PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
@@ -113,7 +116,7 @@ final class Escape {
                 for (int dy = -1; dy <= 1; dy++) {
                     if (dx == 0 && dy == 0 || done.contains(key(way.x + dx, way.y + dy))) continue;
                     double cost = way.cost + ground.mine(way.x, way.y, dx, dy);
-                    if (cost > RUN_TILES || gap(zombies, way.x + dx, way.y + dy) < cost / RUN_RATIO + 0.4) continue;
+                    if (cost > RUN_TILES || gap(zombies, way.x + dx, way.y + dy) < (cost / RUN_RATIO + 0.4) * lead) continue;
                     open.add(new Way(way.x + dx, way.y + dy, cost, way));
                 }
             }

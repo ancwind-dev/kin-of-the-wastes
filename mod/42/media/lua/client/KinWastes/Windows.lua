@@ -20,6 +20,7 @@ local W = {
     OTHER_ROOM = 5,         -- one that leads into another room than the goal's costs so many tiles more
     CLOSE_TILES = 5,        -- in flight, with one after it so close: climb over the broken glass
     OPEN_BONUS = 15,        -- an open window is worth this many tiles more
+    PANE = 4,               -- one that cannot be opened, only broken, costs so many tiles more
     MAX_WORK = 5,           -- actions on one window
     MAX_PULLS = 2,          -- times to take hold of it before breaking it
     PULL_MS = 15000,        -- a lock that neither gives nor breaks: tired after this long
@@ -31,6 +32,11 @@ K.Windows = W
 
 local function passable(window)
     return window:IsOpen() or (window:isSmashed() and window:isGlassRemoved())
+end
+
+-- Some have no sash at all: a player sees that and does not pull at them
+local function onlyGlass(window)
+    return window:isPermaLocked() or not (window:IsOpen() or window:canOpen())
 end
 
 local function distance(square, x, y)
@@ -72,7 +78,8 @@ local function consider(npc, window, list)
     if into and into ~= target:getRoom() and (into == goal.from or npc.deadEnds[into]) then return end
     table.insert(list, { window = window, near = near, far = far,
         cost = distance(near, body:getX(), body:getY()) + distance(far, goal.x, goal.y)
-            - (passable(window) and W.OPEN_BONUS or 0) + (into ~= target:getRoom() and W.OTHER_ROOM or 0) })
+            - (passable(window) and W.OPEN_BONUS or 0) + (into ~= target:getRoom() and W.OTHER_ROOM or 0)
+            + (not window:isSmashed() and onlyGlass(window) and W.PANE or 0) })
 end
 
 local function search(npc, cx, cy, radius, list, seen)
@@ -238,8 +245,9 @@ function W.step(npc, now, start, walk)
     if window:isSmashed() then
         K.note(npc, "window: clearing the glass")
         start(npc, ISRemoveBrokenGlass:new(body, window))
-    elseif e.force then
-        K.note(npc, "window: " .. ((window:isLocked() or window:isPermaLocked()) and "locked" or "does not open") .. ", breaking it")
+    elseif e.force or onlyGlass(window) then
+        K.note(npc, "window: " .. (onlyGlass(window) and "only glass, nothing to open" or window:isLocked() and "locked"
+            or e.hurry and "no time to open it" or "does not open") .. ", breaking it")
         e.smashAt = now
         start(npc, ISSmashWindow:new(body, window))
     else

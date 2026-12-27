@@ -8,6 +8,7 @@ require "KinWastes/Journal"
 require "KinWastes/Windows"
 require "KinWastes/Combat"
 require "KinWastes/Mend"
+require "KinWastes/Gear"
 require "KinWastes/Loot"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
@@ -16,6 +17,8 @@ local K = KinWastes
 local Npc = {
     THINK_MS = 100,
     LONGEST_TICK_MS = 250,
+    MOST_TIMES = 10,        -- when time is sped up, so does the clock, up to this: the game's search for a way does not
+    BELT = 50,              -- so many of a hundred wear a belt from the start
     OWN_FLIGHTS = 1,        -- what it set out for by itself it gives up after so many flights
     GUARD_TILES = 8,        -- one after it so close, but not to be got at: keep an eye on it
     NOTICE_MS = 400,        -- how often zombies get a chance to see the NPC
@@ -48,9 +51,18 @@ K.npcs = K.npcs or {}
 local clock, lastTick = 1000, 0
 local function passing()
     local real = getTimestampMs()
-    clock = clock + math.max(0, math.min(Npc.LONGEST_TICK_MS, real - lastTick))
+    local times = math.max(1, math.min(Npc.MOST_TIMES, getGameTime():getTrueMultiplier()))
+    clock = clock + math.max(0, math.min(Npc.LONGEST_TICK_MS, real - lastTick)) * times
     lastTick = real
     return clock
+end
+
+-- The game's own walk ends at once when time is sped up twice or more: a player shall not oversleep a zombie. An NPC
+-- has to live on while the player sleeps, and it brings the time back to normal itself when somebody comes (Combat).
+local Walk = ISWalkToTimedAction:derive("KinWastesWalk")
+
+function Walk:isValid()
+    return not self.character:getVehicle()
 end
 
 local function distance(a, x, y)
@@ -74,6 +86,10 @@ local function equip(body)
     for _, name in ipairs(Npc.CLOTHES) do
         local item = inventory:AddItem(name)
         if item then body:setWornItem(item:getBodyLocation(), item) end
+    end
+    if ZombRand(100) < Npc.BELT then
+        local belt = inventory:AddItem("Base.Belt2")
+        if belt then body:setWornItem(belt:getBodyLocation(), belt) end
     end
     local weapon = inventory:AddItem(Npc.WEAPON)
     if weapon then
@@ -136,7 +152,7 @@ end
 local function walk(npc, square)
     npc.moved, npc.wayKnown, npc.slipped = nil, nil, nil
     npc.walkAt = clock
-    start(npc, ISWalkToTimedAction:new(npc.body, square))
+    start(npc, Walk:new(npc.body, square))
 end
 
 local function setAim(npc, on, now)
@@ -311,7 +327,9 @@ local function calm(npc, now)
         setState(npc, "holding", "nothing to do")
         return
     end
-    if distance(body, order.x + 0.5, order.y + 0.5) < 0.9 and math.floor(body:getZ()) == order.z then
+    local here, goal = body:getCurrentSquare(), getCell():getGridSquare(order.x, order.y, order.z)
+    if distance(body, order.x + 0.5, order.y + 0.5) < 0.9 and math.floor(body:getZ()) == order.z
+            and here and goal and here:getRoom() == goal:getRoom() then    -- not yet there on the other side of the wall
         setOrder(npc, { kind = "hold" })
         K.log("arrived", npc)
         return
@@ -488,8 +506,7 @@ local function onTick()
     if news then K.note(nil, news) end
     if #K.npcs == 0 then return end
     local player = getSpecificPlayer(0)
-    -- Above speed 2 the game cancels walking for everybody: wait it out.
-    if not player or getGameSpeed() == 0 or getGameSpeed() > 2 then return end
+    if not player or getGameSpeed() == 0 then return end
     local now = passing()
     if now >= nextSweep then
         nextSweep = now + 1000

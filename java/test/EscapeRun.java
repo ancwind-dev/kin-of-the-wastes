@@ -26,7 +26,7 @@ public final class EscapeRun {
         }
 
         public double mine(int x, int y, int dx, int dy) {
-            return cost(x, y, dx, dy, 1.5, Escape.NO, 3, 10);
+            return cost(x, y, dx, dy, 1.5, Escape.NO, 3, 6);
         }
 
         public double theirs(int x, int y, int dx, int dy) {
@@ -39,6 +39,10 @@ public final class EscapeRun {
     }
 
     private static Escape.Way run(String... map) {
+        return run(1, map);
+    }
+
+    private static Escape.Way run(double lead, String... map) {
         Drawn d = new Drawn(map);
         List<int[]> zombies = new ArrayList<>();
         int bx = 0;
@@ -52,7 +56,7 @@ public final class EscapeRun {
                 }
             }
         }
-        return Escape.find(d, Escape.zombies(d, zombies), bx, by);
+        return Escape.find(d, Escape.zombies(d, zombies), bx, by, lead);
     }
 
     private static void check(String what, boolean ok, Escape.Way way) {
@@ -83,6 +87,23 @@ public final class EscapeRun {
             "zz+.No.............",
             "zz####.............");
         check("out of a shut window", way != null && way.x() >= 5, way);
+        // Seen in game, 0.0.14: a free window right behind it, one of them five tiles from there outside
+        String[] bedroom = {
+            "#############......",
+            "#z.....#....#......",
+            "#...N..#....#......",
+            "####o########......",
+            "..........z........",
+            "...................",
+            "..................."};
+        way = run(bedroom);
+        if (way == null) way = run(0.5, bedroom);
+        check("out of the window behind it", way != null && way.y() > 2, way);
+        way = run(0.5,
+            "#########",
+            "#zzz.N.z#",
+            "#########");
+        check("no narrow way through them", way == null, way);
         way = run(
             "zz####z............",
             "zz+.Nozz...........",

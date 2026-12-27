@@ -27,6 +27,8 @@ final class Npc {
     IsoGridSquare fenceFrom;
     IsoDirections fenceDir;
     boolean climbed;
+    /** The way out taken now is one that zombies may cut off: said once per flight. */
+    boolean narrow;
     /** Where the flight leads: kept while it is as good as any other, or the body would run to and fro. */
     IsoGridSquare refuge;
     /** When a map of a place without a way out was last written down. */

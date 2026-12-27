@@ -13,6 +13,7 @@
 
 require "KinWastes/Journal"
 require "KinWastes/Mend"
+require "KinWastes/Gear"
 
 local K = KinWastes
 local C = {
@@ -34,8 +35,13 @@ local C = {
     MISSES = 3,             -- swings in a row that met nothing: something is between
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     WEAK = 0.3,             -- less than this left of a blow (tired, aching arms): one fewer is too many
-    AROUND_TILES = 6,       -- those after it this close count behind walls and windows too ...
-    AROUND = 4,             -- ... when there are so many: as many as in plain sight, a window does not hold them long
+    AROUND_TILES = 7,       -- once one is after it or in sight, all this close count, behind walls and windows too ...
+    AROUND = 4,             -- ... when there are so many: a house does not hold them long, and more will come
+    FEW = 2,                -- so many that are still after it are no reason to run on ...
+    LEAD_MS = 3000,         -- ... after so long a run ...
+    LEAD_TILES = 8,         -- ... with nobody on its feet closer than this
+    TURN_TILES = 2,         -- this close to the end of a straight stretch the next one is looked for, without a stop
+    TURN_MS = 300,          -- not more often than this
     LOST_MS = 3000,         -- in a place none of them comes to for so long the flight is over
     LINGER = 1,             -- a fight goes on until they are so much farther than where it begins
     HURT = 45,              -- health below which one is too many
@@ -76,6 +82,11 @@ end
 
 local function begin(npc, now, act)
     act.halt(npc)
+    -- As the game does for a player who is in danger; nobody fights well while a minute passes in a second
+    if getGameSpeed() > 1 then
+        setGameSpeed(1)
+        K.note(npc, "time goes at its normal pace again: I am in danger")
+    end
     npc.fighting = { since = now, hits = KinNative.hits(npc.body), swings = npc.swings, steps = 0, flights = 0,
         missed = 0, touched = KinNative.touched(npc.body), learned = npc.learned or 0 }
     K.note(npc, "zombies are close. " .. KinNative.threats(npc.body, K.Npc.FIGHT_TILES))
@@ -249,15 +260,17 @@ local function runAway(npc, now, act)
         climbing(npc, now)
         return true
     end
-    f.nextRun, f.stood = now + C.RERUN_MS, nil
-    act.walk(npc, square)
+    f.nextRun, f.stood, f.turnAt = now + C.RERUN_MS, nil, now + C.TURN_MS
+    -- Still the same place: do not stop for it
+    if f.goal ~= square or not act.busy(npc) then act.walk(npc, square) end
+    f.goal = square
     KinNative.run(body, true)
     return true
 end
 
 local function stopRunning(npc, act)
     if npc.fighting.exit then npc.fighting.exit, npc.entry = nil, nil end
-    npc.fighting.fleeing, npc.fighting.breaking, npc.fighting.climb = nil, nil, nil
+    npc.fighting.fleeing, npc.fighting.breaking, npc.fighting.climb, npc.fighting.goal = nil, nil, nil, nil
     KinNative.safe(npc.body)
     KinNative.run(npc.body, false)
     act.halt(npc)
@@ -307,7 +320,7 @@ local function flee(npc, now, act, why)
         end
         stopStep(npc)
         f.fleeing, f.nextRun = now, now
-        f.runX, f.movedAt = nil, now
+        f.runX, f.movedAt, f.stood, f.goal = nil, now, nil, nil
         f.flights = f.flights + 1
         npc.flights = (npc.flights or 0) + 1
         K.Loot.fear(npc, now)
@@ -331,16 +344,30 @@ local function flee(npc, now, act, why)
         stopRunning(npc, act)
         return false
     end
-    if now >= f.nextRun or (not act.busy(npc) and now >= (f.standUntil or 0)) then
+    if spent > C.LEAD_MS and KinNative.standing(body, C.LEAD_TILES) == 0 then
+        local left, health = KinNative.hunters(body, C.LOST_TILES, false), body:getBodyDamage():getOverallBodyHealth()
+        if left <= C.FEW and health >= C.WORN and KinNative.around(body, C.LEAD_TILES) == 0 then
+            K.note(npc, string.format("ran for %.1f s, only %d still after me: let them come, one by one", spent / 1000, left))
+            stopRunning(npc, act)
+            return false
+        end
+    end
+    -- In a place far from all of them it stays until somebody comes closer, and does not run on after every breath
+    if f.stood and KinNative.standing(body, C.SAFE_TILES) == 0 and KinNative.around(body, C.LEAD_TILES) == 0 then
+        if now - f.stood > C.LOST_MS and KinNative.hunters(body, C.HUNT_TILES, true) == 0 then
+            K.note(npc, "nobody comes into sight, enough of running")
+            stopRunning(npc, act)
+            return false
+        end
+        return true
+    end
+    local turn = f.goal and act.busy(npc) and now >= (f.turnAt or 0)
+        and math.abs(body:getX() - f.goal:getX() - 0.5) + math.abs(body:getY() - f.goal:getY() - 0.5) < C.TURN_TILES
+    if turn or now >= f.nextRun or (not act.busy(npc) and now >= (f.standUntil or 0)) then
         if not runAway(npc, now, act) then
             -- Far from all of them already: stand and watch, ready to run on
             if KinNative.standing(body, C.READY_TILES * 2) == 0 then
                 act.halt(npc)
-                if f.stood and now - f.stood > C.LOST_MS and KinNative.hunters(body, C.HUNT_TILES, true) == 0 then
-                    K.note(npc, "nobody comes into sight, enough of running")
-                    stopRunning(npc, act)
-                    return false
-                end
                 if not f.stood then
                     f.stood = now
                     K.note(npc, "no better place than this: standing and watching. " .. KinNative.threats(body, C.HUNT_TILES))
@@ -409,7 +436,7 @@ function C.think(npc, now, act)
     local health = body:getBodyDamage():getOverallBodyHealth()
     local standing = math.max(KinNative.standing(body, Npc.FIGHT_TILES), KinNative.hunters(body, C.HUNT_TILES, true))
     local bleeding = health < C.WORN and K.Mend.urgent(body)
-    local around = KinNative.hunters(body, C.AROUND_TILES, false)
+    local around = (standing > 0 or KinNative.hunters(body, C.HUNT_TILES, false) > 0) and KinNative.around(body, C.AROUND_TILES) or 0
     local why = npc.fight and danger(health, standing, bleeding, around, KinNative.force(body)) or nil
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
@@ -445,6 +472,11 @@ function C.think(npc, now, act)
     if not zombie then
         C.finish(npc, "nobody close", now, act)
         return false
+    end
+
+    if K.Gear.arm(npc, now, act) then
+        act.setState(npc, "drawing a weapon", "my hands are empty")
+        return true
     end
 
     if now - f.since > C.FRUITLESS_MS and not f.told and KinNative.hits(body) == f.hits and f.flights == 0 then

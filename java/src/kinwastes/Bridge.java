@@ -440,6 +440,7 @@ public final class Bridge {
         Fences.settle(n, body);
         n.refuge = null;
         n.fence = 0;
+        n.narrow = false;
         n.badFences.clear();
     }
 
