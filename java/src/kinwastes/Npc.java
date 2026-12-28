@@ -62,8 +62,13 @@ final class Npc {
     /** Zombies whose target is this body; found by Senses.notice, kept interested by Senses.feed. */
     final List<IsoZombie> chasers = new ArrayList<>();
     boolean forgottenTold;
-    /** The last thing noted about each zombie, so that only changes are written down. */
-    final Map<IsoZombie, String> known = new IdentityHashMap<>();
+    /** Zombies that lost the body from their mind while they could see it, and when. */
+    final Map<IsoZombie, Long> forgot = new IdentityHashMap<>();
+    /** The one on the ground that is waited for, and since when. */
+    IsoZombie fallen;
+    long fallenAt;
+    /** What was noted about each zombie, so that only changes are written down. */
+    final Map<IsoZombie, Changes> known = new IdentityHashMap<>();
 
     /** Lines for the journal, fetched by Lua. */
     final ArrayDeque<String> notes = new ArrayDeque<>();

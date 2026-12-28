@@ -17,7 +17,7 @@ import zombie.iso.IsoWorld;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 14;
+    public static final int API_VERSION = 15;
 
     /** The save whose NPCs were read: nothing is written anywhere else. */
     private static Path folder;
@@ -229,6 +229,11 @@ public final class KinNative {
     /** The nearest zombie on its feet that is after the body and not behind a tall fence, or null. */
     public static IsoZombie stalker(IsoPlayer body, double radius) {
         return Senses.stalker(body, radius);
+    }
+
+    /** The nearest one lying on the ground that is after the body and will get up again, or null. */
+    public static IsoZombie fallen(IsoPlayer body, double radius) {
+        return Bridge.fallen(body, radius);
     }
 
     /** The nearest zombie after the body that stands at a window it can be hit through, or null. */

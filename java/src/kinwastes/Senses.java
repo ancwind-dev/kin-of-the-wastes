@@ -57,7 +57,10 @@ final class Senses {
     /** The map of a place without a way out: so far around, not more often than this, and only with zombies so near. */
     private static final int MAP_TILES = 9;
     private static final long MAP_MS = 60000;
-    private static final double MAP_GAP = 8;
+    /** One that has forgotten the body this long ago and does not notice it again: something is wrong. */
+    private static final long FORGOT_MS = 1000;
+    /** One on the ground gets up within this time, or it never does. */
+    private static final long FALLEN_MS = 20000;
     /** A corner this close is as good as reached: run for the stretch behind it, at most so long, without a stop. */
     private static final double CORNER_TILES = 4;
     private static final double STRETCH_TILES = 10;
@@ -83,14 +86,25 @@ final class Senses {
                 z.spotted(body, true);
                 // Until 0.0.6 only zombies that had been hit remembered whom they were after
                 if (z.getTarget() == body) z.timeSinceSeenFlesh = 0;
+                // A blow or a shove also makes it forget, for a moment (seen in game, 0.0.24): only when this does not help
+                Long since = n.forgot.get(z);
+                if (since != null && z.getTarget() == null && !n.forgottenTold && System.currentTimeMillis() - since > FORGOT_MS) {
+                    n.forgottenTold = true;
+                    n.note(String.format(Locale.ROOT, "PROBLEM %s sees me at %.1f tiles and does not remember me", id(z), Math.sqrt(d)));
+                }
                 seen++;
             }
+            if (z.getTarget() != null) n.forgot.remove(z);
             if (z.getTarget() == body) n.chasers.add(z);
             if (z.getTarget() == body || d < 16) remember(n, body, z);
         }
-        for (Iterator<IsoZombie> it = n.known.keySet().iterator(); it.hasNext(); ) {
-            IsoZombie z = it.next();
-            if (z.isDead() || distSq(z, body) > 400) it.remove();
+        n.forgot.keySet().removeIf(z -> z.isDead() || distSq(z, body) > radius * radius);
+        for (Iterator<Map.Entry<IsoZombie, Changes>> it = n.known.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<IsoZombie, Changes> e = it.next();
+            IsoZombie z = e.getKey();
+            if (!z.isDead() && distSq(z, body) <= 400) continue;
+            for (String line : e.getValue().rest()) n.note(id(z) + ": " + line);
+            it.remove();
         }
         return seen;
     }
@@ -108,9 +122,7 @@ final class Senses {
             if (z.getTarget() != body) {
                 // After a while unseen it may forget; with the sight still fresh it must not
                 if (z.getTarget() == null && z.timeSinceSeenFlesh < 10 && !n.forgottenTold && !body.isDead() && isEnemy(z, body) && targetVisible(z, body)) {
-                    n.forgottenTold = true;
-                    n.note(String.format(Locale.ROOT, "PROBLEM %s sees me at %.1f tiles and forgot me", id(z),
-                        Math.sqrt(distSq(z, body))));
+                    n.forgot.putIfAbsent(z, System.currentTimeMillis());
                 }
                 continue;
             }
@@ -140,7 +152,7 @@ final class Senses {
         for (IsoZombie z : cell.getZombieList()) {
             double d = distSq(z, body);
             if (d > radius * radius || !isEnemy(z, body)) continue;
-            double score = Math.sqrt(d) + (isDown(z) ? DOWN_TILES : 0);
+            double score = Math.sqrt(d) + (lies(z) ? DOWN_TILES : 0);
             if (score >= bestScore || !reachable(cell, body, z)) continue;
             best = z;
             bestScore = score;
@@ -394,7 +406,8 @@ final class Senses {
         Ground ground = new Ground(cell, n, body, leash, goalX, goalY, start.getZ());
         Map<Long, Double> theirs = Escape.zombies(ground, enemies);
         Escape.Way best = Escape.find(ground, theirs, start.getX(), start.getY(), 1);
-        if (best == null && Escape.gap(theirs, start.getX(), start.getY()) < MAP_GAP) {
+        double risk = Escape.risk(n.chasers.size());
+        if (best == null && Escape.gap(theirs, start.getX(), start.getY()) < risk) {
             best = Escape.find(ground, theirs, start.getX(), start.getY(), NARROW);
             if (best != null && !n.narrow) {
                 n.narrow = true;
@@ -405,7 +418,7 @@ final class Senses {
         if (ms > 15) n.note(String.format(Locale.ROOT, "looking for a way out took %.0f ms, %d zombies", ms, enemies.size()));
         if (best == null) {
             n.refuge = null;
-            if (Escape.gap(theirs, start.getX(), start.getY()) < MAP_GAP && System.currentTimeMillis() - n.mapAt > MAP_MS) {
+            if (Escape.gap(theirs, start.getX(), start.getY()) < risk && System.currentTimeMillis() - n.mapAt > MAP_MS) {
                 n.mapAt = System.currentTimeMillis();
                 draw(ground, enemies, start);
             }
@@ -633,8 +646,36 @@ final class Senses {
             && !PolygonalMap2.instance.lineClearCollide((float) fromX, (float) fromY, (float) x, (float) y, z);
     }
 
-    private static boolean isDown(IsoZombie z) {
+    private static boolean lies(IsoZombie z) {
         return z.isOnFloor() && !z.isCrawling();
+    }
+
+    /**
+     * Lying there and out of the fight for a while. One that has tumbled over a fence is not: it is up again in a moment
+     * and goes on. Until 0.0.24 it was forgotten as soon as it touched the ground, and the flight or the fight was over.
+     */
+    private static boolean isDown(IsoZombie z) {
+        return lies(z) && !climbing(z);
+    }
+
+    /** The nearest one lying there that is after the body, not behind a tall fence; not the same one for ever. */
+    static IsoZombie fallen(Npc n, IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return null;
+        IsoZombie best = null;
+        double least = radius * radius;
+        for (IsoZombie z : cell.getZombieList()) {
+            double d = distSq(z, body);
+            if (z.getTarget() != body || d > least || !lies(z) || !isEnemy(z, body) || barrier(cell, body, z) == Fences.TALL) continue;
+            best = z;
+            least = d;
+        }
+        long now = System.currentTimeMillis();
+        if (best != n.fallen) {
+            n.fallen = best;
+            n.fallenAt = now;
+        }
+        return now - n.fallenAt > FALLEN_MS ? null : best;
     }
 
     /**
@@ -645,8 +686,8 @@ final class Senses {
         LosUtil.TestResults r = line(cell, body, z);
         if (!clear(r) || r == LosUtil.TestResults.ClearThroughWindow) return false;
         int fence = barrier(cell, body, z);
-        if (fence == Fences.LOW) return !isDown(z);
-        return fence == 0 || !isDown(z) && body.getPrimaryHandItem() instanceof HandWeapon w
+        if (fence == Fences.LOW) return !lies(z);
+        return fence == 0 || !lies(z) && body.getPrimaryHandItem() instanceof HandWeapon w
             && w.canAttackPierceTransparentWall(body, w) && distSq(z, body) <= w.getMaxRange(body) * w.getMaxRange(body);
     }
 
@@ -722,13 +763,10 @@ final class Senses {
     }
 
     private static void remember(Npc n, IsoPlayer body, IsoZombie z) {
-        String now = doing(z, body);
-        String was = n.known.get(z);
-        if (now.equals(was)) return;
-        n.known.put(z, now);
-        n.note(String.format(Locale.ROOT, "%s at %.1f tiles: %s%s (seen me %.1f s, bite %s)", id(z),
-            Math.sqrt(distSq(z, body)), was == null ? "" : was + " -> ", now, z.getTargetSeenTime(),
-            z.getVariableString("AttackOutcome")));
+        for (String line : n.known.computeIfAbsent(z, k -> new Changes()).see(doing(z, body), System.currentTimeMillis())) {
+            n.note(String.format(Locale.ROOT, "%s at %.1f tiles: %s (seen me %.1f s, bite %s)", id(z),
+                Math.sqrt(distSq(z, body)), line, z.getTargetSeenTime(), z.getVariableString("AttackOutcome")));
+        }
     }
 
     private static boolean facing(IsoZombie z, IsoPlayer body, double d) {

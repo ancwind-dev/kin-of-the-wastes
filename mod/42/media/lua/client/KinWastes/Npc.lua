@@ -380,7 +380,14 @@ local function calm(npc, now)
         if K.Combat.meet(npc, now, act) then return end
         if K.Leisure.think(npc, now, act) then return end
         halt(npc)
+        -- Knocked down where it cannot be got at: it will be up again (seen in game, 0.0.24: went through a composter meanwhile)
+        local fallen = KinNative.fallen(body, K.Loot.BEHIND_TILES)
         local hunter = KinNative.hunter(body, Npc.GUARD_TILES)
+        if fallen and not hunter then
+            setState(npc, "on guard", "one lies there and will get up. " .. KinNative.threats(body, Npc.GUARD_TILES))
+            body:faceThisObject(fallen)
+            return
+        end
         if hunter then
             -- Seen in game, 0.0.15: stood for 23 s right behind the window it came in by
             local square = not order.strict and now >= (npc.roomAt or 0) and distance(body, hunter:getX(), hunter:getY()) < Npc.ROOM_TILES

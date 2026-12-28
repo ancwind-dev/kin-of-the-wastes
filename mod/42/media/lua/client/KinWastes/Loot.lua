@@ -27,8 +27,14 @@ local L = {
     NEAR_TILES = 8,         -- nobody on its feet closer than this ...
     HUNTED_TILES = 12,      -- ... and nobody after it closer than this, or behind a wall ...
     BEHIND_TILES = 5,       -- ... closer than this
-    FEAR_TILES = 14,        -- so far around the place where a flight began ...
+    FEAR_TILES = 14,        -- so far around the place where a flight began, and the one it was going to ...
     FEAR_MS = 120000,       -- ... it does not go by itself for this long
+    FRAIL = { 70, 0.5 },    -- less health than this, or less left of a blow: no journeys, no searching out of doors ...
+    WELL = { 80, 0.65 },    -- ... until there is so much of both ...
+    DESPERATE = { THIRST = 0.5, HUNGER = 0.45 },    -- ... or until it cannot wait any longer
+    AHEAD_TILES = 7,        -- on a journey of its own: who stands about there, so far ahead ...
+    AHEAD_MS = 500,         -- ... so often
+    BACK_TILES = 4,         -- and then back to where it came from, if that is farther than this
     OUT_TILES = 10,         -- outside: things this far are seen; in a room all of them are
     HOUSE_TILES = 40,       -- a house this close is worth going to; as far as the leash when that is longer (Npc.lua)
     LEASH = 28,             -- not farther than this from the player: the world ends there (Npc.lua: more, when more is loaded)
@@ -435,15 +441,44 @@ local function nextContainer(npc, need)
     return best, count
 end
 
--- A flight begins here: not again of its own accord, for a while
-function L.fear(npc, now)
+-- Not to that place again of its own accord, for a while
+local function shun(npc, now, x, y)
     local fears = npc.fears or {}
     npc.fears = {}
     for _, f in ipairs(fears) do
         if now < f.till then table.insert(npc.fears, f) end
     end
-    table.insert(npc.fears, { x = npc.body:getX(), y = npc.body:getY(), till = now + L.FEAR_MS })
-    if npc.heading then npc.heading.scared = true end
+    table.insert(npc.fears, { x = x, y = y, till = now + L.FEAR_MS })
+end
+
+-- A flight begins here. Where it was going to is no better: in 0.0.24 it ran from there, set out for the house next to
+-- it a moment later, and died there
+function L.fear(npc, now)
+    shun(npc, now, npc.body:getX(), npc.body:getY())
+    local goal = npc.heading
+    if goal and not goal.scared then
+        goal.scared = true
+        shun(npc, now, goal.x, goal.y)
+    end
+end
+
+-- Why it is in no state to go anywhere, or nil. Remembered until it is clearly better: npc.frail
+function L.frail(npc)
+    local health, force = npc.body:getBodyDamage():getOverallBodyHealth(), KinNative.force(npc.body)
+    local limit, why = npc.frail and L.WELL or L.FRAIL, nil
+    if health < limit[1] then why = string.format("health %.0f", health)
+    elseif force < limit[2] then why = string.format("weak arms, %.2f", force) end
+    if why and not npc.frail then K.log("in no state to go far or to search out here: " .. why .. ". Under a roof first, and rest", npc) end
+    if npc.frail and not why then K.log(string.format("well enough again: health %.0f, arms %.2f", health, force), npc) end
+    npc.frail = why
+    local stats = npc.body:getStats()
+    local must
+    for name, most in pairs(L.DESPERATE) do
+        if stats:get(CharacterStat[name]) >= most then must = string.lower(name) end
+    end
+    if why and must and npc.mustTold ~= must then K.log("in no state to go, " .. why .. ", but I have to: " .. must, npc) end
+    npc.mustTold = why and must or nil
+    return not must and why or nil
 end
 
 function feared(npc, square)
@@ -517,9 +552,34 @@ local function safe(body)
     return KinNative.standing(body, L.NEAR_TILES) == 0 and KinNative.hunters(body, L.HUNTED_TILES, true) == 0
         and KinNative.hunters(body, L.BEHIND_TILES, false) == 0
         and KinNative.barred(body, K.Npc.BARRED_TILES) == 0
+        and (KinNative.hunters(body, L.HUNTED_TILES, false) < 2 and not KinNative.fallen(body, L.BEHIND_TILES))
 end
 L.safe = safe
 
+-- On a journey of its own, now and then: who is there? Until 0.0.24 it looked only before it set out, from afar, and then
+-- walked up to seven of them. True when it has turned back
+local function lookAhead(npc, now, act)
+    local body, goal = npc.body, npc.heading
+    if npc.aheadAt and now < npc.aheadAt then return false end
+    npc.aheadAt = now + L.AHEAD_MS
+    local x, y = body:getX(), body:getY()
+    local dx, dy = goal.x - x, goal.y - y
+    local far = math.sqrt(dx * dx + dy * dy)
+    local part = far > L.AHEAD_TILES and L.AHEAD_TILES / far or 1
+    x, y = x + dx * part, y + dy * part
+    local count = KinNative.crowd(body, x, y, L.CROWD_TILES)
+    if count < (npc.frail and L.CROWD - 1 or L.CROWD) then return false end
+    K.log(string.format("%d of them stand about on my way, at %.0f,%.0f: not there. %s", count, x, y,
+        KinNative.threats(body, L.FEAR_TILES)), npc)
+    shun(npc, now, x, y)
+    shun(npc, now, goal.x, goal.y)
+    local from = goal.from
+    K.Npc.rest(npc)
+    npc.heading = nil
+    act.halt(npc)
+    if from and tiles(body, from) > L.BACK_TILES then act.goTo(npc, from, "back to where I came from") end
+    return true
+end
 
 -- Give up what is being done: an order came, or a zombie
 function L.drop(npc)
@@ -731,12 +791,13 @@ local function head(npc, act, way, why)
         memory(npc).rooms[way.room:getIDString()] = true
         return true
     end
-    npc.heading = { room = way.room:getIDString(), house = house and house:getIDString() or "" }
+    npc.heading = { room = way.room:getIDString(), house = house and house:getIDString() or "", x = way.square:getX(), y = way.square:getY(),
+        from = npc.body:getCurrentSquare() }
     return true
 end
 
 function L.toggle(npc)
-    npc.noLoot = not npc.noLoot
+    npc.noLoot, npc.frail = not npc.noLoot, nil
     if npc.noLoot and npc.order.own then K.Npc.rest(npc) end
     L.drop(npc)
     npc.lootAt = nil
@@ -747,7 +808,8 @@ end
 function L.describe(npc)
     local s = L.stock(npc.body)
     local _, want = goals(s)
-    return string.format("%d bandages, food %.0f%%, water %.1f l, weapon %.2f, %s, %s, carries %.1f of %d; wants: %s", s.bandage,
+    return string.format("%s%d bandages, food %.0f%%, water %.1f l, weapon %.2f, %s, %s, carries %.1f of %d; wants: %s",
+        npc.frail and "in no state to go far (" .. npc.frail .. "); " or "", s.bandage,
         s.food * 100, s.water, s.best, s.bag and "a bag" or "no bag", K.Gear.describe(npc.body), npc.body:getInventoryWeight(), npc.body:getMaxWeight(), want)
 end
 
@@ -757,7 +819,7 @@ function L.think(npc, now, act)
     npc.lootNow = now
     if npc.noLoot or order.kind ~= "hold" or order.strict then
         L.drop(npc)
-        return false
+        return order.own and npc.heading ~= nil and not npc.noLoot and lookAhead(npc, now, act)
     end
     if not safe(body) then
         if npc.loot then
@@ -772,7 +834,9 @@ function L.think(npc, now, act)
         K.note(npc, "disturbed at " .. npc.loot.name .. ", looking around again")
         L.drop(npc)
     end
-    if npc.loot then return work(npc, now, act) end
+    local frail = L.frail(npc)
+    if npc.loot and (not frail or body:getCurrentSquare():getRoom()) then return work(npc, now, act) end
+    if npc.loot then L.drop(npc) end
     -- A walk of another kind is still going on (out of the way of those behind a fence)
     if npc.aside then return false end
     if K.Gear.think(npc, now, act) then return true end
@@ -786,6 +850,10 @@ function L.think(npc, now, act)
         return false
     end
     npc.content = nil
+    if frail and not body:getCurrentSquare():getRoom() then
+        npc.lootAt = now + L.REST_MS
+        return false
+    end
     local job, count = nextOnFloor(npc), 0
     if not job then job, count = nextContainer(npc, need) end
     if job then
@@ -808,6 +876,13 @@ function L.think(npc, now, act)
             K.log("this house is searched", npc)
         end
     end
+    if frail then
+        npc.lootAt = now + L.REST_MS
+        if npc.stayTold ~= frail then K.note(npc, "the next house has to wait: " .. frail) end
+        npc.stayTold = frail
+        return false
+    end
+    npc.stayTold = nil
     local way = nextHouse(npc)
     if way then return head(npc, act, way, "a house I have not been to, " .. want) end
     npc.lootAt = now + L.REST_MS

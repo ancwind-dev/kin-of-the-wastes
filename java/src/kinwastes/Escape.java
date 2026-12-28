@@ -63,6 +63,14 @@ final class Escape {
         return out;
     }
 
+    /**
+     * With no safe way out, a narrow one between them is taken when they are closer than this. With several after the body
+     * the ring only gets tighter, so earlier (seen in game, 0.0.24: stood and watched them for five seconds, then none was left).
+     */
+    static double risk(int chasers) {
+        return chasers >= 2 ? 12 : 8;
+    }
+
     static double gap(Map<Long, Double> zombies, int x, int y) {
         return zombies.getOrDefault(key(x, y), FAR);
     }

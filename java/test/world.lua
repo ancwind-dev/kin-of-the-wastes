@@ -446,7 +446,7 @@ function onDisk(t)
     return out
 end
 KinNative = {
-    apiVersion = function() return 14 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 15 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
     -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
     pack = function(b)
@@ -523,6 +523,7 @@ KinNative = {
         local z = stalks and zombie or nil
         return z and math.abs(z.x - b.x) <= r and z or nil
     end,
+    fallen = function(b, r) return downed and math.abs(downed.x - b.x) <= r and downed or nil end,
     besieger = function(b, r) return zombie and zombie.sill and math.abs(zombie.x - b.x) <= r and zombie or nil end,
     sill = function(b, z) return z.sill end,
     fence = function(b) return b.fence or "" end,

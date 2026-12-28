@@ -1,7 +1,7 @@
 -- Time to itself: nobody about, nothing to look for, no need. Until 0.0.18 an NPC then stood where it was. Now it does
 -- what a player does while waiting:
 --   out in the open: into the nearest house it has been in, when nobody stands about there. Not into a strange one:
---   breaking in only to sit down is not worth an alarm;
+--   breaking in only to sit down is not worth an alarm, unless it is hurt or weak;
 --   short of breath: it sits down (KinWastes/Needs);
 --   in a house: a look out of a window, then a rest on a chair, then the next window;
 --   no house to go to: it looks around, now this way, now that.
@@ -127,8 +127,11 @@ function S.think(npc, now, act)
             npc.dens = npc.dens or {}
             npc.lootNow = now
             local den = npc.known and N.findShelter(npc, npc.dens, npc.known.been)
+            -- Hurt and weak it is not choosy: any house with nobody about
+            if not den and npc.frail then den = N.findShelter(npc, npc.dens) end
             if den then
                 npc.dens[den.id] = true
+                if npc.frail then return act.goTo(npc, den.square, "in no state to stay out here, " .. npc.frail .. ": into that house") end
                 return act.goTo(npc, den.square, "nothing to do, and I do not like to stand about out here: into that house")
             end
             npc.dens, npc.denAt = nil, now + S.SHELTER_MS

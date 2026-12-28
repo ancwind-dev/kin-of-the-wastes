@@ -1329,4 +1329,76 @@ assert(not tell():find("PROBLEM this save", 1, true), "nothing to warn of any mo
 modLists.currentGame = { "Another", "KinOfTheWastes" }
 fire("OnMainMenuEnter")
 assert(modLists.currentGame[1] == "Another", "a list with us in it is left alone")
+-- hurt and weak: no journey to a strange house, first a roof, then rest (died of it in game, 0.0.24)
+K.npcs, live, K.Save.stored, zombie, health = {}, {}, {}, nil, 100
+newHouse("F", 1012, 1000, { "hall" })
+newHouse("G", 1030, 1000, { "hall" })
+player.x, player.y = 1015, 1002
+npc = spawnFree(square(1005, 1002, 0))
+health = 36
+local farthest = 0
+for _ = 1, 1500 do
+    tick(1)
+    farthest = math.max(farthest, npc.body.x)
+end
+local lines = tell()
+assert(lines:find("in no state to go far or to search out here: health 36", 1, true), "says how it is")
+assert(lines:find("in no state to stay out here, health 36: into that house", 1, true), "goes under a roof")
+assert(lines:find("the next house has to wait: health 36", 1, true), "says why it stays")
+assert(npc.body:getCurrentSquare():getRoom() and farthest < 1020, "and stays there: " .. farthest)
+assert(K.Loot.describe(npc):find("in no state to go far (health 36)", 1, true), "the window shows it")
+health = 75
+tick(400)
+assert(npc.frail and farthest < 1020, "a little better is not well")
+-- thirst does not wait
+npc.body.stats.THIRST = 0.6
+npc.lootAt = nil
+for _ = 1, 900 do tick(1) farthest = math.max(farthest, npc.body.x) end
+assert(tell():find("in no state to go, health 75, but I have to: thirst", 1, true), "says that it must")
+assert(farthest >= 1030, "goes after all: " .. farthest)
+npc.body.stats.THIRST = 0
+health = 100
+Npc.rest(npc)
+tick(100)
+assert(not npc.frail and tell():find("well enough again", 1, true), "well again")
+
+-- on the way it sees who stands there: back, and not there again (walked up to seven of them in game, 0.0.24)
+K.npcs, live = {}, {}
+newHouse("H", 1130, 1100, { "hall" })
+player.x, player.y = 1115, 1102
+npc = spawnFree(square(1105, 1102, 0))
+tick(3)
+for _ = 1, 200 do if npc.heading then break end tick(1) end
+assert(npc.heading and npc.order.own, "sets out: " .. npc.state)
+tick(60)
+throng = function(x) return x > 1118 and 5 or 0 end
+farthest = 0
+for _ = 1, 600 do tick(1) farthest = math.max(farthest, npc.body.x) end
+throng = nil
+lines = tell()
+assert(lines:find("5 of them stand about on my way", 1, true), "sees them on the way")
+assert(lines:find("back to where I came from", 1, true), "turns back")
+assert(farthest < 1122 and npc.body.x < 1110, "keeps away: " .. farthest)
+assert(K.Loot.feared(npc, square(1132, 1102, 0)), "the house is shunned for a while")
+
+-- a flight on a journey: where it was going is shunned too, the house next to it as well
+K.npcs, live = {}, {}
+npc = spawnFree(square(1105, 1102, 0))
+for _ = 1, 200 do if npc.heading then break end tick(1) end
+assert(npc.heading, "sets out")
+K.Loot.fear(npc, npc.lootNow)
+assert(#npc.fears == 2 and K.Loot.feared(npc, square(1136, 1101, 0)), "not to the neighbours either")
+
+-- one lies behind the fence, knocked down: keep an eye on it, no cupboards meanwhile
+K.npcs, live = {}, {}
+newContainer(square(1203, 1200, 0), "crate", { newDrink("Water", 1, "water") })
+player.x, player.y = 1200, 1200
+npc = spawnFree(square(1200, 1200, 0))
+downed = newZombie(1198.5, 1200.5)
+tick(100)
+assert(npc.state == "on guard" and npc.body.facing == downed and not npc.loot, "watches it: " .. npc.state)
+assert(tell():find("one lies there and will get up", 1, true), "says so")
+downed = nil
+tick(100)
+assert(npc.state ~= "on guard", "then goes on: " .. npc.state)
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

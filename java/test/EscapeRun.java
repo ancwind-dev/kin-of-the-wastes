@@ -147,6 +147,30 @@ public final class EscapeRun {
         behind = List.of(new int[] {0, 1});
         way = Escape.aside(d, Escape.zombies(d, behind), behind, 2, 1, 10);
         check("no such place in a closet", way == null, way);
+        // Seen in game, 0.0.24: ringed by several eight tiles off, and it waited until they were there
+        String[] ring = {
+            "z........z.......................",
+            ".................................",
+            "................................",
+            ".................................",
+            "....................#############",
+            "z...................z...........#",
+            "..........N.....................#",
+            "z...................z...........#",
+            ".................................",
+            ".................................",
+            ".................................",
+            "z........z.........z............."};
+        check("not out of the ring at leisure", Escape.risk(1) < 9 && Escape.risk(2) > 9, null);
+        way = run(0.5, ring);
+        check("through the ring while it is wide", way != null, way);
+        Changes c = new Changes();
+        List<String> said = new ArrayList<>();
+        for (int i = 0; i < 100; i++) said.addAll(c.see(i % 2 == 0 ? "idle" : "attack", i * 16L));
+        said.addAll(c.see("attack", 2600));
+        said.addAll(c.see("lunge", 9000));
+        check("a flicker is one line: " + said, said.equals(List.of("idle", "idle -> attack",
+            "to and fro, idle <-> attack, 98 times in 1.6 s", "attack -> lunge")), null);
         long began = System.nanoTime();
         String[] wide = new String[70];
         for (int y = 0; y < 70; y++) wide[y] = ".".repeat(70);
