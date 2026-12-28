@@ -322,10 +322,20 @@ local function leashed(square)
     return tiles(player, square) <= L.LEASH
 end
 
--- What the NPC knows of the world; for now only where it has been
+-- What the NPC knows of the world; for now only where it has been. Texts and numbers only: it is saved, and the objects
+-- of the game are other ones each time the place is loaded.
 local function memory(npc)
     npc.known = npc.known or { searched = {}, rooms = {}, houses = {}, been = {} }
     return npc.known
+end
+
+-- The name of a container, or of a thing on the floor, that is still the same after loading
+local function markOf(thing, square)
+    if instanceof(thing, "IsoWorldInventoryObject") then return string.format("item %d", thing:getItem():getID()) end
+    local parent = thing:getParent()
+    if instanceof(parent, "IsoDeadBody") then return string.format("corpse %.1f,%.1f,%d", parent:getX(), parent:getY(), square:getZ()) end
+    return string.format("%d,%d,%d %s %d", square:getX(), square:getY(), square:getZ(), tostring(thing:getType()),
+        parent and parent:getObjectIndex() or -1)
 end
 
 local feared
@@ -391,14 +401,15 @@ local function nextOnFloor(npc)
     inSight(body, function(square)
         each(square:getWorldObjects(), function(object)
             local item = object:getItem()
-            if not item or known.searched[object] or claimed(npc, object) or not leashed(square) then return end
+            local mark = item and markOf(object, square)
+            if not item or known.searched[mark] or claimed(npc, object) or not leashed(square) then return end
             local cost = tiles(body, square)
             if best and cost >= best.cost then return end
             local kind, _, why = judge(body, item, s)
             local to = kind and destination(body, item, kind, s)
             if to then
                 best = { container = object, object = object, item = item, to = to, square = square, cost = cost, tries = 0,
-                    name = item:getFullType() .. " on the floor", why = why }
+                    name = item:getFullType() .. " on the floor", why = why, mark = mark }
             end
         end)
     end)
@@ -410,13 +421,14 @@ local function nextContainer(npc, need)
     for _, kind in ipairs(need) do wanted[kind] = true end
     local best, count = nil, 0
     inSight(body, function(at) containersOn(at, function(container, square)
-        if known.searched[container] or container:isLockedToCharacter(body) or not leashed(square) then return end
+        local mark = markOf(container, square)
+        if known.searched[mark] or container:isLockedToCharacter(body) or not leashed(square) then return end
         count = count + 1
         local corpse = instanceof(container:getParent(), "IsoDeadBody")
         local hint = HINTS[container:getType()]
         local cost = tiles(body, square) - (hint and wanted[hint] and L.HINT or 0)
         if best and cost >= best.cost or claimed(npc, container) then return end
-        best = { container = container, square = square, cost = cost, tries = 0,
+        best = { container = container, square = square, cost = cost, tries = 0, mark = mark,
             name = corpse and "a corpse" or tostring(container:getType()),
             why = hint and wanted[hint] and "there may be " .. hint .. " in it" or "the nearest one" }
     end) end)
@@ -519,7 +531,7 @@ local function where(square)
 end
 
 local function forget(npc, job, why)
-    memory(npc).searched[job.container] = true
+    memory(npc).searched[job.mark] = true
     K.log("leaving " .. job.name .. " at " .. where(job.square) .. ": " .. why, npc)
     npc.loot = nil
 end
@@ -555,7 +567,7 @@ local function finish(npc, job, left, count)
     while #left > L.LISTED do table.remove(left) end
     K.log(string.format("searched %s at %s: took %d, left %d%s%s", job.name, where(job.square), job.taken, count,
         #left > 0 and ": " .. table.concat(left, ", ") or "", more > 0 and " and " .. more .. " more" or ""), npc)
-    memory(npc).searched[job.container] = true
+    memory(npc).searched[job.mark] = true
     npc.loot = nil
 end
 
@@ -648,7 +660,7 @@ local function work(npc, now, act)
                 if job.grabs < L.TRIES then return begin(npc, act, "grab", Grab:new(body, job.object, job.to)) end
                 K.log("PROBLEM could not pick up " .. job.item:getFullType(), npc)
             end
-            known.searched[job.object] = true
+            known.searched[job.mark] = true
             npc.loot, npc.gearAt = nil, nil     -- put it where it belongs at once
             return true
         elseif job.step ~= "walk" and job.step ~= "search" then

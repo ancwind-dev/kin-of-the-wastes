@@ -1,5 +1,6 @@
 package kinwastes;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -388,8 +389,55 @@ public final class Bridge {
         return null;
     }
 
+    /** The body as the game itself would write a player: things, wounds, skills, needs, looks, voice, place. */
+    static Packed pack(IsoPlayer body) throws IOException {
+        return new Packed(Store.bytes(buffer -> body.save(buffer, false)), IsoWorld.getWorldVersion());
+    }
+
+    /** A packed body back in the world, on that spot, made the way the game makes the player of a loaded save. */
+    static IsoPlayer unpack(Packed packed, float x, float y, float z) throws IOException {
+        lastError = null;
+        if (zombie.network.GameClient.client || zombie.network.GameServer.server) return fail("single player only");
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || cell.getGridSquare((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z)) == null) {
+            return fail("that square is not loaded");
+        }
+        IsoPlayer before = IsoPlayer.getInstance();
+        IsoPlayer body = new IsoPlayer(cell);
+        BODIES.put(body, new Npc());
+        boolean done = false;
+        try {
+            body.setNpc(true);
+            body.playerIndex = 0;
+            IsoPlayer.setInstance(body);   // the game loads a player as "the player", and saves it so too
+            ByteBuffer in = ByteBuffer.wrap(packed.bytes);
+            body.load(in, packed.world, false);
+            if (in.hasRemaining()) Log.warn("a body left " + in.remaining() + " of " + packed.bytes.length + " bytes unread");
+            body.setPosition(x, y, z);
+            body.setNextX(x);
+            body.setNextY(y);
+            body.setLastX(x);
+            body.setLastY(y);
+            body.setLastZ(z);
+            body.setGhostMode(false);
+            body.setGodMod(false);
+            body.setAsleep(false);         // nothing but the flag is saved of its sleep: it lies down again if it is tired
+            body.setSneaking(false);
+            body.setCurrentSquareFromPosition();
+            body.getInventory().addItemsToProcessItems();
+            body.setSceneCulled(false);
+            body.resetModelNextFrame();
+            done = true;
+            return body;
+        } finally {
+            IsoPlayer.setInstance(before);
+            if (!done) despawn(body);
+        }
+    }
+
     static void despawn(IsoPlayer body) {
         if (BODIES.remove(body) == null) return;
+        body.getInventory().removeItemsFromProcessItems();
         body.setSceneCulled(true);
         body.removeFromWorld();
         body.removeFromSquare();
@@ -406,6 +454,7 @@ public final class Bridge {
             IsoPlayer body = it.next();
             if (live.contains(body) || joining.contains(body)) continue;
             it.remove();
+            if (!body.isDead()) body.getInventory().removeItemsFromProcessItems();
             gone++;
         }
         return gone;

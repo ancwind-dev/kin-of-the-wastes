@@ -1097,8 +1097,187 @@ live[npc.body] = nil
 tick(5)
 assert(#K.npcs == 0, "a dead body is let go")
 
+-- out of the world when the player is far, and back again: the same one with all it has and knows
+player.x, player.y = 12, 12
+K.Save.stored = {}
+local function tell(from)
+    local all = files[K.Journal.file]
+    return all:sub(from or 1)
+end
 local far = Npc.spawn(square(12, 12, 0))
+Npc.toggleFight(far)
+far.noLoot = true
+far.known = { searched = { ["12,12,0 crate 1"] = true }, rooms = { r = true }, houses = {}, been = { h = true } }
+far.shuns = { { x = 1, y = 2, till = hours + 5 } }
+local axe = newWeapon("Axe", 2, { getAttachedToModel = "Big Weapon On Back" })
+far.body.inventory:put(axe)
+far.body:setAttachedItem("Big Weapon On Back", axe)
+far.body.stats.HUNGER = 0.2
+local things = far.body.inventory:getItems():size()
 player.x = 200
 tick(5)
-assert(#K.npcs == 0 and not live[far.body], "taken out when the player is far")
-done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance"
+assert(#K.npcs == 0 and not live[far.body] and #K.Save.stored == 1, "taken out when the player is far")
+player.x = 12 + Npc.FAR_TILES - 2
+tick(50)
+assert(#K.npcs == 0, "does not come and go at the edge")
+player.x = 20
+unloaded = function() return true end
+tick(50)
+assert(#K.npcs == 0 and #K.Save.stored == 1, "waits for the ground under its feet")
+unloaded = nil
+tick(50)
+npc = K.npcs[1]
+assert(#K.npcs == 1 and #K.Save.stored == 0 and npc.body ~= far.body and live[npc.body], "back with the player")
+assert(npc.name == far.name and npc.noLoot and not npc.fight and npc.known.rooms.r and npc.known.searched["12,12,0 crate 1"]
+    and npc.shuns[1].x == 1 and npc.body.stats.HUNGER >= 0.2 and npc.body.inventory:getItems():size() == things, "the same one")
+assert(npc.body.hung[axe] == "Big Weapon On Back", "the axe hangs on its back again")
+assert(math.abs(npc.body.x - 12.5) < 1, "where it was")
+
+-- the game is saved, closed and loaded: OnSave, then a new world
+local function reload()
+    tick(25)        -- the journal gets to the file
+    fire("OnSave")
+    live, current = {}, {}
+    fire("OnGameStart")
+end
+Npc.go(npc, square(30, 12, 0))
+tick(20)
+local from = npc.body.x
+assert(from > 13 and from < 29, "on its way")
+reload()
+assert(#K.npcs == 0 and #K.Save.stored == 1, "in the save")
+tick(3)
+npc = K.npcs[1]
+assert(#K.npcs == 1 and math.abs(npc.body.x - disk[1].x) < 0.7 and disk[1].x > from and npc.order.kind == "go" and npc.order.x == 30, "goes on with the order")
+tick(200)
+assert(math.abs(npc.body.x - 30.5) < 1 and #K.npcs == 1, "and gets there, once")
+Npc.hold(npc)
+reload()
+tick(3)
+assert(K.npcs[1].order.strict and K.npcs[1].order.kind == "hold", "holds where it was told to")
+-- a second save right after the first changes nothing
+fire("OnSave") fire("OnSave")
+assert(#disk == 1, "saved once")
+
+-- the containers of the game are new objects after loading: what was searched stays searched
+K.npcs, live, K.Save.stored = {}, {}, {}
+player.x, player.y = 400, 400
+npc = spawnFree(square(400, 400, 0))
+local shelf = square(402, 400, 0)
+newContainer(shelf, "crate", { newItem("Rock") })
+drop(square(401, 402, 0), newItem("Rock"))
+newContainer(square(400, 403, 0), "none", { newItem("Rock") }, true)
+tick(600)
+local function searches(text)
+    local c = 0
+    for _ in text:gmatch("searched [%w ]+ at") do c = c + 1 end
+    return c
+end
+assert(searches(tell(#tell() - 6000)) >= 2, "searched the crate and the corpse")
+shelf.things = nil
+newContainer(shelf, "crate", { newItem("Rock") })
+square(400, 403, 0).corpses = nil
+newContainer(square(400, 403, 0), "none", { newItem("Rock") }, true)
+reload()
+tick(600)
+npc = K.npcs[1]
+assert(npc and searches(files[K.Journal.file]) == 0, "does not search them again")
+
+-- a crash: no OnSave. What was so ten seconds ago is in the file
+npc.noLoot = true
+npc.body.stats.THIRST = 0.11
+tick(K.Save.EVERY_MS / 50 + 5)
+assert(#disk == 1 and disk[1].body.stats.THIRST >= 0.11, "saved every ten seconds, as the player is")
+
+-- its square is taken: next to it
+K.Save.stored = {}
+fire("OnSave")
+local spot = square(math.floor(npc.body.x), math.floor(npc.body.y), 0)
+live = {}
+fire("OnGameStart")
+spot.taken = true
+tick(3)
+spot.taken = nil
+assert(#K.npcs == 1 and K.npcs[1].body:getCurrentSquare() ~= spot, "not into the furniture")
+
+-- one cannot be brought back: the other comes, and this one stays in the file and is tried again next time
+local good = K.npcs[1]
+local bad = Npc.spawn(square(398, 398, 0))
+bad.name = "Bad One"
+bad.body.stats.HUNGER = 0.123
+ruined = function(p) return p.stats.HUNGER >= 0.123 and p.stats.HUNGER < 0.13 end
+reload()
+tick(100)
+assert(#K.npcs == 1 and K.npcs[1].name == good.name and #K.Save.stored == 1, "the good one is there")
+tick(25)
+assert(tell():find("PROBLEM cannot come back, stays in the file: unpack failed", 1, true), "and says so")
+fire("OnSave")
+assert(#disk == 2, "the bad one is not thrown away")
+ruined = nil
+reload()
+tick(100)
+assert(#K.npcs == 2 and #K.Save.stored == 0, "tried again after loading")
+
+-- the body cannot be packed now: as it was the last time. The disk is full: said once
+unpackable = true
+fire("OnSave")
+assert(#disk == 2, "the last good record is kept")
+unpackable = nil
+full = true
+for _ = 1, 5 do fire("OnSave") end
+full = nil
+tick(25)
+local _, told = tell():gsub("PROBLEM NPCs are not saved: the disk is full", "")
+assert(told == 1, "said once: " .. told)
+
+-- the world around one unloads before it is taken out: it is not lost
+local gone = K.npcs[1]
+live[gone.body] = nil
+tick(2)
+assert(#K.npcs == 1 and #K.Save.stored == 1 and K.Save.stored[1].name == gone.name, "kept when its chunk is gone")
+tick(50)
+assert(#K.npcs == 2, "and back at once, the ground is there")
+
+-- too many errors: out of the world, into the save, and no second try before loading
+local think = K.Needs.guard
+K.Needs.guard = function(n, ...) if n == gone then error("on purpose") end return think(n, ...) end
+gone = K.npcs[1]
+tick(100)
+K.Needs.guard = think
+assert(#K.npcs == 1 and #K.Save.stored == 1 and K.Save.stored[1].broken, "waits for the next loading")
+reload()
+tick(100)
+assert(#K.npcs == 2, "and gets its chance")
+
+-- the dead are the game's business, the removed stay removed
+K.npcs[1].body.dead = true
+Npc.remove(K.npcs[2], "by the player")
+fire("OnSave")
+assert(#disk == 0, "nobody left to save")
+live, K.npcs = {}, {}
+reload()
+tick(50)
+assert(#K.npcs == 0 and #K.Save.stored == 0, "nobody comes back")
+local before = stores
+tick(500)
+fire("OnSave")
+assert(stores == before, "no file is written where there are no NPCs")
+
+-- a changed body is noticed; a damaged file is told
+npc = Npc.spawn(square(400, 400, 0))
+fire("OnSave")
+disk[1].outline = "something else"
+damaged = "damaged: wrong checksum"
+live = {}
+fire("OnGameStart")
+tick(25)
+damaged = nil
+assert(tell():find("PROBLEM not the same as before: something else", 1, true), "tells the difference")
+assert(tell():find("PROBLEM with the saved NPCs: damaged: wrong checksum", 1, true), "tells of the damage")
+for _, part in ipairs({ "in the save: at 400,400,0", "is back at 400.5,400.5,0 after 0.0 h: " }) do
+    assert(tell():find(part, 1, true), "the journal tells about: " .. part)
+end
+K.togglePanel()
+K.panel:prerender()
+K.panel:render()
+done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

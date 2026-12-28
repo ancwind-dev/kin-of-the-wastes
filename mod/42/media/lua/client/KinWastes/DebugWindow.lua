@@ -220,11 +220,16 @@ function Window:prerender()
     end
 end
 
+local function saved()
+    local away, ago = K.Save.status()
+    return " " .. text("Saved", string.format("%d", away), ago and string.format("%d", ago) or "-")
+end
+
 function Window:render()
     ISCollapsableWindow.render(self)
     if self.isCollapsed then return end
     local hint = self.picking and text("PickHint", text(self.picking.key))
-        or text("Status", string.format("%d", #K.npcs), string.format("%d", J.problems), J.file and (J.FOLDER .. J.file) or "-")
+        or text("Status", string.format("%d", #K.npcs), string.format("%d", J.problems), J.file and (J.FOLDER .. J.file) or "-") .. saved()
     self:drawText(hint, PAD, self.hintY, 1, self.picking and 0.8 or 1, self.picking and 0.3 or 1, 1, FONT)
     local x, y = PAD * 2 + LIST_WIDTH, self.top
     self:setStencilRect(x, y, self.width - x - PAD, self.middle)

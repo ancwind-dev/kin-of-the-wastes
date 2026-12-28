@@ -2,7 +2,7 @@
 now = 1000
 gameSpeed = 1
 handlers = { OnTick = {}, OnGameStart = {}, OnFillWorldObjectContextMenu = {}, OnMouseDown = {}, OnRightMouseDown = {},
-    OnKeyPressed = {}, LevelPerk = {} }
+    OnKeyPressed = {}, LevelPerk = {}, OnSave = {} }
 Events = {}
 for name, list in pairs(handlers) do Events[name] = { Add = function(f) table.insert(list, f) end } end
 function fire(name, ...) for _, f in ipairs(handlers[name]) do f(...) end end
@@ -36,7 +36,7 @@ function square(x, y, z)
     return squares[key]
 end
 loadedTiles = 104
-function getCell() return { getGridSquare = function(_, x, y, z) return square(x, y, z) end,
+function getCell() return { getGridSquare = function(_, x, y, z) if unloaded and unloaded(x, y) then return nil end return square(x, y, z) end,
     getChunkMap = function() return { getWidthInTiles = function() return loadedTiles end } end } end
 -- files, the clock, the interface: just enough to run
 files = {}
@@ -99,8 +99,11 @@ Perks = { Fitness = "Fitness", Strength = "Strength" }
 ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet" }
 BodyPartType = { ToString = function(t) return t end }
 function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
+itemIds = 0
 function newItem(kind, class, power, fabric, covered)
-    return { class = class, kind = kind, getType = function() return kind end, getFullType = function() return "Base." .. kind end,
+    itemIds = itemIds + 1
+    local id = itemIds
+    return { class = class, kind = kind, getID = function() return id end, getType = function() return kind end, getFullType = function() return "Base." .. kind end,
         isCanBandage = function() return power ~= nil end, getBandagePower = function() return power or 0 end,
         getFluidContainer = function() return nil end, getActualWeight = function() return 0.1 end, isBroken = function() return false end,
         canBeEquipped = function() return nil end, getEquipSound = function() return nil end,
@@ -172,6 +175,8 @@ function newContainer(at, kind, things, corpse)
     local parent = { class = corpse and "IsoDeadBody" or "IsoObject", hasWater = function() return false end, getSprite = function() return nil end, getContainerCount = function() return 1 end,
         getContainerByIndex = function() return c end, getContainer = function() return c end, isAnimal = function() return false end }
     parent.getSquare = function() return at end
+    parent.getX, parent.getY = function() return at:getX() + 0.5 end, function() return at:getY() + 0.5 end
+    parent.getObjectIndex = function() for i, o in ipairs(at.things) do if o == parent then return i end end return -1 end
     c.secret, c.getParent, c.getType = things, function() return parent end, function() return kind end
     c.isExplored = function(s) return s.explored == true end
     c.setExplored = function(s, v) s.explored = v end
@@ -349,7 +354,7 @@ player = { x = 10, y = 10, getZ = function() return 0 end,
 function getSpecificPlayer() return player end
 function getPlayer() return player end
 function addZombiesInOutfit() end
-bat = { class = "HandWeapon", isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
+bat = { class = "HandWeapon", getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
 worn = 0
 function newBody(x, y, z)
     return { class = "IsoPlayer", x = x + 0.5, y = y + 0.5, z = z, said = 0,
@@ -400,7 +405,7 @@ function newBody(x, y, z)
         end } end, getEmitter = function() return { isPlaying = function() return false end, stopSound = function() end } end,
         parts = { newPart("Head"), newPart("Hand_L"), newPart("Foot_R") },
         setPrimaryHandItem = function(s, i) s.hand = i end, setSecondaryHandItem = function() end,
-        getPrimaryHandItem = function(s) return s.hand end,
+        getPrimaryHandItem = function(s) return s.hand end, getSecondaryHandItem = function(s) return s.hand end,
         getBodyDamage = function(s) return { getBodyParts = function() return list(s.parts) end, getOverallBodyHealth = function() return health end, getNumPartsBitten = function() return bites end,
             getNumPartsScratched = function() return 0 end, getNumPartsBleeding = function()
                 local c = 0 for _, p in ipairs(s.parts) do if p.bleeds and not p.wrapped then c = c + 1 end end return c end, IsInfected = function() return false end } end,
@@ -409,9 +414,59 @@ function newBody(x, y, z)
 end
 zombie, live, health, bites, landed = nil, {}, 100, 0, 0
 described, notes, news = 0, {}, {}
+packs = 0
+-- What KahluaTable.save keeps: text, numbers, switches and tables of these. An object of the game is silently left out
+-- there, here it is a mistake
+function onDisk(t)
+    local out = {}
+    for k, v in pairs(t) do
+        if k ~= "body" then
+            assert(type(k) == "string" or type(k) == "number", "a key that is not saved: " .. tostring(k))
+            if type(v) == "table" then out[k] = onDisk(v)
+            else
+                assert(type(v) == "string" and #v < 32768 or type(v) == "number" or type(v) == "boolean", "is not saved: " .. k)
+                out[k] = v
+            end
+        end
+    end
+    return out
+end
 KinNative = {
-    apiVersion = function() return 13 end, version = function() return "test" end, isReady = function() return true end,
-    startError = function() return nil end, lastError = function() return "none" end, reset = function() end,
+    apiVersion = function() return 14 end, version = function() return "test" end, isReady = function() return true end,
+    startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
+    -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
+    pack = function(b)
+        if unpackable then lastError = "pack failed" return nil end
+        assert(not b.dead, "a dead one is saved")
+        packs = packs + 1
+        local p = { opaque = true, items = {}, clothing = {}, levels = {}, stats = {}, hand = b.hand, back = b.back }
+        for i = 0, b.inventory:getItems():size() - 1 do table.insert(p.items, b.inventory:getItems():get(i)) end
+        for _, name in ipairs({ "clothing", "levels", "stats" }) do for k, v in pairs(b[name]) do p[name][k] = v end end
+        return p
+    end,
+    unpack = function(p, x, y, z)
+        assert(p.opaque and z == math.floor(z), "unpacks a body")
+        if ruined and ruined(p) then lastError = "unpack failed" return nil end
+        local b = newBody(x - 0.5, y - 0.5, z)
+        for _, item in ipairs(p.items) do b.inventory:put(item) end
+        for _, name in ipairs({ "clothing", "levels", "stats" }) do for k, v in pairs(p[name]) do b[name][k] = v end end
+        b.hand, b.back = p.hand, p.back
+        live[b] = true
+        return b
+    end,
+    store = function(all)
+        if full then return "the disk is full" end
+        disk, stores = {}, (stores or 0) + 1
+        for i, r in ipairs(all) do assert(r.body and r.body.opaque, "no body") disk[i] = onDisk(r) disk[i].body = r.body end
+        return ""
+    end,
+    recall = function()
+        lastError = damaged
+        if not disk then return nil end
+        local out = {}
+        for i, r in ipairs(disk) do out[i] = onDisk(r) out[i].body = r.body end
+        return out
+    end, storedBytes = function() return 1000 end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
     despawn = function(b) live[b] = nil end, isBody = function(b) return live[b] == true end,

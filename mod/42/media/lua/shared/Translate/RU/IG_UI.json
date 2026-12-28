@@ -28,6 +28,7 @@
     "IGUI_KinWastes_Mark": "Отметить проблему",
     "IGUI_KinWastes_PickHint": "%1: щёлкни по земле. Shift: несколько раз, правая кнопка: отмена.",
     "IGUI_KinWastes_Status": "NPC: %1. Замечено проблем: %2. Журнал: %3",
+    "IGUI_KinWastes_Saved": "Ждут вдали: %1. Сохранено %2 с назад.",
     "IGUI_KinWastes_LineState": "Делает: %1. Приказ: %2",
     "IGUI_KinWastes_LineBody": "Место: %1. Тело: %2. Действие: %3",
     "IGUI_KinWastes_LineHealth": "Здоровье: %1 (%2). Чистых бинтов: %3",

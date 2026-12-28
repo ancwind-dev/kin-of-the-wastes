@@ -53,16 +53,31 @@ foreach ($j in $jobs) {
 }
 if ($failed) { throw "$failed run(s) failed, logs in $out" }
 
-Write-Host '== escape'
-& "$KinJdk\bin\javac.exe" --release 25 -encoding UTF-8 -proc:none -cp $jar -d $out (Join-Path $root 'test\EscapeRun.java')
+# The rest does not depend on one another and runs at the same time: ways out on drawn maps, the file with the NPCs, and
+# the Lua brain against a fake world (java\test\world.lua) in the game's own Lua engine; they want the game folder
+& "$KinJdk\bin\javac.exe" --release 25 -encoding UTF-8 -proc:none -cp "$jar;$KinPzJar" -d $out (Join-Path $root 'test\EscapeRun.java') (Join-Path $root 'test\StoreRun.java')
 if ($LASTEXITCODE) { throw 'javac failed' }
-& "$KinJdk\bin\java.exe" -cp "$jar;$out" kinwastes.EscapeRun
-if ($LASTEXITCODE) { throw 'the escape test failed' }
-
-# The Lua brain against a fake world (java\test\world.lua), in the game's own Lua engine; it wants stdlib.lua from the game folder
-Write-Host '== brain'
 $lua = Join-Path $root '..\mod\42\media\lua\client\KinWastes'
-$files = @((Join-Path $root 'test\world.lua')) + @('Core', 'Journal', 'Windows', 'Mend', 'Gear', 'Loot', 'Needs', 'Alarm', 'Leisure', 'Combat', 'Npc', 'DebugWindow', 'DebugMenu' | ForEach-Object { Join-Path $lua "$_.lua" }) + @((Join-Path $root 'test\brain.lua'))
-Push-Location -LiteralPath $KinPzDir
-try { & "$KinJdk\bin\java.exe" -cp $KinPzJar (Join-Path $root 'test\BrainRun.java') @files } finally { Pop-Location }
-if ($LASTEXITCODE) { throw 'the brain test failed' }
+$files = @((Join-Path $root 'test\world.lua')) + @('Core', 'Journal', 'Windows', 'Mend', 'Gear', 'Loot', 'Needs', 'Alarm', 'Leisure', 'Combat', 'Save', 'Npc', 'DebugWindow', 'DebugMenu' | ForEach-Object { Join-Path $lua "$_.lua" }) + @((Join-Path $root 'test\brain.lua'))
+$parts = [ordered]@{
+    'escape' = @('-cp', "$jar;$out", 'kinwastes.EscapeRun')
+    'store'  = @('--enable-native-access=ALL-UNNAMED', '-cp', "$jar;$KinPzJar;$out", 'kinwastes.StoreRun')
+    'brain'  = @('-cp', $KinPzJar, (Join-Path $root 'test\BrainRun.java')) + $files
+}
+$jobs = foreach ($name in $parts.Keys) {
+    $log = Join-Path $out "$name.log"
+    $argLine = ($parts[$name] | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $p = Start-Process "$KinJdk\bin\java.exe" -ArgumentList $argLine -WorkingDirectory $KinPzDir -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $null = $p.Handle
+    [pscustomobject]@{ Name = $name; Process = $p; Log = $log }
+}
+foreach ($j in $jobs) {
+    $j.Process.WaitForExit()
+    Write-Host "== $($j.Name)"
+    Get-Content -LiteralPath $j.Log | Write-Host
+    if ($j.Process.ExitCode) {
+        $failed++
+        Get-Content -LiteralPath "$($j.Log).err" | Select-Object -First 30 | Write-Host
+    }
+}
+if ($failed) { throw "$failed test(s) failed, logs in $out" }

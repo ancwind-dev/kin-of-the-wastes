@@ -1,9 +1,15 @@
 package kinwastes;
 
+import java.nio.file.Path;
 import java.util.Locale;
 import me.zed_0xff.zombie_buddy.Exposer;
+import se.krka.kahlua.vm.KahluaTable;
+import zombie.Lua.LuaManager;
+import zombie.ZomboidFileSystem;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
+import zombie.core.Core;
+import zombie.iso.IsoWorld;
 
 /**
  * The only Java class Lua sees (global KinNative). API_VERSION grows when a method is added or changed; Lua checks it
@@ -11,7 +17,11 @@ import zombie.characters.IsoZombie;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 13;
+    public static final int API_VERSION = 14;
+
+    /** The save whose NPCs were read: nothing is written anywhere else. */
+    private static Path folder;
+    private static double stored;
 
     private KinNative() {}
 
@@ -54,6 +64,74 @@ public final class KinNative {
         } catch (Throwable t) {
             Log.error("despawn failed", t);
         }
+    }
+
+    /** The whole body as something to keep, also one that has just left the world, or null (then lastError says why). */
+    public static Packed pack(IsoPlayer body) {
+        try {
+            return Bridge.pack(body);
+        } catch (Throwable t) {
+            Bridge.lastError = "pack failed: " + t;
+            Log.error("pack failed", t);
+            return null;
+        }
+    }
+
+    /** A packed body back in the world at that place, or null (then lastError says why). */
+    public static IsoPlayer unpack(Packed packed, double x, double y, double z) {
+        try {
+            return Bridge.unpack(packed, (float) x, (float) y, (float) z);
+        } catch (Throwable t) {
+            Bridge.lastError = "unpack failed: " + t;
+            Log.error("unpack failed", t);
+            return null;
+        }
+    }
+
+    private static Path saveFolder() {
+        return Path.of(ZomboidFileSystem.instance.getCurrentSaveDir());
+    }
+
+    /**
+     * The NPCs kept in this save: a list of tables, each with its packed body as "body"; null when there are none.
+     * lastError then says what could not be read, or is null.
+     */
+    public static KahluaTable recall() {
+        Bridge.lastError = null;
+        folder = null;
+        try {
+            Path here = saveFolder();
+            Store.Found found = Store.read(here, LuaManager.platform::newTable);
+            folder = here;   // only now: a file that can be neither read nor put aside is not written over
+            if (found == null) return null;
+            if (!found.trouble().isEmpty()) Bridge.lastError = found.trouble();
+            return found.records();
+        } catch (Throwable t) {
+            Bridge.lastError = "recall failed: " + t;
+            Log.error("recall failed", t);
+            return null;
+        }
+    }
+
+    /** Write such a list into the folder of the save: "" when done, otherwise why not. */
+    public static String store(KahluaTable records) {
+        try {
+            if (Core.getInstance().isNoSave()) return "this game is not saved at all";
+            if (folder == null) return "the file of this save could not be read";
+            if (!folder.equals(saveFolder())) return "another save is open";
+            byte[] bytes = Store.encode(records, IsoWorld.getWorldVersion());
+            Store.write(folder, bytes);
+            stored = bytes.length;
+            return "";
+        } catch (Throwable t) {
+            Log.error("store failed", t);
+            return "store failed: " + t;
+        }
+    }
+
+    /** How many bytes that were. */
+    public static double storedBytes() {
+        return stored;
     }
 
     public static boolean isBody(IsoPlayer body) {

@@ -3,7 +3,7 @@
 -- and with no order it looks for things (KinWastes/Loot). A house alarm drives it away (KinWastes/Alarm). With nothing
 -- left to do it goes to meet those that are after it (Combat.meet), or passes the time (KinWastes/Leisure).
 -- Every decision is written to the journal together with its reason (KinWastes/Journal).
--- Not saved: an NPC is gone after the game is closed (docs/PLAN.md, stage 0).
+-- It is saved with the game and waits outside the world while the player is far away (KinWastes/Save).
 
 require "KinWastes/Journal"
 require "KinWastes/Windows"
@@ -14,6 +14,7 @@ require "KinWastes/Loot"
 require "KinWastes/Needs"
 require "KinWastes/Alarm"
 require "KinWastes/Leisure"
+require "KinWastes/Save"
 require "TimedActions/ISTimedActionQueue"
 require "TimedActions/WalkToTimedAction"
 
@@ -108,6 +109,16 @@ local function equip(body)
     K.Mend.equip(body)
 end
 
+-- The brain for a body, new or back from the save
+function Npc.adopt(body, name)
+    local now = clock
+    local npc = { body = body, name = name, order = { kind = "hold" },
+        fight = true, fails = 0, nextThink = 0, nextNotice = 0, nextSwing = 0, nextPath = 0, swings = 0, errors = 0,
+        checkAt = now + Npc.CHECK_MS, nextSnapshot = now + Npc.CHECK_MS }
+    table.insert(K.npcs, npc)
+    return npc
+end
+
 function Npc.spawn(square)
     local female = ZombRand(2) == 0
     local body = KinNative.spawn(square:getX(), square:getY(), square:getZ(), female)
@@ -116,11 +127,7 @@ function Npc.spawn(square)
         return nil
     end
     local desc = body:getDescriptor()
-    local now = clock
-    local npc = { body = body, name = desc:getForename() .. " " .. desc:getSurname(), order = { kind = "hold" },
-        fight = true, fails = 0, nextThink = 0, nextNotice = 0, nextSwing = 0, nextPath = 0, swings = 0, errors = 0,
-        checkAt = now + Npc.CHECK_MS, nextSnapshot = now + Npc.CHECK_MS }
-    table.insert(K.npcs, npc)
+    local npc = Npc.adopt(body, desc:getForename() .. " " .. desc:getSurname())
     local ok, err = pcall(equip, body)
     if not ok then K.log("ERROR could not equip: " .. tostring(err), npc) end
     K.log("spawned at " .. square:getX() .. "," .. square:getY() .. "," .. square:getZ() .. (female and ", a woman, " or ", a man, ")
@@ -204,14 +211,27 @@ local function setOrder(npc, order)
     order.from = here and here:getRoom() or nil
 end
 
-function Npc.remove(npc, why)
+local function takeOut(npc)
     for i = #K.npcs, 1, -1 do
         if K.npcs[i] == npc then table.remove(K.npcs, i) end
     end
-    halt(npc)
     ISTimedActionQueue.queues[npc.body] = nil
     KinNative.despawn(npc.body)
+end
+
+-- For good
+function Npc.remove(npc, why)
+    halt(npc)
+    takeOut(npc)
     K.log("removed (" .. why .. ")", npc)
+end
+
+-- Out of the world, into the save. broken: not back before the game is loaded again
+function Npc.store(npc, why, broken)
+    local ok, err = pcall(halt, npc)
+    if not ok then K.log("ERROR could not stop: " .. tostring(err), npc) end
+    K.Save.put(npc, why, broken)
+    takeOut(npc)
 end
 
 -- The square itself, or the nearest one in the same room somebody can stand on: the pathfinder refuses a goal under
@@ -230,6 +250,8 @@ local function standable(square)
     end
     return best
 end
+
+Npc.standable = standable
 
 function Npc.go(npc, wanted)
     local square = standable(wanted)
@@ -520,7 +542,7 @@ local function think(npc, player, now)
         return
     end
     if distance(body, player:getX(), player:getY()) > Npc.FAR_TILES then
-        Npc.remove(npc, "too far from the player")
+        Npc.store(npc, "too far from the player")
         return
     end
     if npc.checkAt and now >= npc.checkAt then
@@ -564,13 +586,14 @@ local function onTick()
     if not KinNative then return end
     local news = KinNative.takeNews()
     if news then K.note(nil, news) end
-    if #K.npcs == 0 then return end
     local player = getSpecificPlayer(0)
     if not player or getGameSpeed() == 0 then return end
+    measure()
+    K.Save.tick(player)
+    if #K.npcs == 0 then return end
     local now = passing()
     if now >= nextSweep then
         nextSweep = now + 1000
-        measure()
         KinNative.sweep()
     end
     if now >= nextCost then
@@ -580,16 +603,20 @@ local function onTick()
     for i = #K.npcs, 1, -1 do
         local npc = K.npcs[i]
         if not KinNative.isBody(npc.body) then
-            table.remove(K.npcs, i)
-            ISTimedActionQueue.queues[npc.body] = nil
-            K.log("body left the world" .. (npc.dead and " (a corpse now)" or ""), npc)
+            if npc.dead or npc.body:isDead() then
+                table.remove(K.npcs, i)
+                ISTimedActionQueue.queues[npc.body] = nil
+                K.log("body left the world (a corpse now)", npc)
+            else
+                Npc.store(npc, "the world around it is gone")
+            end
         elseif now >= npc.nextThink then
             npc.nextThink = now + Npc.THINK_MS
             local ok, err = pcall(think, npc, player, now)
             if not ok then
                 npc.errors = npc.errors + 1
                 K.log("ERROR in state " .. tostring(npc.state) .. ", order " .. npc.order.kind .. ": " .. tostring(err), npc)
-                if npc.errors >= Npc.MAX_ERRORS then Npc.remove(npc, "too many errors") end
+                if npc.errors >= Npc.MAX_ERRORS then Npc.store(npc, "too many errors", true) end
             end
         end
     end
@@ -604,5 +631,8 @@ end)
 Events.OnGameStart.Add(function()
     K.npcs = {}
     teach()
-    if KinNative then KinNative.reset() end
+    if KinNative and not K.problem() then
+        KinNative.reset()
+        K.Save.load()
+    end
 end)
