@@ -10,6 +10,7 @@ require "KinWastes/Windows"
 require "KinWastes/Combat"
 require "KinWastes/Mend"
 require "KinWastes/Gear"
+require "KinWastes/Past"
 require "KinWastes/Loot"
 require "KinWastes/Needs"
 require "KinWastes/Alarm"
@@ -23,7 +24,6 @@ local Npc = {
     THINK_MS = 100,
     LONGEST_TICK_MS = 250,
     MOST_TIMES = 10,        -- when time is sped up, so does the clock, up to this: the game's search for a way does not
-    BELT = 50,              -- so many of a hundred wear a belt from the start
     OWN_FLIGHTS = 1,        -- what it set out for by itself it gives up after so many flights
     GUARD_TILES = 14,       -- one after it so close, but not to be got at: keep an eye on it
     ROOM_TILES = 2,         -- one that beats at the wall or window so close: step away from it, to have room for a blow
@@ -41,7 +41,6 @@ local Npc = {
     STUCK_MS = 6000,        -- walking without moving
     ROUND_TILES = 40,       -- a way longer than this ...
     ROUND_TIMES = 3,        -- ... plus so many times the distance is no way: it leads round half the town
-    FIT = { 4, 6 },         -- fitness and strength, from and to: a new player has 5
     BUSY_SNAPSHOT_MS = 5000,
     IDLE_SNAPSHOT_MS = 30000,
     MAX_ERRORS = 5,
@@ -51,9 +50,6 @@ local Npc = {
     FLEE_EDGE = 12,         -- ... flights end so far before that, but not farther than ...
     FLEE_MOST = 56,         -- ... this from the player ...
     LOOT_EDGE = 8,          -- ... and what it does of its own accord so much nearer still
-    CLOTHES = { "Base.Tshirt_DefaultTEXTURE_TINT", "Base.Trousers_DefaultTEXTURE_TINT", "Base.Socks_Ankle",
-        "Base.Shoes_TrainerTINT" },
-    WEAPON = "Base.BaseballBat",
 }
 K.Npc = Npc
 K.npcs = K.npcs or {}
@@ -81,35 +77,6 @@ local function distance(a, x, y)
     return math.sqrt(dx * dx + dy * dy)
 end
 
--- A new body has no skills at all. A player begins with 5 in these two, and with none the game does not even look for a
--- way over a tall fence (PathFindRequest.init; seen in game, 0.0.9).
-local function train(body)
-    for _, perk in ipairs({ Perks.Fitness, Perks.Strength }) do
-        local level = ZombRand(Npc.FIT[1], Npc.FIT[2] + 1)
-        body:setPerkLevelDebug(perk, level)
-        body:getXp():setXPToLevel(perk, level)
-    end
-end
-
-local function equip(body)
-    train(body)
-    local inventory = body:getInventory()
-    for _, name in ipairs(Npc.CLOTHES) do
-        local item = inventory:AddItem(name)
-        if item then body:setWornItem(item:getBodyLocation(), item) end
-    end
-    if ZombRand(100) < Npc.BELT then
-        local belt = inventory:AddItem("Base.Belt2")
-        if belt then body:setWornItem(belt:getBodyLocation(), belt) end
-    end
-    local weapon = inventory:AddItem(Npc.WEAPON)
-    if weapon then
-        body:setPrimaryHandItem(weapon)
-        if weapon:isTwoHandWeapon() then body:setSecondaryHandItem(weapon) end
-    end
-    K.Mend.equip(body)
-end
-
 -- The brain for a body, new or back from the save
 function Npc.adopt(body, name)
     local now = clock
@@ -129,11 +96,11 @@ function Npc.spawn(square)
     end
     local desc = body:getDescriptor()
     local npc = Npc.adopt(body, desc:getForename() .. " " .. desc:getSurname())
-    local ok, err = pcall(equip, body)
-    if not ok then K.log("ERROR could not equip: " .. tostring(err), npc) end
+    local ok, err = pcall(K.Past.make, npc)
     K.log("spawned at " .. square:getX() .. "," .. square:getY() .. "," .. square:getZ() .. (female and ", a woman, " or ", a man, ")
         .. tostring(desc:getVoicePrefix()) .. " " .. tostring(desc:getVoiceType()) .. ", " .. K.Mend.supply(body)
         .. " bandages, fitness " .. body:getPerkLevel(Perks.Fitness) .. ", strength " .. body:getPerkLevel(Perks.Strength), npc)
+    if not ok then K.log("ERROR could not equip: " .. tostring(err), npc) end
     return npc
 end
 
@@ -207,7 +174,7 @@ local function setOrder(npc, order)
     npc.need, npc.needAt = nil, nil
     npc.leisure, npc.meeting = nil, nil
     if not order.own and (order.kind == "go" or order.strict) then npc.heading = nil end
-    npc.entry, npc.triedWindows, npc.windowsTried, npc.deadEnds = nil, nil, nil, nil
+    npc.entry, npc.triedWindows, npc.windowsTried, npc.deadEnds, npc.gotInto = nil, nil, nil, nil, nil
     local here = npc.body:getCurrentSquare()
     order.from = here and here:getRoom() or nil
 end

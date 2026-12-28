@@ -10,6 +10,7 @@ import java.util.Map;
 import zombie.AmbientStreamManager;
 import zombie.GameTime;
 import zombie.SandboxOptions;
+import zombie.characters.CharacterStat;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
@@ -22,6 +23,7 @@ import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoMovingObject;
 import zombie.iso.IsoObject;
 import zombie.iso.IsoWorld;
+import zombie.iso.LightingJNI;
 import zombie.iso.LosUtil;
 import zombie.iso.objects.IsoDoor;
 import zombie.iso.objects.IsoThumpable;
@@ -59,8 +61,14 @@ final class Senses {
     /** The map of a place without a way out: so far around, not more often than this, and only with zombies so near. */
     private static final int MAP_TILES = 9;
     private static final long MAP_MS = 60000;
-    /** One that has forgotten the body this long ago and does not notice it again: something is wrong. */
-    private static final long FORGOT_MS = 1000;
+    /** As far as this a zombie may notice a body, and the line between them is looked up so often. */
+    private static final double VIEW_TILES = 20;
+    private static final long VIEW_MS = 200;
+    /** The book is kept of the zombies this close to the player; one that has somebody this close before its eyes sees them. */
+    private static final double BOOK_TILES = 45;
+    private static final double EYES_TILES = 4;
+    /** Combat.lua sprints with more breath than this. */
+    private static final double SPRINT_BREATH = 0.5;
     /** One on the ground gets up within this time, or it never does. */
     private static final long FALLEN_MS = 20000;
     /** A corner this close is as good as reached: run for the stretch behind it, at most so long, without a stop. */
@@ -78,29 +86,12 @@ final class Senses {
         n.chasers.clear();
         if (!body.getCurrentActionContextStateName().startsWith("climb")) Fences.rollForWall(body);
         if (cell == null || body.getCurrentSquare() == null || body.isDead()) return 0;
-        int seen = 0;
         for (IsoZombie z : cell.getZombieList()) {
             double d = distSq(z, body);
             if (d > radius * radius || !isEnemy(z, body)) continue;
-            IsoMovingObject target = z.getTarget();
-            boolean busy = target != null && target != body && distSq(z, target) <= d;
-            if (!busy && facing(z, body, d) && sees(cell, z, body)) {
-                z.spotted(body, true);
-                // Until 0.0.6 only zombies that had been hit remembered whom they were after
-                if (z.getTarget() == body) z.timeSinceSeenFlesh = 0;
-                // A blow or a shove also makes it forget, for a moment (seen in game, 0.0.24): only when this does not help
-                Long since = n.forgot.get(z);
-                if (since != null && z.getTarget() == null && !n.forgottenTold && System.currentTimeMillis() - since > FORGOT_MS) {
-                    n.forgottenTold = true;
-                    n.note(String.format(Locale.ROOT, "PROBLEM %s sees me at %.1f tiles and does not remember me", id(z), Math.sqrt(d)));
-                }
-                seen++;
-            }
-            if (z.getTarget() != null) n.forgot.remove(z);
             if (z.getTarget() == body) n.chasers.add(z);
             if (z.getTarget() == body || d < 16) remember(n, body, z);
         }
-        n.forgot.keySet().removeIf(z -> z.isDead() || distSq(z, body) > radius * radius);
         for (Iterator<Map.Entry<IsoZombie, Changes>> it = n.known.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<IsoZombie, Changes> e = it.next();
             IsoZombie z = e.getKey();
@@ -108,7 +99,7 @@ final class Senses {
             for (String line : e.getValue().rest()) n.note(id(z) + ": " + line);
             it.remove();
         }
-        return seen;
+        return n.chasers.size();
     }
 
     /** Every update of the body. */
@@ -117,24 +108,105 @@ final class Senses {
         Stats stats = body.getStats();
         stats.setLastNumberChasingZombies(stats.numChasingZombies);
         stats.numChasingZombies = 0;
+        show(n, body);
         float seconds = GameTime.getInstance().getRealworldSecondsSinceLastUpdate();
         if (n.run) measure(n, body, seconds);
         for (IsoZombie z : n.chasers) {
             if (z.isDead()) continue;
             if (n.run) measure(n, z, seconds);
-            if (z.getTarget() != body) {
-                // After a while unseen it may forget; with the sight still fresh it must not
-                if (z.getTarget() == null && z.timeSinceSeenFlesh < 10 && !n.forgottenTold && !body.isDead() && isEnemy(z, body) && targetVisible(z, body)) {
-                    n.forgot.putIfAbsent(z, System.currentTimeMillis());
-                }
-                continue;
-            }
-            if (targetVisible(z, body)) {
-                z.timeSinceSeenFlesh = 0;
-                z.setTargetSeenTime(z.getTargetSeenTime() + seconds);
-            }
-            remember(n, body, z);
+            if (z.getTarget() == body) remember(n, body, z);
         }
+    }
+
+    /**
+     * The zombies get the same chance to notice a body as the player: what IsoPlayer.updateLOS does for those the player
+     * sees or could hear. The game itself decides then, by distance, light, haste, stealth and luck, and it also keeps
+     * the memory of those that have noticed. Until 0.0.26 every one that faced the body noticed it, always.
+     */
+    private static void show(Npc n, IsoPlayer body) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null || body.isDead() || body.isAsleep()) {
+            n.inView.clear();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now >= n.nextView) {
+            n.nextView = now + VIEW_MS;
+            n.inView.clear();
+            for (IsoZombie z : cell.getZombieList()) {
+                if (distSq(z, body) < VIEW_TILES * VIEW_TILES && isEnemy(z, body) && sees(cell, body, z)) n.inView.add(z);
+            }
+        }
+        if (n.inView.isEmpty()) return;
+        double cone = -LightingJNI.calculateVisionCone(body);
+        double near = body.getDetectionRange();
+        for (IsoZombie z : n.inView) {
+            if (z.isDead() || z.getCurrentSquare() == null) continue;
+            double dx = z.getX() - body.getX();
+            double dy = z.getY() - body.getY();
+            double d = Math.hypot(dx, dy);
+            if (d < near || dx * body.getForwardDirectionX() + dy * body.getForwardDirectionY() >= cone * d) body.TestZombieSpotPlayer(z);
+        }
+    }
+
+    // ----- the book of the zombies -----
+
+    private static Ledger ledger = new Ledger();
+    private static long tidyAt;
+
+    static void newLedger() {
+        ledger = new Ledger();
+    }
+
+    /** One look at every zombie near the player: lines for the book, or null. */
+    static String book(IsoPlayer player) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || player == null) return null;
+        long now = System.currentTimeMillis();
+        StringBuilder out = new StringBuilder();
+        int all = 0;
+        int nobody = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (z.isDead() || z.getCurrentSquare() == null || z.isReanimatedForGrappleOnly() || distSq(z, player) > BOOK_TILES * BOOK_TILES) continue;
+            all++;
+            IsoMovingObject target = z.getTarget();
+            int who = target instanceof IsoPlayer p ? Bridge.isBody(p) ? Ledger.NPC : Ledger.PLAYER : Ledger.NOBODY;
+            if (who == Ledger.NOBODY) nobody++;
+            String outcome = z.getVariableString("AttackOutcome");
+            for (String line : ledger.see(id(z), now, z.getCurrentActionContextStateName(), z.getX(), z.getY(), who,
+                    who == Ledger.NOBODY ? 0 : Math.sqrt(distSq(z, target)), who == Ledger.NOBODY && beforeItsEyes(cell, z, player),
+                    sprints(z), z.getHealth(), z.isUseless(), outcome == null ? "" : outcome)) {
+                out.append(line).append('\n');
+            }
+        }
+        ledger.count(all, nobody);
+        if (now >= tidyAt) {
+            tidyAt = now + 10000;
+            ledger.tidy(now);
+        }
+        return out.isEmpty() ? null : out.toString();
+    }
+
+    static String bookSum() {
+        List<String> lines = ledger.sum();
+        return lines.isEmpty() ? null : String.join("\n", lines);
+    }
+
+    /** Does somebody stand about openly right in front of it? Only for one that is on its feet and has nothing else to do. */
+    private static boolean beforeItsEyes(IsoCell cell, IsoZombie z, IsoPlayer player) {
+        String state = z.getCurrentActionContextStateName();
+        if (!state.equals("idle") && !state.equals("walktoward") || z.isUseless()) return false;
+        if (inFront(cell, z, player)) return true;
+        for (IsoPlayer body : Bridge.bodies()) if (inFront(cell, z, body)) return true;
+        return false;
+    }
+
+    private static boolean inFront(IsoCell cell, IsoZombie z, IsoPlayer who) {
+        double d = distSq(z, who);
+        return d < EYES_TILES * EYES_TILES && d > 0 && !who.isDead() && !who.isGhostMode() && !who.isInvisible() && !who.isSneaking() && !who.isAsleep()
+            && who.getVehicle() == null && (int) Math.floor(z.getZ()) == (int) Math.floor(who.getZ())
+            && ((who.getX() - z.getX()) * z.getForwardDirectionX() + (who.getY() - z.getY()) * z.getForwardDirectionY()) / Math.sqrt(d) > 0.7
+            && sees(cell, z, who);
     }
 
     static boolean targetVisible(IsoZombie z, IsoPlayer body) {
@@ -216,7 +288,7 @@ final class Senses {
     private static boolean within(IsoZombie z, IsoPlayer body, double radius) {
         double d = distSq(z, body);
         if (d <= radius * radius) return true;
-        double far = radius * Escape.haste(1);
+        double far = radius * Escape.haste(1, true);
         return z.getTarget() == body && d <= far * far && sprints(z);
     }
 
@@ -229,6 +301,11 @@ final class Senses {
                 && barrier(cell, body, z) != Fences.TALL) count++;
         }
         return count;
+    }
+
+    /** Has it the breath to sprint for a while? Without it a sprinter is a little faster than the body. */
+    static boolean sprints(IsoPlayer body) {
+        return body.canSprint() && body.getStats().get(CharacterStat.ENDURANCE) > SPRINT_BREATH;
     }
 
     static double pace(IsoPlayer body) {
@@ -474,7 +551,7 @@ final class Senses {
         long began = System.nanoTime();
         Ground ground = new Ground(cell, n, body, leash, goalX, goalY, start.getZ());
         double pace = pace(body);
-        Map<Long, Double> theirs = Escape.zombies(ground, slow, fast, Escape.haste(pace), start.getX(), start.getY());
+        Map<Long, Double> theirs = Escape.zombies(ground, slow, fast, Escape.haste(pace, sprints(body)), start.getX(), start.getY());
         Escape.Way best = Escape.find(ground, theirs, start.getX(), start.getY(), 1, pace);
         double risk = Escape.risk(n.chasers.size());
         if (best == null && Escape.gap(theirs, start.getX(), start.getY()) < risk) {
@@ -837,13 +914,6 @@ final class Senses {
             n.note(String.format(Locale.ROOT, "%s at %.1f tiles: %s (seen me %.1f s, bite %s)", id(z),
                 Math.sqrt(distSq(z, body)), line, z.getTargetSeenTime(), z.getVariableString("AttackOutcome")));
         }
-    }
-
-    private static boolean facing(IsoZombie z, IsoPlayer body, double d) {
-        if (d <= 4) return true;
-        double dx = body.getX() - z.getX();
-        double dy = body.getY() - z.getY();
-        return (dx * z.getForwardDirectionX() + dy * z.getForwardDirectionY()) / Math.sqrt(d) >= 0.2;
     }
 
     /** One put to sleep by another mod ("useless", e.g. Hivelight) or played by one (Bandits, A-Life) is left alone. */

@@ -197,6 +197,29 @@ public final class Bridge {
         body.remote = false;
     }
 
+    /** Breath is counted as for a player who moves as this body did in the last update; afterwards all is as before. */
+    public static void breathBegins(IsoPlayer body) {
+        if (BODIES.isEmpty()) return;
+        Npc n = BODIES.get(body);
+        if (n == null) return;
+        Hooks.breath++;
+        n.savedSpeed = body.currentSpeed;
+        n.savedRunning = body.isRunning();
+        n.savedSprinting = body.isSprinting();
+        body.currentSpeed = n.moved;
+        body.setRunning(n.moved == 1);
+        body.setSprinting(n.moved > 1);
+    }
+
+    public static void breathEnds(IsoPlayer body) {
+        if (BODIES.isEmpty()) return;
+        Npc n = BODIES.get(body);
+        if (n == null) return;
+        body.currentSpeed = n.savedSpeed;
+        body.setRunning(n.savedRunning);
+        body.setSprinting(n.savedSprinting);
+    }
+
     public static boolean keyboardAllowed(CharacterInputComponent input, boolean allowed) {
         if (!allowed || BODIES.isEmpty()) return allowed;
         IsoPlayer owner = input.tryGetECSOwnerEntityAs(IsoPlayer.class);
@@ -224,6 +247,7 @@ public final class Bridge {
         vars.strafeY = 0;
         if (stepping) Fight.step(n, body, vars);
         vars.running = n.run && moving && !n.aim;
+        n.moved = vars.running ? 1 : vars.justMoved ? 0.5f : 0;
         if (vars.running) gait(n, body, vars);
         if (n.wantAttack != null) {
             String how = n.wantAttack;
@@ -245,6 +269,7 @@ public final class Bridge {
         if (n.sprint && held.isEmpty()) {
             body.setSprinting(true);
             vars.running = false;
+            n.moved = 1.5f;
         }
         if (held.equals(n.gait)) return;
         n.gait = held;
@@ -470,6 +495,7 @@ public final class Bridge {
 
     static void reset() {
         BODIES.clear();
+        Senses.newLedger();
     }
 
     static Collection<IsoPlayer> bodies() {

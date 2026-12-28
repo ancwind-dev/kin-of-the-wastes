@@ -109,7 +109,10 @@ ISButton = Element:derive()
 function ISButton:new(x, y, w, h, title, target, f)
     local o = Element.new(self, x, y, w, h) o.title, o.target, o.f = title, target, f return o
 end
-Perks = { Fitness = "Fitness", Strength = "Strength" }
+Perks = {}
+for name in ("Fitness Strength Blunt SmallBlunt Axe Spear SmallBlade LongBlade Sneak Lightfoot Nimble Sprinting Maintenance Doctor PlantScavenging Cooking Tailoring Woodwork Aiming Reloading Trapping Tracking Butchering Farming Husbandry Mechanics MetalWelding"):gmatch("%w+") do Perks[name] = name end
+PerkFactory = { getPerkName = function(perk) return "the skill " .. perk end }
+function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end } end } end
 ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet" }
 BodyPartType = { ToString = function(t) return t end }
 function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
@@ -407,6 +410,8 @@ function newBody(x, y, z)
         end,
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
+        isFemale = function(s) return s.female == true end, getHumanVisual = function(s) return { setBeardModel = function(_, name) s.beard = name end } end,
+        getWeaponLevel = function(s, item) return s.levels[item.skill or "Blunt"] or 0 end,
         levels = {}, getPerkLevel = function(s, p) return s.levels[p] or 0 end, setPerkLevelDebug = function(s, p, l) s.levels[p] = l end,
         xp = {}, getXp = function(s) return { setXPToLevel = function() end, AddXP = function(_, p, n) s.xp[p] = (s.xp[p] or 0) + n end } end,
         getClimbingFailChanceInt = function(s) return 2 * ((s.levels.Fitness or 0) + (s.levels.Strength or 0)) end,
@@ -446,7 +451,7 @@ function onDisk(t)
     return out
 end
 KinNative = {
-    apiVersion = function() return 16 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 17 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
     -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
     pack = function(b)
@@ -595,6 +600,8 @@ KinNative = {
     end,
     attackResult = function() return "started" end,
     hits = function() return landed end, threats = function() return zombie and "z1 near; z2 far" or "" end,
+    book = function() booked = (booked or 0) + 1 local s = bookSays bookSays = nil return s end,
+    bookSum = function() local s = sumSays sumSays = nil return s end,
     takeNote = function() return table.remove(notes, 1) end, takeNews = function() return table.remove(news, 1) end,
     describe = function() described = described + 1 return "fine" end,
     nearestZombie = function(b, r)

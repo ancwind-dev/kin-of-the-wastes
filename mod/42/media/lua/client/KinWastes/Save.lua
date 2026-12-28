@@ -50,7 +50,7 @@ local function record(npc)
     local going = o.kind == "go" and not o.own
     npc.lastRecord = { body = packed, name = npc.name, x = body:getX(), y = body:getY(), z = math.floor(body:getZ()),
         hours = hoursNow(), outline = outline(body), fight = npc.fight == true, noLoot = npc.noLoot == true,
-        learned = npc.learned or 0, losses = npc.losses, known = npc.known, shuns = npc.shuns,
+        learned = npc.learned or 0, losses = npc.losses, known = npc.known, shuns = npc.shuns, past = npc.past,
         order = going and { kind = "go", x = o.x, y = o.y, z = o.z } or { kind = "hold", strict = o.strict == true } }
     return npc.lastRecord
 end
@@ -126,7 +126,7 @@ local function bring(r, square)
     end
     local npc = K.Npc.adopt(body, r.name)
     npc.fight, npc.noLoot, npc.learned = r.fight ~= false, r.noLoot or nil, r.learned
-    npc.known, npc.shuns, npc.losses = r.known, r.shuns, r.losses
+    npc.known, npc.shuns, npc.losses, npc.past = r.known, r.shuns, r.losses, r.past
     npc.lastRecord = r          -- until there is a newer one
     local ok, err = pcall(hang, body)
     if not ok then K.log("ERROR could not hang its things: " .. tostring(err), npc) end

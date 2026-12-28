@@ -25,8 +25,10 @@ final class Escape {
      */
     private static final double RUN_RATIO = 2;
     private static final double RATIO_PER_PACE = 3;
-    /** ... and than a sprinter. */
-    private static final double SPRINTER_RATIO = 1.18;
+    /** Tiles a second, measured in game (0.0.26): a sprinter after somebody, a body on the run, one that sprints. */
+    private static final double SPRINTER = 3.5;
+    private static final double RUN = 3.3;
+    private static final double SPRINT = 4.2;
     /** A zombie is not followed farther from the body than this: nobody runs there. */
     private static final double RING_TILES = RUN_TILES + 3;
     /** A shorter run than this is not worth it, nor one that gains less. */
@@ -85,8 +87,8 @@ final class Escape {
     }
 
     /** How many tiles of an ordinary zombie one of a sprinter counts for, seen from such a body. */
-    static double haste(double pace) {
-        return ratio(pace) / (SPRINTER_RATIO * pace);
+    static double haste(double pace, boolean sprint) {
+        return ratio(pace) * SPRINTER / ((sprint ? SPRINT : RUN) * pace);
     }
 
     /** What is left of a healthy run: the game blends its clips by the variables RunSpeed (0 a walk, 1 a run) and WalkInjury. */

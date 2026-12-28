@@ -1,6 +1,18 @@
 local K, Npc = KinWastes, KinWastes.Npc
 fire("OnGameStart")
-Npc.BELT = 0     -- belts come later
+-- Who they were comes later: at first all are the same
+local realMake = K.Past.make
+local CLOTHES = { "Base.Tshirt_DefaultTEXTURE_TINT", "Base.Trousers_DefaultTEXTURE_TINT", "Base.Socks_Ankle", "Base.Shoes_TrainerTINT" }
+function K.Past.make(n)
+    local body = n.body
+    for _, perk in ipairs({ "Fitness", "Strength" }) do body:setPerkLevelDebug(perk, 6) end
+    for _, name in ipairs(CLOTHES) do
+        local item = body:getInventory():AddItem(name)
+        body:setWornItem(item:getBodyLocation(), item)
+    end
+    body:setPrimaryHandItem(body:getInventory():AddItem("Base.BaseballBat"))
+    K.Mend.equip(body)
+end
 local STOCK, leisure = K.Loot.STOCK, K.Leisure.think
 K.Loot.STOCK = K.Loot.WANT      -- and so do stocks and spare time
 K.Leisure.think = function() return false end
@@ -13,7 +25,7 @@ function Npc.spawn(where)
 end
 local npc = Npc.spawn(square(12, 12, 0))
 assert(files["KinWastes_journal_1.txt"], "a journal is begun")
-assert(npc and #K.npcs == 1 and worn == #Npc.CLOTHES and npc.body.hand == bat, "spawned, dressed and armed")
+assert(npc and #K.npcs == 1 and worn == #CLOTHES and npc.body.hand == bat, "spawned, dressed and armed")
 
 Npc.go(npc, square(18, 12, 0))
 tick(100)
@@ -1437,6 +1449,9 @@ assert(npc.state ~= "fleeing", "and does not begin again at once: " .. npc.state
 npc.body.stats.ENDURANCE = 0.6
 tick(4)
 assert(npc.state == "fleeing", "with breath again it runs: " .. npc.state)
+-- ... but with the sprinter still some way off it uses the lead
+chased(1, true, { ENDURANCE = 0.2 }, 10)
+assert(npc.state == "fleeing", "runs while there is a lead: " .. npc.state)
 limp = 0.56
 chased(1, true)
 assert(npc.state ~= "fleeing" and told():find("I run at 56% of my best", 1, true), "limping it stands: " .. npc.state)
@@ -1459,4 +1474,159 @@ K.spawnZombie(square(5, 5, 0))
 assert(not sprintersMade, "an ordinary one")
 K.spawnZombie(square(5, 5, 0), true)
 assert(sprintersMade == 1 and told():find("a sprinter was put at 5,5", 1, true), "a sprinter from the window")
+-- inside already: no pane is broken for a room it has been through (three of them in game, 0.0.26)
+K.npcs, live, zombie, health = {}, {}, nil, 100
+newHouse("R", 1100, 1100, { "shop", "hall", "mechanic" })
+player.x, player.y = 1107, 1102
+local pane, pane2 = newWindow(square(1105, 1101, 0)), newWindow(square(1105, 1103, 0))
+npc = Npc.spawn(square(1107, 1102, 0))
+npc.order = { kind = "go", x = 1112, y = 1102, z = 0 }
+npc.known = { rooms = { Rshop = true }, searched = {}, houses = {}, been = {} }
+assert(not K.Windows.begin(npc), "the shop is known, it does not lead there")
+npc.known.rooms = {}
+assert(K.Windows.begin(npc) and npc.entry.far:getRoom():getName() == "shop", "a room not seen yet may")
+npc.entry = nil
+assert(not K.Windows.begin(npc), "but not a second pane into the same one")
+npc.body.x, npc.order, npc.entry, npc.gotInto = 1090, { kind = "hold" }, nil, nil
+-- a house it did not get into is not tried again and again; hurt it looks for another one soon
+K.npcs, live = {}, {}
+newHouse("S", 1212, 1000, { "hall" })
+player.x, player.y = 1215, 1002
+npc = spawnFree(square(1205, 1002, 0))
+health, npc.denGoal = 36, "S"
+told()
+tick(300)
+assert(npc.noWayIn and npc.noWayIn.S and not told():find("into that house", 1, true), "not that one again")
+npc.noWayIn.S = 0
+tick(420)
+assert(told():find("in no state to stay out here, health 36: into that house", 1, true), "but later it is worth a try")
+health = 100
+-- who they were, and what the year has made of them
+do
+    local P, dice = K.Past, ZombRand
+    local seed = 7
+    local function rolls(a, b)
+        seed = (seed * 1103 + 12345) % 65536
+        local low, high = b and a or 0, b or a
+        return high > low and low + seed % (high - low) or low
+    end
+    local weapons = {}
+    for _, trade in ipairs(P.TRADES) do
+        for _, w in ipairs(trade.weapons) do weapons[w[1]] = w[2] end
+        for _, name in ipairs(trade.spare) do weapons[name] = weapons[name] or "none" end
+    end
+    local function make(trade, year, warm)
+        degrees = warm
+        local n = { body = newBody(5, 5), name = "Somebody" }
+        local inventory = n.body:getInventory()
+        local function add(box)
+            return function(_, full)
+                local kind = full:gsub("^Base%.", "")
+                assert(kind ~= full or full == K.Mend.RAG, "without the module: " .. full)
+                local item
+                if weapons[kind] then
+                    item = newWeapon(kind, 1, { getConditionMax = 20 })
+                    item.skill = weapons[kind]
+                    item.setCondition = function(_, v) item.getCondition = function() return v end end
+                elseif kind:find("^Bag_") then
+                    item = newBag(kind)
+                    local inside = item:getInventory()
+                    inside.AddItem = add(inside)
+                elseif kind == "WaterBottle" or kind:find("^Canteen") then
+                    item = newDrink(kind, 0.2, "water")
+                    local fluid = item:getFluidContainer()
+                    fluid.Empty = function() fluid:set(0) end
+                    fluid.addFluid = function(_, what, much) assert(what == "Water") fluid:set(much) end
+                elseif KINDS[kind] or kind:find("^%u%l+_") or kind:find("^Shoulder") or kind == "Trousers" or kind == "Boilersuit" or kind == "HolsterSimple" then
+                    item = newThing(kind, "Clothing", { getBodyLocation = kind, getCanHaveHoles = true })
+                    for _, what in ipairs({ "addRandomDirt", "addRandomBlood", "addRandomHole" }) do item[what] = function() item[what .. "s"] = (item[what .. "s"] or 0) + 1 end end
+                else
+                    item = newThing(kind, "InventoryItem", {})
+                end
+                box:put(item)
+                return item
+            end
+        end
+        inventory.AddItem = add(inventory)
+        realMake(n, trade, year)
+        return n, n.body
+    end
+    ZombRand = rolls
+    told()
+    -- everybody can be made, in the cold and in the heat, and stands there dressed, armed and able
+    for _, trade in ipairs(P.TRADES) do
+        for _, year in ipairs(P.YEARS) do
+            for _, warm in ipairs({ -10, 10, 25 }) do
+                local n, b = make(trade.id, year.id, warm)
+                assert(n.past.trade == trade.id and n.past.year == year.id, "is who it shall be")
+                assert(b.hand and weapons[b.hand:getType()], "armed: " .. trade.id)
+                local part = b.hand:getCondition() / b.hand:getConditionMax() * 100
+                assert(part >= year.worn[1] - 5 and part <= year.worn[2], "worn by the year: " .. part)
+                local fit = b:getPerkLevel("Fitness")
+                assert(fit >= year.body[1] and fit <= 10 and b:getPerkLevel(b.hand.skill) >= year.level[1], "has learned with its weapon")
+                for skill, range in pairs(trade.skills) do assert(b:getPerkLevel(skill) >= range[1], trade.id .. " knows " .. skill) end
+                local on = {}
+                for item in pairs(b.clothing) do on[item:getType()] = item end
+                assert((on.Socks_Heavy ~= nil) == (warm < P.COLD), "dressed for the weather")
+                local rags = b:getInventory():count("RippedSheets")
+                assert(rags >= year.rags[1] and rags <= year.rags[2], "bandages at hand: " .. rags)
+                assert(year.id == "bare" or K.Gear.bag(b), "a bag")
+            end
+        end
+    end
+    local story = told()
+    assert(story:find("before all this I was a nurse; a year out here: hardened. Skills: ", 1, true) and story:find("dressed for -10 degrees: ", 1, true)
+        and story:find("in my hands: ", 1, true), "the journal tells it")
+    -- a hardened one is better off than one that just gets by, on the average
+    local function average(year, what)
+        local all = 0
+        for _ = 1, 60 do local _, b = make(nil, year, 20) all = all + what(b) end
+        return all / 60
+    end
+    local function levels(b) return b:getPerkLevel("Sneak") + b:getPerkLevel("Doctor") + b:getPerkLevel(b.hand.skill) end
+    assert(average("hard", levels) > average("bare", levels) + 4, "has learned more")
+    assert(average("hard", function(b) return K.Loot.weaponValue(b.hand, b) end) > 1.5 * average("bare", function(b) return K.Loot.weaponValue(b.hand, b) end), "hits harder")
+    local seen = {}
+    for _ = 1, 400 do local year = P.pickYear() seen[year.id] = (seen[year.id] or 0) + 1 end
+    assert(seen.bare > 60 and seen.steady > seen.hard and seen.hard > 40, "some of each")
+    -- the skill decides between two weapons
+    local axeman = newBody(5, 5)
+    axeman.levels = { Axe = 6 }
+    local axe, bat2 = newWeapon("HandAxe", 1), newWeapon("BaseballBat", 1.4)
+    axe.skill = "Axe"
+    assert(K.Loot.weaponValue(axe) < K.Loot.weaponValue(bat2) and K.Loot.weaponValue(axe, axeman) > K.Loot.weaponValue(bat2, axeman), "what it is good with")
+    ZombRand, degrees = dice, nil
+    -- it is remembered over a save, and the window shows it
+    K.npcs, live, K.Save.stored = {}, {}, {}
+    player.x, player.y = 1500, 1500
+    npc = Npc.spawn(square(1500, 1500, 0))
+    npc.past = { trade = "nurse", year = "hard" }
+    fire("OnSave")
+    fire("OnGameStart")
+    tick(10)
+    assert(K.npcs[1] and K.npcs[1].past and K.npcs[1].past.trade == "nurse", "knows who it was")
+    K.npcs[1].body.levels.Doctor = 9
+    if not (K.panel and K.panel.visible) then fire("OnKeyPressed", 37) end
+    K.panel.chosen, K.panel.nextRefresh = K.npcs[1], 0
+    K.panel:prerender()
+    local lines = table.concat(K.panel.lines, "|")
+    assert(lines:find("LinePast", 1, true) and lines:find("LineHerd", 1, true), "the window shows who it is, and the book: " .. lines)
+    assert(P.best(K.npcs[1].body, 1, PerkFactory.getPerkName) == "the skill Doctor 9", "the best first")
+    fire("OnKeyPressed", 37)
+end
+-- the zombies' own book
+do
+    local name = K.Herd.file
+    assert(name and name:find("^KinWastes_zombies_%d+%.txt$") and told():find("a book of their own: " .. name, 1, true), "a second file")
+    booked, bookSays = 0, "PROBLEM zombie z9 hangs in climbfence\nPROBLEM zombie z8 has more health"
+    tick(3)
+    assert(K.Herd.problems == 2 and told():find("PROBLEM zombie z8 has more health", 1, true), "problems are in the journal, too")
+    tick(10)
+    assert(booked >= 5 and booked <= 11, "looks often, not all the time: " .. booked)
+    sumSays = "3 zombies around\nafter the NPCs: 4 noticed"
+    fire("OnSave")
+    assert(files[name]:find("z9 hangs", 1, true) and files[name]:find("after the NPCs: 4 noticed", 1, true) and #K.Herd.last == 2, "written with the save")
+    fire("OnSave")
+    assert(#K.Herd.last == 2, "no news: the window keeps the last")
+end
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

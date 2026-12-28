@@ -19,7 +19,9 @@ local S = {
     TURN_MS = 6000,         -- looking around: another way after this long
     BREATH = 0.85,          -- less than this is worth sitting down for
     WINDOW_TILES = 20,      -- a window farther away is not worth the way
-    SHELTER_MS = 120000,    -- no house to go to: look for one again after this long
+    SHELTER_MS = 120000,    -- no house to go to: look for one again after this long ...
+    NO_WAY_MS = 600000,     -- a house it did not get into is left alone so long
+    FRAIL_MS = 20000,       -- ... and so soon when it is hurt or weak: the street is no place for it
     TRIES = 2,              -- walks to one window
     GAP_MS = 500,           -- it was at something else if so long has passed
 }
@@ -124,21 +126,29 @@ function S.think(npc, now, act)
     if not here then return false end
     if not here:getRoom() then
         if not npc.denAt or now >= npc.denAt then
-            npc.dens = npc.dens or {}
+            -- It set out for one and is still out here: no way in there. (Seen in game, 0.0.26: twice to the same shut
+            -- house, two hours in the street in between)
+            npc.noWayIn = npc.noWayIn or {}
+            if npc.denGoal then npc.noWayIn[npc.denGoal] = now + S.NO_WAY_MS end
+            if not npc.dens then
+                npc.dens = {}
+                for id, till in pairs(npc.noWayIn) do npc.dens[id] = now < till or nil end
+            end
+            npc.denGoal = nil
             npc.lootNow = now
             local den = npc.known and N.findShelter(npc, npc.dens, npc.known.been)
             -- Hurt and weak it is not choosy: any house with nobody about
             if not den and npc.frail then den = N.findShelter(npc, npc.dens) end
             if den then
-                npc.dens[den.id] = true
+                npc.dens[den.id], npc.denGoal = true, den.id
                 if npc.frail then return act.goTo(npc, den.square, "in no state to stay out here, " .. npc.frail .. ": into that house") end
                 return act.goTo(npc, den.square, "nothing to do, and I do not like to stand about out here: into that house")
             end
-            npc.dens, npc.denAt = nil, now + S.SHELTER_MS
+            npc.dens, npc.denAt = nil, now + (npc.frail and S.FRAIL_MS or S.SHELTER_MS)
         end
         return lookAround(npc, now, act)
     end
-    npc.dens = nil
+    npc.dens, npc.denGoal = nil, nil
     local breath = body:getStats():get(CharacterStat.ENDURANCE)
     if breath < S.BREATH and N.sit(npc, now, act, string.format("catching my breath, %.2f", breath), 0) then return true end
     if npc.sitNext then

@@ -4,6 +4,7 @@ package kinwastes;
 final class Hooks {
     static long update;
     static long base;
+    static long breath;
     static long controls;
     static long music;
     static long threat;
@@ -21,7 +22,7 @@ final class Hooks {
     private Hooks() {}
 
     static String report() {
-        return "update=" + update + " base=" + base + " controls=" + controls + " music=" + music
+        return "update=" + update + " base=" + base + " breath=" + breath + " controls=" + controls + " music=" + music
             + " threat=" + threat + " input=" + input + " render=" + render
             + " swing=" + swing + " start=" + start + " sound=" + sound + " sight=" + sight + " window=" + window + " floor=" + floor + " path=" + path;
     }
@@ -31,6 +32,7 @@ final class Hooks {
         if (update == 0) return "update";
         StringBuilder out = new StringBuilder();
         if (base == 0) out.append(" base");
+        if (breath == 0) out.append(" breath");
         if (controls == 0) out.append(" controls");
         if (music == 0) out.append(" music");
         if (threat == 0) out.append(" threat");

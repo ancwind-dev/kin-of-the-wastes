@@ -44,9 +44,10 @@ local C = {
     MISSES = 3,             -- swings in a row that met nothing: something is between
     QUICK = 0.5,            -- a sprinter counts for so much more than another one: two of them are three, three are too many
     QUICK_READY = 6,        -- one of those is awaited with the weapon up from this far
-    LAST_BREATH = 0.3,      -- with less breath than this one or two sprinters are not run from ...
-    NEXT_BREATH = 0.5,      -- ... until there is so much again
-    LIMP = 0.75,            -- less than this left of a healthy run: a sprinter is faster (2.4 tiles a second against 3.3)
+    LAST_BREATH = 0.5,      -- with less breath than this it cannot sprint, and one that does is faster than its run ...
+    NEXT_BREATH = 0.6,      -- ... until there is so much again
+    HEELS_TILES = 5,        -- ... which matters once it is so close
+    LIMP = 0.8,             -- less than this left of a healthy sprint: a sprinter is faster (measured: 3.5 tiles a second against 4.2)
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     WEAK = 0.3,             -- less than this left of a blow (tired, aching arms): one fewer is too many
     AROUND_TILES = 7,       -- once one is after it or in sight, all this close count, behind walls and windows too ...
@@ -321,7 +322,8 @@ local function pace(npc)
     if on == (f.sprinting or false) then return end
     f.sprinting = on
     KinNative.sprint(body, on)
-    K.note(npc, string.format(on and "sprinting, one is right behind me, breath %.2f" or "%.2f breath left: running, no sprint", breath))
+    K.note(npc, string.format(on and "sprinting, one is right behind me, breath %.2f"
+        or close and "out of breath, %.2f: running, no sprint" or "some way ahead: running, no sprint, breath %.2f", breath))
 end
 
 local function stopRunning(npc, act)
@@ -372,7 +374,7 @@ local function hopeless(npc)
     if KinNative.sprinters(body, C.LOST_TILES) > 0 and KinNative.hunters(body, C.LOST_TILES, false) <= C.FEW then
         local breath, pace = body:getStats():get(CharacterStat.ENDURANCE), KinNative.pace(body)
         if pace < C.LIMP then why = string.format("I run at %.0f%% of my best", pace * 100)
-        elseif breath < (npc.spent and C.NEXT_BREATH or C.LAST_BREATH) then why = string.format("%.2f breath left", breath) end
+        elseif breath < (npc.spent and C.NEXT_BREATH or C.LAST_BREATH) and KinNative.sprinters(body, C.HEELS_TILES) > 0 then why = string.format("%.2f breath left", breath) end
     end
     if why and not npc.spent then
         K.log("no use in running from a sprinter, " .. why .. ": I stand. " .. KinNative.threats(body, C.HUNT_TILES), npc)

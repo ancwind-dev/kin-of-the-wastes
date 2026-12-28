@@ -22,6 +22,11 @@ final class Npc {
     boolean sprint;
     /** It ran in the last update: it turns in its stride. */
     boolean ran;
+    /** How fast it moved in the last update, as IsoPlayer.currentSpeed counts it: 0, 0.5 a walk, 1 a run, 1.5 a sprint. */
+    float moved;
+    float savedSpeed;
+    boolean savedRunning;
+    boolean savedSprinting;
     /** Why it does not run or sprint although it should, "" when it does: said once. */
     String gait = "";
     /** The blow Lua has asked for, one of Fight.WEAPON, SHOVE and STOMP, or null. */
@@ -59,11 +64,11 @@ final class Npc {
     IsoPlayer savedInstance;
     IsoGameCharacter savedCamera;
 
-    /** Zombies whose target is this body; found by Senses.notice, kept interested by Senses.feed. */
+    /** Zombies whose target is this body; found by Senses.notice. */
     final List<IsoZombie> chasers = new ArrayList<>();
-    boolean forgottenTold;
-    /** Zombies that lost the body from their mind while they could see it, and when. */
-    final Map<IsoZombie, Long> forgot = new IdentityHashMap<>();
+    /** Zombies between which and the body nothing blocks the sight; looked up again at this time. */
+    final List<IsoZombie> inView = new ArrayList<>();
+    long nextView;
     /** The one on the ground that is waited for, and since when. */
     IsoZombie fallen;
     long fallenAt;

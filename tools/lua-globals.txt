@@ -60,3 +60,5 @@ ISSitOnGround
 ISWorldObjectContextMenu
 getSleepingEvent
 BehaviorResult
+PerkFactory
+getClimateManager

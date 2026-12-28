@@ -4,6 +4,7 @@ require "ISUI/ISCollapsableWindow"
 require "ISUI/ISButton"
 require "ISUI/ISScrollingListBox"
 require "KinWastes/Npc"
+require "KinWastes/Herd"
 
 local K = KinWastes
 local Npc, J = K.Npc, K.Journal
@@ -202,12 +203,20 @@ local function details(npc)
     table.insert(out, text("LineBody", string.format("%.1f, %.1f, %d", b:getX(), b:getY(), math.floor(b:getZ())),
         tostring(b:getCurrentActionContextStateName()), npc.action and tostring(npc.action.Type) or "-"))
     table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-", string.format("%d", K.Mend.supply(b))))
+    table.insert(out, text("LinePast", npc.past and text("Trade_" .. npc.past.trade) or "-", npc.past and text("Year_" .. npc.past.year) or "-",
+        K.Past.best(b, 8, PerkFactory.getPerkName)))
     table.insert(out, text("LineNeeds", K.Needs.describe(npc)))
     table.insert(out, text("LineLoot", K.Loot.describe(npc)))
     table.insert(out, text("LineSwing", KinNative.attackResult(b)))
     table.insert(out, text("LineZombies"))
     local near = KinNative.threats(b, Npc.NOTICE_TILES)
     for part in near:gmatch("[^;]+") do table.insert(out, "  " .. part:gsub("^%s+", "")) end
+    return out
+end
+
+local function herd()
+    local out = { text("LineHerd", string.format("%d", K.Herd.problems), K.Herd.file or "-") }
+    for _, line in ipairs(K.Herd.last) do table.insert(out, "  " .. line) end
     return out
 end
 
@@ -219,6 +228,7 @@ function Window:prerender()
         self.nextRefresh = now + REFRESH_MS
         self:refresh()
         self.lines = self.chosen and details(self.chosen) or {}
+        for _, line in ipairs(herd()) do table.insert(self.lines, line) end
     end
 end
 

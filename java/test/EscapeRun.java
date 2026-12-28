@@ -8,6 +8,43 @@ import java.util.List;
  * z zombies. Things that stand between squares in the game take a square here.
  */
 public final class EscapeRun {
+    /** Healthy zombies leave no word, broken ones do, and both sides are counted apart. */
+    private static void book() {
+        Ledger l = new Ledger();
+        List<String> said = new ArrayList<>();
+        for (int i = 0; i <= 100; i++) {
+            long now = 1000 + i * 100L;
+            said.addAll(l.see("z1", now, "walktoward", i * 0.35, 0, Ledger.NPC, 10, false, true, 1, false, ""));
+            said.addAll(l.see("z2", now, "walktoward", i * 0.07, 5, Ledger.PLAYER, 10, false, false, 1, false, ""));
+            said.addAll(l.see("z3", now, "idle", 3, 3, Ledger.NOBODY, 0, false, false, 1, false, ""));
+        }
+        said.addAll(l.see("z1", 11100, "attack", 35, 0, Ledger.NPC, 0.6, false, true, 0.9, false, "start"));
+        said.addAll(l.see("z1", 11200, "attack", 35, 0, Ledger.NPC, 0.6, false, true, 0.9, false, "success"));
+        said.addAll(l.see("z1", 11300, "attack", 35, 0, Ledger.NPC, 0.6, false, true, 0.9, false, "success"));
+        said.addAll(l.see("z1", 11400, "idle", 35, 0, Ledger.NOBODY, 0, false, true, 0.9, false, ""));
+        check("nothing wrong with those: " + said, said.isEmpty() && l.problems == 0, null);
+        l.count(3, 2);
+        List<String> sum = l.sum();
+        check("both sides: " + sum, sum.size() == 3 && sum.get(0).startsWith("3 zombies around, 2 of them after nobody; 0 problems")
+            && sum.get(1).contains("1 noticed, at 10.0 tiles; 0 forgot") && sum.get(1).contains("others 0.7 tiles a second; 0 attacks")
+            && sum.get(2).contains("1 forgot, after 10.4 s; sprinters 3.5, others - tiles a second; 1 attacks, 1 success"), null);
+        check("no news, no sum", l.sum().isEmpty(), null);
+        for (int i = 0; i <= 420; i++) {
+            long now = 20000 + i * 100L;
+            said.addAll(l.see("hangs", now, "climbfence", 1, 1, Ledger.NOBODY, 0, false, false, 1, false, ""));
+            said.addAll(l.see("frozen", now, "walktoward", 1, 1, Ledger.NPC, 6, false, false, 1, false, ""));
+            said.addAll(l.see("blind", now, "idle", 1, 1, Ledger.NOBODY, 0, true, false, 1, false, ""));
+            said.addAll(l.see("thumps", now, "thump", 1, 1, Ledger.PLAYER, 6, false, false, 1, false, ""));
+            said.addAll(l.see("lies", now, "onground", 1, 1, Ledger.PLAYER, 6, false, false, 1, false, ""));
+            said.addAll(l.see("heals", now, "idle", 1, 1, Ledger.NOBODY, 0, false, false, i < 5 ? 1 : 2, false, ""));
+            said.addAll(l.see("off", now, "idle", 1, 1, Ledger.NOBODY, 0, false, false, 1, i > 5, ""));
+        }
+        for (String who : List.of("hangs hangs in", "frozen is after an NPC", "blind has somebody", "lies hangs in", "heals has more health", "off was switched off")) {
+            check("said once: " + who, said.stream().filter(s -> s.startsWith("PROBLEM zombie " + who)).count() == 1, null);
+        }
+        check("and no more: " + said, said.size() == 6 && l.problems == 6, null);
+    }
+
     private static int failed;
 
     private record Drawn(String[] map) implements Escape.Ground {
@@ -174,12 +211,12 @@ public final class EscapeRun {
         // Speeds: a sprinter is outrun by a healthy body, not by one that limps, but a fence holds it as long as any other
         double limping = Escape.pace(1, -0.5);
         check("the pace of a limp: " + limping, Escape.pace(1, 0) == 1 && limping > 0.5 && limping < 0.6 && Escape.pace(0, 0) < 0.5, null);
-        check("a sprinter counts more, for one that limps even more", Escape.haste(1) > 1.5 && Escape.haste(limping) > 2.2, null);
+        check("a sprinter counts more, for one that limps even more", Escape.haste(1, true) > 1.5 && Escape.haste(1, false) > 2.05 && Escape.haste(limping, true) > 2.2, null);
         Drawn field = new Drawn(new String[] {".".repeat(40), ".".repeat(40), ".".repeat(40)});
         List<int[]> one = List.of(new int[] {2, 1});
-        way = Escape.find(field, Escape.zombies(field, List.of(), one, Escape.haste(1), 8, 1), 8, 1, 1, 1);
+        way = Escape.find(field, Escape.zombies(field, List.of(), one, Escape.haste(1, true), 8, 1), 8, 1, 1, 1);
         check("from a sprinter in the open", way != null && way.x() > 20, way);
-        way = Escape.find(field, Escape.zombies(field, List.of(), one, Escape.haste(limping), 8, 1), 8, 1, 1, limping);
+        way = Escape.find(field, Escape.zombies(field, List.of(), one, Escape.haste(limping, true), 8, 1), 8, 1, 1, limping);
         check("not far when limping", way == null || way.x() < 24, way);
         java.util.Map<Long, Double> slow = Escape.zombies(field, one, List.of(), 1, 8, 1);
         java.util.Map<Long, Double> fast = Escape.zombies(field, List.of(), one, 2, 8, 1);
@@ -189,6 +226,7 @@ public final class EscapeRun {
         Drawn yard = new Drawn(new String[] {"####f####", "#..z....#".replace('z', '.'), "#########"});
         fast = Escape.zombies(yard, List.of(), List.of(new int[] {4, 1}), 2, 4, 0);
         check("a fence holds it as long", Math.abs(Escape.gap(fast, 4, 0) - 3.5) < 0.01, null);
+        book();
         long began = System.nanoTime();
         String[] wide = new String[70];
         for (int y = 0; y < 70; y++) wide[y] = ".".repeat(70);

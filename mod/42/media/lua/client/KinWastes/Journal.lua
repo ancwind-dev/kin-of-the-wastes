@@ -89,7 +89,7 @@ function J.start()
     J.nextFlush = 0
     local ok, slot = pcall(nextSlot)
     if not ok then
-        J.file = nil
+        J.file, J.slot = nil, nil
         K.log("WARN no journal file: " .. tostring(slot))
         return
     end
@@ -97,6 +97,7 @@ function J.start()
     local writer = getModStorage():writer(J.file)   -- empties what the slot held
     writer:write("Kin of the Wastes journal. Columns: real seconds, game clock | who | what\r\n")
     writer:close()
+    J.slot = slot
     K.log("journal: " .. J.FOLDER .. J.file)
     K.note(nil, "game " .. getCore():getVersion() .. ", debug " .. tostring(getDebug()) .. ", mods: " .. modList())
 end

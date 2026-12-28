@@ -75,7 +75,13 @@ local function consider(npc, window, list)
     if far:getBuilding() ~= target:getBuilding() then return end
     -- Back into a room it has not found a way from? (Seen in game, 0.0.13: in and out of the living room for the garage)
     local into = far:getRoom()
-    if into and into ~= target:getRoom() and (into == goal.from or npc.deadEnds[into]) then return end
+    if into and into ~= target:getRoom() then
+        if into == goal.from or npc.deadEnds[into] then return end
+        -- Inside already, and that room has been searched: one gets there on foot. (Seen in game, 0.0.26: three panes of a
+        -- shop broken one after the other, each time back into the same shop)
+        local def = into:getRoomDef()
+        if room and here:getBuilding() == target:getBuilding() and def and npc.known and npc.known.rooms[def:getIDString()] then return end
+    end
     table.insert(list, { window = window, near = near, far = far,
         cost = distance(near, body:getX(), body:getY()) + distance(far, goal.x, goal.y)
             - (passable(window) and W.OPEN_BONUS or 0) + (into ~= target:getRoom() and W.OTHER_ROOM or 0)
@@ -104,6 +110,8 @@ function W.begin(npc)
     npc.deadEnds = npc.deadEnds or {}
     local here = npc.body:getCurrentSquare() and npc.body:getCurrentSquare():getRoom()
     if here then npc.deadEnds[here] = true end
+    -- The last window led in there, and from there it had to come back here
+    if npc.gotInto then npc.deadEnds[npc.gotInto] = true end
     local list, seen = {}, {}
     search(npc, npc.body:getX(), npc.body:getY(), W.NEAR_NPC, list, seen)
     search(npc, npc.order.x, npc.order.y, W.NEAR_GOAL, list, seen)
@@ -117,6 +125,7 @@ function W.begin(npc)
     end
     npc.triedWindows[best.window] = true
     npc.windowsTried = npc.windowsTried + 1
+    npc.gotInto = best.far:getRoom()
     npc.entry = { window = best.window, near = best.near, far = best.far, walks = 0, work = 0, climbs = 0, pulls = 0 }
     K.log("trying the window at " .. where(best.window:getSquare()) .. " (" .. #list .. " to choose from), from "
         .. where(best.near) .. " to " .. where(best.far), npc)

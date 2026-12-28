@@ -17,7 +17,7 @@ import zombie.iso.IsoWorld;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 16;
+    public static final int API_VERSION = 17;
 
     /** The save whose NPCs were read: nothing is written anywhere else. */
     private static Path folder;
@@ -335,6 +335,16 @@ public final class KinNative {
     /** The part of all zombies that sprint in this world, 0 to 1, by its settings. */
     public static double sprinterShare() {
         return Senses.sprinterShare();
+    }
+
+    /** A look at every zombie near the player, for the book kept of them: lines about what is wrong with one, or null. */
+    public static String book(IsoPlayer player) {
+        return Senses.book(player);
+    }
+
+    /** What the book says so far, or null when nothing has happened since it was asked last. */
+    public static String bookSum() {
+        return Senses.bookSum();
     }
 
     /** What is left of a healthy body's running speed, 0 to 1. */

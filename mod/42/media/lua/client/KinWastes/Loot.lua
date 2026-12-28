@@ -64,13 +64,15 @@ local function round(value)
 end
 
 -- What a weapon does per blow and time; nil for what is of no use in a melee. (Not to be asked: isInstantExplosion. It
--- says yes to every weapon without a fuse; in 0.0.13 no NPC knew a weapon when it saw one.)
-function L.weaponValue(item)
+-- says yes to every weapon without a fuse; in 0.0.13 no NPC knew a weapon when it saw one.) With body: in its hands. A level of
+-- skill adds a third of what somebody without any does (CombatManager.applyWeaponLevelDamageModifier: 0.3 + 0.1 a level).
+function L.weaponValue(item, body)
     if item:isRanged() or item:isBroken() or item:isUseSelf() then return nil end
     local worn = item:getConditionMax() > 0 and item:getCondition() / item:getConditionMax() or 1
     if worn < 0.15 then return nil end
     local damage = (item:getMinDamage() + item:getMaxDamage()) / 2 * (1 + item:getCriticalChance() / 100)
     -- A long one keeps them off
+    if body then damage = damage * (1 + math.min(10, body:getWeaponLevel(item)) / 3) end
     return damage * item:getBaseSpeed() * (0.6 + 0.4 * worn) * (0.5 + 0.5 * item:getMaxRange())
 end
 
@@ -105,7 +107,7 @@ function L.stock(body)
     local s = { bandage = 0, food = 0, water = 0, weapons = {}, best = 0, bag = K.Gear.bag(body) }
     local function count(item)
         if instanceof(item, "HandWeapon") then
-            local value = L.weaponValue(item)
+            local value = L.weaponValue(item, body)
             table.insert(s.weapons, { item = item, value = value or 0 })
             if value and value > s.best then s.best, s.weapon = value, item end
         elseif instanceof(item, "Food") then
@@ -136,7 +138,7 @@ local function judge(body, item, s)
     end
     if instanceof(item, "HandWeapon") then
         if item:isRanged() then return nil, 0, "I cannot shoot yet" end
-        local value = L.weaponValue(item)
+        local value = L.weaponValue(item, body)
         if not value then return nil, 0, "broken, or not to hit with" end
         if value <= s.best * L.BETTER then
             local place = #s.weapons < L.WEAPONS and value >= L.SPARE and K.Gear.placeFor(body, item)
