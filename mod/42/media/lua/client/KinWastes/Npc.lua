@@ -547,6 +547,9 @@ local function think(npc, player, now)
     end
     if npc.rings and not K.Mend.urgent(body) then K.Alarm.think(npc, now, act) end
     if K.Mend.think(npc, now, act, false) then return end
+    -- On the way to one that does not come: see it through. In 0.0.19 the next cupboard and this one took turns, a step
+    -- to either side for as long as 16 s
+    if npc.meeting and npc.meeting.going and not npc.aside and K.Combat.meet(npc, now, act) then return end
     -- With an alarm in the ears nobody sits down to eat or goes through cupboards
     if not npc.rings and not npc.order.hurry then
         if K.Needs.think(npc, now, act) then return end

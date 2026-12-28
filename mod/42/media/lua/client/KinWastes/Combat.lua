@@ -68,7 +68,10 @@ local C = {
     BREAK_MS = 3000,        -- breaking free takes no longer
     LEASH = 30,             -- do not run farther than this from the player (Npc.lua: more, when more is loaded)
     PANE_TILES = 8,         -- one at a window this close is dealt with
-    PANE_MOST = 2,          -- with more about than this the glass is not broken from inside
+    PANE_MOST = 2,          -- with more about than this the glass is not broken from inside (one more, once it has begun)
+    PANE_EDGE = 0.35,       -- as close to the window as a body gets
+    BACK_MS = 1500,         -- on the run: not back to where it was going before, so soon
+    STUCK_MS = 1200,        -- on the run and not half a tile from here for so long: say why
     MEET_TILES = 14,        -- one after it within this, and not coming closer ...
     MEET_WAIT_MS = 3000,    -- ... for so long: go to meet it ...
     MEET_CLOSER = 0.7,      -- ... unless it does come, so much in that time
@@ -286,6 +289,16 @@ local function runAway(npc, now, act)
         return true
     end
     f.nextRun, f.stood, f.turnAt = now + C.RERUN_MS, nil, now + (f.goal == square and C.SAME_MS or C.TURN_MS)
+    -- There, and back, and there again gets nobody anywhere
+    if f.goal and f.goal ~= square and f.before == square and act.busy(npc) and now - f.goalAt < C.BACK_MS then
+        K.note(npc, string.format("not back to %d,%d again, on to %d,%d", square:getX(), square:getY(), f.goal:getX(), f.goal:getY()))
+        square = f.goal
+    end
+    if f.goal ~= square then
+        K.note(npc, string.format("running to %d,%d, %.1f tiles%s", square:getX(), square:getY(),
+            K.Loot.tiles(body, square), act.busy(npc) and ", in the stride" or ""))
+        f.before, f.goalAt = f.goal, now
+    end
     -- Still the same place: do not stop for it
     if f.goal ~= square or not act.busy(npc) then act.walk(npc, square) end
     f.goal = square
@@ -358,7 +371,7 @@ local function flee(npc, now, act, why)
         end
         stopStep(npc)
         f.fleeing, f.nextRun = now, now
-        f.runX, f.movedAt, f.stood, f.goal = nil, now, nil, nil
+        f.runX, f.movedAt, f.stood, f.goal, f.before = nil, now, nil, nil, nil
         f.flights = f.flights + 1
         npc.flights = (npc.flights or 0) + 1
         K.Loot.fear(npc, now)
@@ -378,6 +391,11 @@ local function flee(npc, now, act, why)
         act.setState(npc, "fleeing", "on again")
     end
     pace(npc)
+    if now - f.movedAt > C.STUCK_MS and f.goal and not f.exit and not f.stood and f.stuckAt ~= f.movedAt then
+        f.stuckAt = f.movedAt
+        K.log(string.format("PROBLEM running and not getting on: to %d,%d, %.1f tiles, %s, body %s, way %.1f tiles", f.goal:getX(), f.goal:getY(),
+            K.Loot.tiles(body, f.goal), act.busy(npc) and "walking" or "no walk", tostring(npc.bodyState), body:getPathFindBehavior2():getPathLength()), npc)
+    end
     local spent = now - f.fleeing
     if KinNative.standing(body, C.SAFE_TILES) == 0 and KinNative.hunters(body, C.LOST_TILES, false) == 0
             or spent > C.FLEE_MS then
@@ -561,12 +579,20 @@ local function atWindow(npc)
     local whole = window ~= nil and not window:IsOpen() and not window:isSmashed()
     local weapon, about, why = body:getPrimaryHandItem(), KinNative.around(body, C.AROUND_TILES), nil
     if KinNative.force(body) < C.WEAK then why = "my arms are weak"
-    elseif whole and about > C.PANE_MOST then why = string.format("%d of them about, the glass shall hold them as long as it can", about)
+    elseif whole and about > C.PANE_MOST + (npc.fighting and npc.fighting.pane == zombie and 1 or 0) then why = string.format("%d of them about, the glass shall hold them as long as it can", about)
     elseif whole and (not weapon or not instanceof(weapon, "HandWeapon") or weapon:isBroken()) then why = "not with bare hands through the glass" end
     if why and npc.paneTold ~= why then K.note(npc, "one is at the window, but " .. why) end
     npc.paneTold = why
     if why then return nil end
     return zombie, sill, whole
+end
+
+-- How far the body is from the edge of its square where the window is
+local function toEdge(body, sill, zombie)
+    local square = zombie:getCurrentSquare()
+    local dx, dy = square:getX() - sill:getX(), square:getY() - sill:getY()
+    if math.abs(dx) > math.abs(dy) then return dx > 0 and sill:getX() + 1 - body:getX() or body:getX() - sill:getX() end
+    return dy > 0 and sill:getY() + 1 - body:getY() or body:getY() - sill:getY()
 end
 
 -- Up to the window and at it. False: that does not work
@@ -597,6 +623,11 @@ local function throughWindow(npc, zombie, sill, whole, gap, now, act)
         act.halt(npc)
         act.setAim(npc, true, now)
         body:faceThisObject(zombie)
+        -- Pressed against the wall already: it has to come closer itself
+        if toEdge(body, sill, zombie) <= C.PANE_EDGE then
+            stopStep(npc)
+            return true
+        end
         local angle = math.atan2(zombie:getY() - body:getY(), zombie:getX() - body:getX())
         stepCloser(npc, angle < 0 and angle + 2 * math.pi or angle, now)
         return true

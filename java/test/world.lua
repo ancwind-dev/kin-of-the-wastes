@@ -209,7 +209,7 @@ function newObject(at, more)
     table.insert(at.things, o)
     return o
 end
-SeatingManager = { getInstance = function() return { getTilePositionCount = function(_, o) return o.seat and 1 or 0 end,
+SeatingManager = { getInstance = function() return { getTilePositionCount = function(_, o) return (o.seat or o.bed) and 1 or 0 end,
     getFacingDirection = function() return "N" end } end }
 ISEatFoodAction = { new = function(_, c, item, share) return { character = c, ticks = 30, perform = function()
     assert(c.inventory:contains(item), "eats out of the bag")
@@ -241,8 +241,7 @@ ISRestAction = { new = function(_, c, seat) return { character = c, ticks = 10, 
 ISSitOnGround = { new = function(_, c) return { character = c, ticks = 10, perform = function()
     assert(c.state == nil, "sits down from " .. tostring(c.state)) c.state = "sitonground-sitting" end } end }
 ISWorldObjectContextMenu = { getBedQuality = function(_, bed) return bed and "goodBed" or "floor" end,
-    onGetOnBed = function(c, bed) ISTimedActionQueue.add({ character = c, ticks = 30, perform = function()
-        if not noBed then c.state = "onbed" c.x, c.y = bed:getSquare():getX() + 0.5, bed:getSquare():getY() + 0.5 end end }) end }
+    onGetOnBed = function() error("nobody lies down: the game cannot draw it") end }
 function getSleepingEvent() return { setPlayerFallAsleep = function(_, c, h) slept = h end } end
 -- A house of several rooms in a row, five by five each
 function newHouse(id, x, y, names)
@@ -438,7 +437,7 @@ KinNative = {
     arms = function(b) return now < (b.armsUntil or 0) and "recovering" or "ready" end,
     hunters = function(b, r, inSight)
         if sieger and not inSight and math.abs(sieger.x - b.x) <= r then return crowd or 1 end
-        if not zombie or zombie.down or not zombie.after or math.abs(zombie.x - b.x) > r then return 0 end
+        if not zombie or zombie.down or not zombie.after or math.abs(zombie.x - b.x) > r or (inSight and zombie.hidden) then return 0 end
         return crowd or 1
     end,
     around = function(b, r)
@@ -481,6 +480,7 @@ KinNative = {
         return square(math.floor(b.x + (b.x >= zombie.x and 8 or -8)), math.floor(b.y), 0)
     end,
     standing = function(b, r)
+        if zombie and zombie.hidden then return 0 end
         if not zombie or zombie.down or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
@@ -526,6 +526,7 @@ KinNative = {
     takeNote = function() return table.remove(notes, 1) end, takeNews = function() return table.remove(news, 1) end,
     describe = function() described = described + 1 return "fine" end,
     nearestZombie = function(b, r)
+        if zombie and zombie.hidden then return nil end
         if zombie and zombie.sill then return nil end
         if zombie and math.abs(zombie.x - b.x) <= r and math.abs(zombie.y - b.y) <= r then return zombie end
         return nil

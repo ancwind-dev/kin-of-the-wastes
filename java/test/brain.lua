@@ -776,7 +776,8 @@ zombie = newZombie(body.x + 5, body.y)
 body.stats.ENDURANCE = 1
 tick(300)
 assert(zombie == nil and body.state == nil, "gets up and kills it")
--- tired: into the bed in the other room, as long as a player sleeps
+-- tired: onto the bed in the other room, as long as a player sleeps
+noSeat = nil
 newObject(square(67, 202, 0), { bed = true, BedType = "goodBed" })
 body.stats.FATIGUE = 0.7
 body.moods.pain, npc.needAt = 2, nil
@@ -784,7 +785,7 @@ tick(80)
 assert(not body.asleep and npc.need == nil, "too much pain to sleep")
 body.moods.pain = 0
 tick(400)
-assert(body.asleep and body.state == "onbed" and body.lies == "Asleep", "asleep in the bed: " .. npc.state)
+assert(body.asleep and body.state == "sitonfurniture" and body.x > 67, "asleep on the bed, sitting: " .. npc.state)
 assert(math.abs(slept - 7) < 0.01 and math.abs(body.wakes - 19) < 0.01, "for as long as a player: " .. slept)
 tick(100)
 assert(body.asleep, "sleeps on")
@@ -792,7 +793,7 @@ hours = 19.1
 tick(60)
 assert(not body.asleep and body.state == nil and npc.need == nil, "wakes and gets up: " .. tostring(body.state))
 -- no way into the bed: beside it; and a zombie wakes it, farther ones do not
-noBed, body.stats.FATIGUE, hours = true, 0.7, 12
+noSeat, body.stats.FATIGUE, hours = true, 0.7, 12
 npc.needAt = nil
 tick(500)
 assert(body.asleep and body.state == "sitonground-sitting", "sleeps beside the bed: " .. npc.state)
@@ -804,7 +805,7 @@ for _ = 1, 400 do if zombie then tick(1) end end
 assert(not body.asleep and zombie == nil and body.stats.PANIC >= 70, "wakes, and fights for its life")
 body.stats.PANIC = 0
 -- an order wakes it, too
-noBed, body.stats.FATIGUE = nil, 0.7
+noSeat, body.stats.FATIGUE = nil, 0.7
 npc.needAt, npc.needFailed = nil, nil
 for _ = 1, 600 do if not body.asleep then tick(1) end end
 assert(body.asleep, "asleep again")
@@ -826,7 +827,7 @@ assert(npc.body.asleep and math.abs(npc.body.x - 50.5) < 0.1, "sleeps where it w
 story = files[K.Journal.file]
 for _, part in ipairs({ "drinking: thirst 0.18, 50% of my Base.WaterBottle", "drank 50% of Base.WaterBottle", "ate 100% of Base.Apple", "ate 50% of Base.Bread",
     "drank from the tap", "filled Base.WaterBottle", "thirst 0 -> 1 of 4", "hungry, and nothing I can eat", "resting: breath 0.40, there is a seat",
-    "I have my breath back", "the ground will do", "too much pain to sleep", "asleep on goodBed, for 7.0 h", "slept enough", "a zombie is very close",
+    "I have my breath back", "the ground will do", "too much pain to sleep", "asleep on goodBed, body sitonfurniture, for 7.0 h", "I cannot sit down on the bed, sleeping beside it", "slept enough", "a zombie is very close",
     "an order", "not out here: into that house", "feels: thirst" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
@@ -984,6 +985,22 @@ tick(40)
 assert(math.abs(npc.body.x - home) < 3 and not (npc.meeting and npc.meeting.going), "lets one come that does")
 tick(600)
 assert(zombie == nil, "and kills it")
+-- one behind a wall, and the way to it leads away from it first: the way there and the next cupboard do not take turns (seen in game, 0.0.19)
+npc.noLoot, npc.lootAt, npc.meeting = nil, nil, nil
+local row = {}
+for x = 61, 69, 2 do table.insert(row, newContainer(square(x, 404, 0), "crate", { newWeapon("Sledge", 30) })) end
+zombie = newZombie(npc.body.x + 4.8, npc.body.y)
+zombie.after, zombie.speed, zombie.hidden = npc.body, 0, true
+local turns, was = 0, npc.state
+for _ = 1, 120 do
+    tick(1)
+    if npc.state ~= was and npc.state == "going to meet it" then turns = turns + 1 end
+    was = npc.state
+    zombie.x = npc.body.x + (was == "going to meet it" and 5.3 or 4.8)
+end
+assert(turns == 1 and npc.state == "going to meet it", "sees it through: " .. turns .. " " .. npc.state)
+zombie = nil
+npc.noLoot = true
 stalks = nil
 
 -- nothing left to look for: a stock, then a look out of the windows and a rest in between
@@ -1039,6 +1056,27 @@ npc = Npc.spawn(square(300, 500, 0))
 npc.body.inventory:put(newWeapon("BaseballBat", 1))
 tick(20)
 assert(npc.state == "looking around" and npc.body.looks, "looks around: " .. npc.state)
+-- with looking for things switched off it passes the time all the same (seen in game, 0.0.19: 95 s on one spot)
+K.npcs, live = {}, {}
+player.x, player.y = 62, 502
+npc = Npc.spawn(square(62, 502, 0))
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+npc.noLoot = true
+seen1.curtain, seen2.curtain = nil, nil
+until_("keeping a lookout", 300)
+-- on the run it does not turn back and forth between two places, and says so when it gets nowhere
+local realRetreat, flip, asked = KinNative.retreat, false, {}
+KinNative.retreat = function()
+    flip = not flip
+    return square(flip and 66 or 63, 503, 0)
+end
+crowd = 5
+zombie = newZombie(npc.body.x + 3, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0
+tick(60)
+assert(npc.state == "fleeing" or npc.state == "breaking free", "runs: " .. npc.state)
+KinNative.retreat, crowd, zombie = realRetreat, nil, nil
+tick(400)
 -- more is loaded on a large screen
 loadedTiles = 152
 tick(40)
@@ -1049,7 +1087,7 @@ assert(Npc.FAR_TILES == 45 and K.Combat.LEASH == 33 and K.Loot.LEASH == 28, "and
 story = files[K.Journal.file]
 for _, part in ipairs({ "one is at the window, ", "through the glass before it is in", "through the open window before it is in", "the glass shall hold them",
     "I do not get at the one behind the window", "it climbs in, let it come", "it does not come: going to meet it", "I would go to meet it, but: 3 of them",
-    "tiles to it, not worth it", "for a stock of ", "nothing to do for now", "into that house", "the game has loaded 152 tiles across" }) do
+    "tiles to it, not worth it", "not back to ", "running to ", "for a stock of ", "nothing to do for now", "into that house", "the game has loaded 152 tiles across" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 

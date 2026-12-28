@@ -3,8 +3,11 @@
 --   thirsty: it drinks at a tap close by, else from its bottle, and fills its bottles where there is clean water;
 --   hungry: it eats what it carries, first what will spoil, and no more than it needs of it;
 --   out of breath: it sits down, on a chair if there is one in the room, and gets up again when it has recovered;
---   tired: it looks for a bed in the house, or for a house, or lies down where it is. It sleeps as long as a player would,
---   and like a player it cannot fall asleep in pain, in panic or with zombies about.
+--   tired: it looks for a bed in the house, or for a house, or sits down where it is. It sleeps as long as a player would,
+--   and like a player it cannot fall asleep in pain, in panic or with zombies about. In a bed it sleeps sitting, as a
+--   player who has sat down on it does. The game has a way of lying down, too, but nothing in the game calls it, and it
+--   is not finished: the body is not raised to the mattress when it is drawn, so the bed hides half of it and the rest
+--   hangs in the air (seen in game, 0.0.19).
 -- A sleeper notices nobody before they are very close (SleepingEvent.update has the same for players).
 
 require "KinWastes/Journal"
@@ -36,7 +39,7 @@ local N = {
     WAKE_TILES = 3,         -- a zombie this close wakes a sleeper
     HURT = 2,               -- and so does losing this much health
     WAKE_MS = 3000,         -- the game wakes the body within this time
-    LIE_MS = 2500,          -- in bed, before the eyes shut: the animation takes that long
+    LIE_MS = 2500,          -- on the bed, before the eyes shut
     GRACE_MS = 1000,        -- the body follows an action within this time
     LONGEST_MS = 60000,     -- no single thing here takes this long
     RISE_MS = 5000,         -- nor does getting up take this long
@@ -478,41 +481,31 @@ local function consume(npc, now, act)
     return begin(npc, act, "use", action, now)
 end
 
--- Into the bed as the game does it; the queue then holds the way there and the lying down
-local function getOnBed(npc, now, act)
-    local body, job = npc.body, npc.need
-    local facing = SeatingManager.getInstance():getFacingDirection(job.bed)
-    if not job.bed:hasSpriteGrid() or not (facing == "N" or facing == "S" or facing == "W" or facing == "E") then return false end
-    act.halt(npc)
-    ISWorldObjectContextMenu.onGetOnBed(body, job.bed)
-    local queue = ISTimedActionQueue.getTimedActionQueue(body).queue
-    npc.action = queue[#queue]
-    if not npc.action then return false end
-    job.step, job.action, job.since, job.over = "lie", npc.action, now, nil
-    return true
-end
-
--- Sitting or lying down: from the best place to the plainest one
+-- Sitting down: from the best place to the plainest one
 local function settle(npc, now, act)
     local body, job = npc.body, npc.need
     local step = job.step
     -- The action is over, the body may be a moment behind
-    if step == "sit" or step == "lie" or step == "squat" then
+    if step == "sit" or step == "squat" then
         job.over = job.over or now
         if now - job.over < N.GRACE_MS then return true end
+    end
+    if step == "bed" then
+        if SeatingManager.getInstance():getTilePositionCount(job.bed) > 0 then
+            job.seat, step = job.bed, "seat"
+        else
+            K.note(npc, "not a bed one can sit down on, sleeping beside it")
+        end
     end
     if step == "seat" then
         return begin(npc, act, "path", ISPathFindAction:pathToSitOnFurniture(body, job.seat, true), now)
     elseif step == "path" and job.action.goalFurnitureObject then
+        -- Which side of the bed it is, the way has decided
+        if job.bed then job.bed = job.action.goalFurnitureObject end
         return begin(npc, act, "sit", ISRestAction:new(body, job.action.goalFurnitureObject, true), now)
     elseif step == "path" or step == "sit" then
-        K.note(npc, "I cannot sit there, the ground will do")
-        setFailed(npc, job.seat, now)
-    elseif step == "bed" then
-        if getOnBed(npc, now, act) then return true end
-        K.note(npc, "not a bed one can lie down on by itself, sleeping beside it")
-    elseif step == "lie" then
-        K.note(npc, "did not get into the bed, sleeping beside it")
+        K.note(npc, job.bed and "I cannot sit down on the bed, sleeping beside it" or "I cannot sit there, the ground will do")
+        if not job.bed then setFailed(npc, job.seat, now) end
     elseif step == "squat" then
         return giveUp(npc, now, job.kind, "I cannot even sit down, body " .. tostring(npc.bodyState))
     end
@@ -579,7 +572,7 @@ local function fallAsleep(npc, now)
     job.sleptAt = getGameTime():getWorldAgeHours()
     job.till, job.health = job.sleptAt + hours, body:getBodyDamage():getOverallBodyHealth()
     npc.state = "asleep"
-    K.log(string.format("asleep on %s, for %.1f h until %.1f o'clock, tiredness %.2f", quality, hours, till, fatigue), npc)
+    K.log(string.format("asleep on %s, body %s, for %.1f h until %.1f o'clock, tiredness %.2f", quality, tostring(npc.bodyState), hours, till, fatigue), npc)
 end
 
 local function awake(npc)
@@ -679,10 +672,6 @@ function N.guard(npc, now, act)
             rise(npc, now, act, job.least and job.least > 0 and "rested enough" or "I have my breath back")
         end
     elseif job.kind == "sleep" then
-        if npc.bodyState == "onbed" and not job.shut then
-            job.shut = true
-            body:setVariable("OnBedAnim", "Asleep")
-        end
         if now - job.down >= N.LIE_MS then
             local no = sleepless(body, s)
             if no then

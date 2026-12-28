@@ -5,7 +5,7 @@
 --   short of breath: it sits down (KinWastes/Needs);
 --   in a house: a look out of a window, then a rest on a chair, then the next window;
 --   no house to go to: it looks around, now this way, now that.
--- Only when KinWastes/Loot has found nothing to do, and not when told to stay or not to look for things. Anything else,
+-- Only when KinWastes/Loot has found nothing to do or is switched off, and not when told to stay. Anything else,
 -- a zombie first of all, ends it at once.
 
 require "KinWastes/Journal"
@@ -108,7 +108,7 @@ end
 -- True while it is busy with that. act comes from Npc.lua.
 function S.think(npc, now, act)
     local body, order = npc.body, npc.order
-    if npc.noLoot or order.kind ~= "hold" or order.strict or npc.rings or not npc.lootAt or not L.safe(body) then
+    if order.kind ~= "hold" or order.strict or npc.rings or not (npc.lootAt or npc.noLoot) or not L.safe(body) then
         drop(npc)
         return false
     end
