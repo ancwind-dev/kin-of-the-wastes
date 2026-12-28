@@ -552,7 +552,9 @@ player = { x = 10, y = 10, isDead = function() return false end, getZ = function
 function getSpecificPlayer() return player end
 function getPlayer() return player end
 function addZombiesInOutfit() return list({ { doSprinter = function() sprintersMade = (sprintersMade or 0) + 1 end } }) end
-bat = { class = "HandWeapon", isEmittingLight = function() return false end, getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
+bat = { class = "HandWeapon", isRanged = function() return false end, isUseSelf = function() return false end, getCondition = function() return 10 end,
+    getConditionMax = function() return 10 end, getMinDamage = function() return 1.17 end, getMaxDamage = function() return 1.17 end,
+    getCriticalChance = function() return 0 end, getBaseSpeed = function() return 1 end, isEmittingLight = function() return false end, getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
 worn = 0
 function newBody(x, y, z)
     return { class = "IsoPlayer", x = x + 0.5, y = y + 0.5, z = z, said = 0,
@@ -632,7 +634,7 @@ function onDisk(t)
     return out
 end
 KinNative = {
-    apiVersion = function() return 18 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 19 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
     -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
     pack = function(b)
@@ -714,6 +716,9 @@ KinNative = {
     sprinters = function(b, r) return zombie and zombie.after == b and zombie.sprints and not zombie.down and math.abs(zombie.x - b.x) <= r * 1.7 and (crowd or 1) or 0 end,
     isSprinter = function(z) return z.sprints == true end, sprinterShare = function() return share or 0 end, pace = function() return limp or 1 end,
     fallen = function(b, r) return downed and math.abs(downed.x - b.x) <= r and downed or nil end,
+    doorway = function(b) doorsSought = (doorsSought or 0) + 1 return doorAt and square(doorAt[1], doorAt[2], 0) or nil end,
+    doorSide = function() return doorAt and square(doorAt[1] - 1, doorAt[2], 0) or nil end,
+    doorBehind = function() return not doorShut end, through = function() return inside or 0 end,
     besieger = function(b, r) return zombie and zombie.sill and math.abs(zombie.x - b.x) <= r and zombie or nil end,
     sill = function(b, z) return z.sill end,
     fence = function(b) return b.fence or "" end,

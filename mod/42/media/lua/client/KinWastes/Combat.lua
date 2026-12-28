@@ -10,12 +10,14 @@
 -- One behind a tall fence is no enemy at all: only spears and knives get through (KinNative.nearestZombie knows).
 -- One at a window is hit through it, as a player does; the glass breaks with the first blow. Only with several outside it
 -- is left whole as long as it holds. And with one or two after it that do not come, it goes to meet them (C.meet).
+-- How many are too many, whom to let be and when to hold a doorway is up to KinWastes/Tactics.
 -- Where to step is KinNative.wayBack, where to run KinNative.retreat: away from all of them, round corners, over fences
 -- and out of windows too, and not too far from the player.
 
 require "KinWastes/Journal"
 require "KinWastes/Mend"
 require "KinWastes/Gear"
+require "KinWastes/Tactics"
 
 local K = KinWastes
 local C = {
@@ -42,17 +44,14 @@ local C = {
     COMPANY = 3,            -- so many together ...
     COMPANY_TILES = 4,      -- ... this close to each other are not walked up to
     MISSES = 3,             -- swings in a row that met nothing: something is between
-    QUICK = 0.5,            -- a sprinter counts for so much more than another one: two of them are three, three are too many
     QUICK_READY = 6,        -- one of those is awaited with the weapon up from this far
     LAST_BREATH = 0.5,      -- with less breath than this it cannot sprint, and one that does is faster than its run ...
     NEXT_BREATH = 0.6,      -- ... until there is so much again
     HEELS_TILES = 5,        -- ... which matters once it is so close
     LIMP = 0.8,             -- less than this left of a healthy sprint: a sprinter is faster (measured: 3.5 tiles a second against 4.2)
-    MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     WEAK = 0.3,             -- less than this left of a blow (tired, aching arms) ...
     WEAK_MANY = 2,          -- ... and so many are too many: a shove at one leaves the other its bite
-    AROUND_TILES = 7,       -- once one is after it or in sight, all this close count, behind walls and windows too ...
-    AROUND = 4,             -- ... when there are so many: a house does not hold them long, and more will come
+    AROUND_TILES = 7,       -- once one is after it or in sight, all this close count, behind walls and windows too: a house does not hold them long
     FEW = 2,                -- so many that are still after it are no reason to run on ...
     LEAD_MS = 3000,         -- ... after so long a run ...
     LEAD_TILES = 8,         -- ... with nobody on its feet closer than this
@@ -118,7 +117,9 @@ local function begin(npc, now, act)
         K.note(npc, "time goes at its normal pace again: I am in danger")
     end
     npc.fighting = { since = now, hits = KinNative.hits(npc.body), swings = npc.swings, steps = 0, flights = 0,
-        missed = 0, touched = KinNative.touched(npc.body), learned = npc.learned or 0 }
+        missed = 0, touched = KinNative.touched(npc.body), learned = npc.learned or 0,
+        health = npc.body:getBodyDamage():getOverallBodyHealth() }
+    npc.letBe = nil
     K.note(npc, "zombies are close. " .. KinNative.threats(npc.body, K.Npc.FIGHT_TILES))
 end
 
@@ -150,6 +151,7 @@ function C.finish(npc, why, now, act)
     K.log(string.format("fight over (%s): %.1f s, %d swings asked, %d hits, %d steps back, %d flights, health %.0f, force %.2f, learned %.1f",
         why, (now - f.since) / 1000, npc.swings - f.swings, KinNative.hits(npc.body) - f.hits, f.steps, f.flights,
         npc.body:getBodyDamage():getOverallBodyHealth(), KinNative.force(npc.body), (npc.learned or 0) - f.learned), npc)
+    K.Tactics.learn(npc)
     npc.fighting = nil
     npc.quarry = nil
     npc.noFlight = nil
@@ -165,6 +167,10 @@ local function stepBack(npc, now)
     if f.closing then stopStep(npc) end
     f.closing = nil
     local angle = KinNative.wayBack(npc.body, C.STEP_TILES, C.LEASH)
+    if K.Tactics.tied(npc, angle) then
+        stopStep(npc)
+        return false
+    end
     if angle < 0 then
         if not f.cornered then
             f.cornered = true
@@ -221,15 +227,15 @@ local function await(npc, zombie, gap, now, act)
     return true
 end
 
--- Why to run, or nil. quick: how many of them sprint
-local function danger(health, standing, bleeding, around, force, quick)
-    local extra, fast = quick * C.QUICK, quick > 0 and string.format(", %d of them fast", quick) or ""
-    if around > 0 and around + extra >= C.AROUND then return string.format("%d of them around me%s", around, fast) end
-    if standing == 0 then return nil end
-    if standing + extra >= C.MANY then return string.format("%d of them%s", standing, fast) end
-    if force < C.WEAK and standing + extra >= C.WEAK_MANY then
+-- Why to run, or nil. quick: how many of them sprint; limit: how many it can take (KinWastes/Tactics)
+local function danger(health, standing, bleeding, around, force, quick, limit)
+    local extra, fast = quick * K.Tactics.QUICK, (quick > 0 and string.format(", %d of them fast", quick) or "") .. string.format("; I can take %.1f", limit)
+    if standing > 0 and force < C.WEAK and standing + extra >= C.WEAK_MANY then
         return string.format("%d of them and little strength left, %.2f", standing, force)
     end
+    if around > 0 and around + extra >= limit then return string.format("%d of them around me%s", around, fast) end
+    if standing == 0 then return nil end
+    if standing + extra >= limit then return string.format("%d of them%s", standing, fast) end
     if health < C.HURT then return string.format("health %.0f", health) end
     if bleeding then return string.format("bleeding, health %.0f", health) end
     if health < C.WORN and standing >= 3 then return string.format("%d of them and health %.0f", standing, health) end
@@ -445,7 +451,7 @@ local function flee(npc, now, act, why)
         local left, health = KinNative.hunters(body, C.LOST_TILES, false), body:getBodyDamage():getOverallBodyHealth()
         -- With weak arms the second one would only make it run again (seen in game, 0.0.15: five times in a row)
         local few = KinNative.force(body) < C.WEAK and C.FEW - 1 or C.FEW
-        if left + quick * C.QUICK <= few and health >= C.WORN and KinNative.around(body, C.LEAD_TILES) == 0 then
+        if left + quick * K.Tactics.QUICK <= few and health >= C.WORN and KinNative.around(body, C.LEAD_TILES) == 0 then
             K.note(npc, string.format("ran for %.1f s, only %d still after me: let them come, one by one", spent / 1000, left))
             stopRunning(npc, act)
             return false
@@ -517,6 +523,7 @@ end
 
 local function stepCloser(npc, angle, now)
     local body, f = npc.body, npc.fighting
+    if K.Tactics.tied(npc, angle) then return stopStep(npc) end
     if f.stepping and not f.closing then stopStep(npc) end
     if not f.stepping then
         f.stepping, f.stepX, f.stepY, f.stepAngle, f.closing = now, body:getX(), body:getY(), angle, true
@@ -602,6 +609,15 @@ local function strike(npc, zombie, gap, now, act)
     return true
 end
 
+-- What the doorway needs (KinWastes/Tactics)
+C.strike, C.stepCloser, C.stopStep, C.pace = strike, stepCloser, stopStep, pace
+
+-- Neither a step nor a flight any more
+function C.standFirm(npc, act)
+    stopStep(npc)
+    if npc.fighting.fleeing then stopRunning(npc, act) else act.halt(npc) end
+end
+
 -- The zombie at a window it could be hit through, and the square to do it from; or nil
 local function atWindow(npc)
     local body = npc.body
@@ -683,7 +699,7 @@ end
 local function unfit(body, zombie)
     local health, breath = body:getBodyDamage():getOverallBodyHealth(), body:getStats():get(CharacterStat.ENDURANCE)
     local hunters = math.max(KinNative.hunters(body, C.MEET_TILES, false), KinNative.around(body, C.AROUND_TILES))
-    if hunters + KinNative.sprinters(body, C.MEET_TILES) * C.QUICK > C.FEW then return string.format("%d of them", hunters) end
+    if hunters + KinNative.sprinters(body, C.MEET_TILES) * K.Tactics.QUICK > C.FEW then return string.format("%d of them", hunters) end
     if KinNative.company(body, zombie, C.COMPANY_TILES) >= C.COMPANY then return "it is not alone" end
     if health < C.WORN then return string.format("health %.0f", health) end
     if KinNative.force(body) < 0.5 then return string.format("weak arms, %.2f", KinNative.force(body)) end
@@ -736,6 +752,14 @@ function C.meet(npc, now, act)
     return true
 end
 
+-- Does its order lead right among them?
+local function among(npc, zombie)
+    local o = npc.order
+    if o.kind ~= "go" then return false end
+    local dx, dy = o.x + 0.5 - zombie:getX(), o.y + 0.5 - zombie:getY()
+    return dx * dx + dy * dy < C.COMPANY_TILES * C.COMPANY_TILES
+end
+
 -- Called every think. True: the fight has this moment, nothing else is to be done.
 -- act = { halt, walk, busy, setAim, setState } comes from Npc.lua.
 function C.think(npc, now, act)
@@ -743,6 +767,7 @@ function C.think(npc, now, act)
     local f = npc.fighting
     if f then f.now = now end
     if f and f.fleeing then
+        if K.Tactics.seek(npc, now, act, KinNative.hunters(body, C.LOST_TILES, false), KinNative.sprinters(body, C.LOST_TILES)) then return true end
         if flee(npc, now, act) then return true end
         -- Safe, or turning round: go on below
     end
@@ -751,8 +776,12 @@ function C.think(npc, now, act)
     local standing = math.max(KinNative.standing(body, Npc.FIGHT_TILES), KinNative.hunters(body, C.HUNT_TILES, true))
     local bleeding = health < C.WORN and K.Mend.urgent(body)
     local around = (standing > 0 or KinNative.hunters(body, C.HUNT_TILES, false) > 0) and KinNative.around(body, C.AROUND_TILES) or 0
-    local why = npc.fight and danger(health, standing, bleeding, around, KinNative.force(body), KinNative.sprinters(body, C.HUNT_TILES)) or nil
+    local count, quick = math.max(standing, around), KinNative.sprinters(body, C.HUNT_TILES)
+    local limit, how
+    if count > 0 then limit, how = K.Tactics.limit(npc) end
+    local why = npc.fight and count > 0 and danger(health, standing, bleeding, around, KinNative.force(body), quick, limit) or nil
     if why and hopeless(npc) then why = nil end
+    if why and not f and K.Tactics.quiet(npc) then why = nil end
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
     local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES + (f and C.LINGER or 0)
@@ -760,6 +789,7 @@ function C.think(npc, now, act)
     local zombie = npc.fight and KinNative.nearestZombie(body, radius) or nil
     -- It has come after all: from now on it counts again, or the fight would be over after every shove (0.0.13)
     if ignoring and zombie then npc.ignoreUntil, ignoring = nil, false end
+    if f and f.hold and K.Tactics.hold(npc, now, act, zombie, zombie and gapTo(body, zombie), count, quick, bleeding) then return true end
     if not zombie and why and not (npc.noFlight and now < npc.noFlight) then
         if not wayOut(npc, now) then
             npc.noFlight = now + C.NOWHERE_MS
@@ -774,11 +804,18 @@ function C.think(npc, now, act)
         if f then C.finish(npc, ignoring and "out of reach" or "nobody left", now, act) end
         return false
     end
+    if not f and not why and not sill and K.Tactics.leave(npc, zombie, now) then
+        -- Sent right among them: Npc.lua gives such an order up
+        if among(npc, zombie) then npc.flights = C.MAX_FLIGHTS end
+        return false
+    end
     if not f then
         begin(npc, now, act)
         f = npc.fighting
         f.now = now
     end
+    if count > 0 then K.Tactics.size(npc, now, count, quick, limit, how) end
+    if not sill and K.Tactics.seek(npc, now, act, count, quick) then return true end
     if flee(npc, now, act, why) then return true end
     -- All of them are down: the wound first. One that gets up is run from (seen in game, 0.0.9: bled to death over them)
     if npc.mending or (bleeding and standing == 0) then
@@ -830,10 +867,7 @@ function C.think(npc, now, act)
     local company = zombie:isOnFloor() and 0 or KinNative.company(body, zombie, C.COMPANY_TILES)
     if company >= C.COMPANY then
         npc.ignoreUntil = now + C.IGNORE_MS
-        local o = npc.order
-        local dx, dy = (o.x or 0) + 0.5 - zombie:getX(), (o.y or 0) + 0.5 - zombie:getY()
-        -- Sent right among them: Npc.lua gives such an order up
-        if o.kind == "go" and dx * dx + dy * dy < C.COMPANY_TILES * C.COMPANY_TILES then npc.flights = C.MAX_FLIGHTS end
+        if among(npc, zombie) then npc.flights = C.MAX_FLIGHTS end
         C.finish(npc, string.format("%d of them together, I am not walking into that", company), now, act)
         return false
     end

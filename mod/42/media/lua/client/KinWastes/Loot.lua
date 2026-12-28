@@ -470,6 +470,8 @@ local function shun(npc, now, x, y)
     table.insert(npc.fears, { x = x, y = y, till = now + L.FEAR_MS })
 end
 
+L.shun = shun
+
 -- A flight begins here. Where it was going to is no better: in 0.0.24 it ran from there, set out for the house next to
 -- it a moment later, and died there
 function L.fear(npc, now)

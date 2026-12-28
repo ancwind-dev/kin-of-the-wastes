@@ -159,6 +159,7 @@ assert(not npc.fighting and not npc.body.step and not npc.body.aim, "stands easy
 -- too many: runs until they are far, then stops running
 crowd = 5
 zombie = newZombie(npc.body.x + 4, npc.body.y)
+zombie.after, zombie.speed = npc.body, 0
 attacks = 0
 tick(3)
 assert(npc.state == "fleeing" and npc.body.running and not npc.body.aim, "runs from five")
@@ -260,11 +261,12 @@ tick(200)
 company, zombie = 3, newZombie(npc.body.x + 5, npc.body.y)
 zombie.tough, home = true, npc.body.x
 tick(100)
-assert(math.abs(npc.body.x - home) < 0.3 and not npc.fighting, "does not walk into a group: " .. npc.body.x - home)
-npc.ignoreUntil, npc.body.said = nil, 0
+assert(npc.body.x < home - 5 and not npc.fighting, "does not walk into a group, but out of its way: " .. npc.body.x - home)
+npc.ignoreUntil, npc.body.said, npc.asideAt = nil, 0, nil
+zombie.x, home = npc.body.x + 5, npc.body.x
 Npc.go(npc, square(math.floor(zombie.x), 12, 0))
 tick(100)
-assert(npc.order.kind == "hold" and npc.body.said == 1 and math.abs(npc.body.x - home) < 1, "nor is it sent there")
+assert(npc.order.kind == "hold" and npc.body.said == 1 and npc.body.x < home + 1, "nor is it sent there")
 company, zombie, npc.ignoreUntil = nil, nil, nil
 tick(100)
 -- behind a tall fence: does not climb over to them, goes out of their way, but stays when told to
@@ -491,7 +493,7 @@ local story = files[K.Journal.file]
 for _, part in ipairs({ "order: go to 22,12,0", "not going all the way round", "climbed from", "window: trying to open it", "window: does not give in 15 s", "breaking free", "over a low fence", "running away: bleeding, health 60", "tearing up Base.Tshirt_DefaultTEXTURE_TINT", "bandaging Hand_L with Base.RippedSheets", "nothing left to bandage", "disturbed while", "wounded by the player", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
     "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at",
     "learned: Blunt is now 1", "it stays behind the fence", "met nothing", "slipped off the fence", "little strength left",
-    "they wait right behind the fence", "of them together, I am not", "behind the fence, going to", "tearing up Base.Trousers" }) do
+    "they wait right behind the fence", "and I let them be: 3 together", "behind the fence, going to", "tearing up Base.Trousers" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 
@@ -2030,4 +2032,237 @@ do
     stock.food = 3
     assert(judged(newTin("TinnedBeans")) == nil, "cans enough")
 end
+-- sizing up: what it can take
+local T = K.Tactics
+local function near(a, b) return math.abs(a - b) < 0.05 end
+local function fresh(year, trade)
+    force, crowd, zombie, share, doorAt, inside, doorShut, company, health = nil, nil, nil, nil, nil, nil, nil, nil, 100
+    K.npcs, live = {}, {}
+    player.x, player.y = 1300, 1300
+    npc = spawnFree(square(1300, 1300, 0))
+    npc.past, npc.body.hand = { year = year or "steady", trade = trade or "cook" }, bat
+    tick(2)
+end
+local function many(count, sprints, away, after)
+    zombie, crowd = newZombie(npc.body.x + (away or 5), npc.body.y), count
+    zombie.speed, zombie.sprints, zombie.tough = 0.03, sprints, true
+    if after ~= false then zombie.after = npc.body end
+end
+fresh()
+assert(near(T.limit(npc), 4), "somebody common: " .. T.limit(npc))
+npc.body.hand = nil
+assert(near(T.limit(npc), 2.8), "with bare hands: " .. T.limit(npc))
+npc.body.inventory:put(newWeapon("Axe", 1.17))
+assert(near(T.limit(npc), 4), "one on the belt counts")
+npc.body.hand, health = bat, 50
+assert(near(T.limit(npc), 2.8), "hurt: " .. T.limit(npc))
+health, npc.body.stats.ENDURANCE = 100, 0.2
+assert(near(T.limit(npc), 3.28), "out of breath: " .. T.limit(npc))
+npc.body.stats.ENDURANCE, force = 1, 0.5
+local minds = T.limit(npc)
+npc.past.year = "bare"
+assert(near(minds, 3.2) and T.limit(npc) > minds and T.describe(npc):find("it will do", 1, true), "one new to this takes no notice: " .. T.limit(npc))
+npc.past.lesson = -0.08
+assert(T.limit(npc) < minds, "until it has paid for it: " .. T.limit(npc))
+force, npc.past = nil, { year = "hard", trade = "cook", lesson = 0.12 }
+npc.body.levels.Blunt = 10
+assert(T.limit(npc) == T.MOST and T.MOST < 4.5, "three sprinters are too many for anybody: " .. T.limit(npc))
+force, health, npc.body.hand, npc.body.inventory = 0.1, 20, nil, newInventory()
+assert(T.limit(npc) == T.LEAST and T.LEAST > 1.5, "and one is for nobody")
+-- the same two sprinters: met with a bat, run from with bare hands; both say what they reckoned with
+fresh()
+many(2, true)
+tick(4)
+assert(npc.state == "ready" and told():find("sizing it up: 2 of them, 2 fast, that makes 3.0; I can take 4.0", 1, true), "with a bat: " .. npc.state)
+fresh()
+npc.body.hand = nil
+many(2, true)
+tick(4)
+assert(npc.state == "fleeing" and told():find("2 of them fast; I can take 2.8", 1, true), "with bare hands: " .. npc.state)
+-- those that have not noticed it: one is attacked, three are not; where all sprint two are not either
+local function idle(count, set)
+    fresh()
+    if set then set() end
+    company = count
+    many(1, false, 5, false)
+    zombie.speed = 0
+    local x = npc.body.x
+    tick(8)
+    return npc.letBe ~= nil and not npc.fighting and npc.body.x < x and npc.state == "moving away"
+end
+assert(not idle(2) and npc.fighting, "two are a fight: " .. npc.state)
+assert(idle(3) and told():find("I let them be: 3 together, that makes 3.0, and I begin nothing above 2.8", 1, true), "three are not: " .. npc.state)
+assert(npc.fears and near(npc.fears[1].x, zombie.x), "and it does not come back soon")
+zombie.after, zombie.speed, company = npc.body, 0.03, 1
+tick(4)
+assert(npc.fighting and not npc.letBe, "one that has noticed it is fought: " .. npc.state)
+assert(idle(2, function() share = 1 end), "two that would sprint: " .. npc.state)
+assert(not idle(1, function() share = 1 end) and npc.fighting, "one that would")
+assert(idle(1, function() health = 60 end) and told():find("I let them be: health 60", 1, true), "not even one when hurt: " .. npc.state)
+assert(not idle(3, function() npc.past.year = "hard" npc.past.lesson = 0.12 end), "somebody sure of itself takes on three")
+-- with somebody after it already it is no longer a matter of choice
+fresh()
+sieger, company = newZombie(1306, 1300.5), 3
+many(1, false, 5, false)
+zombie.speed = 0
+tick(4)
+assert(not npc.letBe, "the fight is on")
+sieger = nil
+-- five that have not noticed it: away on tiptoe; with one of them right there, or on its way somewhere, it runs
+local function unseen(away, order)
+    fresh()
+    company, npc.order = 5, order or npc.order
+    many(5, false, away, false)
+    zombie.speed = 0
+    tick(6)
+    return npc.state
+end
+assert(unseen(5) == "moving away" and not npc.fighting and not npc.body.running, "quietly away: " .. npc.state)
+assert(unseen(2) == "fleeing", "too close for that: " .. npc.state)
+assert(unseen(5, { kind = "go", x = 1310, y = 1300, z = 0 }) == "fleeing", "on its way: " .. npc.state)
+fresh()
+npc.order = { kind = "hold", strict = true }
+company = 3
+many(1, false, 5, false)
+local stood = npc.body.x
+tick(40)
+assert(npc.body.x == stood and not npc.fighting, "told to stay it stays")
+-- a doorway: goes there, holds it, is not drawn out of it
+fresh("hard")
+doorAt = { 1297, 1300 }
+many(3, true, 9)
+zombie.speed = 0.02
+tick(4)
+assert(npc.state == "to the doorway" and npc.body.running and npc.fighting.flights == 0, "goes to the doorway: " .. npc.state)
+for _ = 1, 80 do if npc.fighting.hold and npc.fighting.hold.there then break end tick(1) end
+tick(4)
+assert(npc.state == "holding the doorway" and npc.body.aim and not npc.body.running, "holds it: " .. npc.state)
+local post, farthest = npc.fighting.hold.x, 0
+attacks, steps, zombie.speed = 0, 0, 0.06
+for _ = 1, 400 do
+    tick(1)
+    farthest = math.max(farthest, math.abs(npc.body.x - post))
+end
+assert(attacks >= 5 and npc.fighting.hold and npc.fighting.flights == 0, "fights there: " .. attacks .. ", " .. npc.state)
+assert(farthest < 0.8 and steps > 0, "and keeps its place: " .. farthest .. ", steps " .. steps)
+assert(T.describe(npc):find("doorway 1297,1300", 1, true), "the window shows it")
+-- shoved out a little it goes back
+zombie.x, zombie.speed = npc.body.x + 5, 0
+npc.body.x = post - 0.7
+tick(40)
+assert(math.abs(npc.body.x - post) < 0.4, "back to its place: " .. npc.body.x - post)
+-- they are in: away from there, and not back at once
+inside, doorsSought = 3, 0
+tick(6)
+assert(npc.state == "fleeing" and not npc.fighting.hold and told():find("leaving the doorway: 3 are on this side of it; held it for", 1, true), "leaves it: " .. npc.state)
+tick(40)
+assert(doorsSought == 0, "does not look for the next one at once")
+-- two inside are borne for a moment only
+local function holding(count, sprints, year)
+    fresh(year or "hard")
+    doorAt = { 1300, 1300 }
+    many(count, sprints, 4)
+    zombie.speed = 0
+    tick(8)
+    return npc.fighting ~= nil and npc.fighting.hold ~= nil and npc.fighting.hold.there ~= nil
+end
+assert(holding(3, true), "stands in it already: " .. npc.state)
+inside = 2
+tick(20)
+assert(npc.fighting.hold, "two for a moment")
+tick(60)
+assert(not npc.fighting.hold, "but not for long")
+for what, set in pairs({ ["my weapon is gone"] = function() npc.body.hand = nil end, ["health 40"] = function() health = 40 end, ["my arms are done"] = function() force = 0.2 end,
+        ["too many even here"] = function() crowd = 9 end, ["I am out of it"] = function() npc.body.x = npc.body.x - 3 end }) do
+    assert(holding(3, true), "holds: " .. npc.state)
+    set()
+    tick(4)
+    assert(not npc.fighting.hold and told():find(what, 1, true), "leaves it: " .. what)
+end
+health, force = 100, nil
+-- nobody comes any more: the fight is over
+assert(holding(3, true), "holds")
+zombie = nil
+tick(60)
+assert(npc.fighting and npc.fighting.hold, "waits a little")
+tick(120)
+assert(not npc.fighting and told():find("nobody is after me any more", 1, true), "and is done: " .. npc.state)
+-- one lying there waits while others stand
+assert(holding(3, true), "holds")
+local standing = KinNative.standing
+KinNative.standing = function() return 1 end
+zombie.x, zombie.down, attacks = npc.body.x + 0.5, true, 0
+tick(20)
+assert(attacks == 0 and npc.state == "holding the doorway", "not the one on the ground: " .. npc.state)
+KinNative.standing = standing
+tick(20)
+assert(attacks > 0, "then that one: " .. npc.state)
+assert(holding(3, true), "holds")
+tick(300)
+assert(npc.fighting.hold, "they may still come")
+tick(120)
+assert(not npc.fighting.hold and told():find("they do not come through here", 1, true), "but not for ever: " .. npc.state)
+-- how many: more with a way out behind it
+assert(holding(5, true), "five with a way out: " .. npc.state)
+local function shut(count) doorShut = nil local held = nil fresh("hard") doorShut, doorAt = true, { 1300, 1300 } many(count, true, 4) zombie.speed = 0 tick(8) held = npc.fighting.hold return held ~= nil end
+assert(not shut(5) and npc.state == "fleeing" and told():find("no way out behind it, and 7.5 of them", 1, true), "not without one: " .. npc.state)
+assert(shut(3) and told():find("but there is no way out behind it", 1, true), "three without one")
+assert(not holding(2, false), "two ordinary ones need no doorway")
+-- who does not know it runs; nor does it with weak arms, or when told to stay
+doorsSought = 0
+assert(not holding(3, true, "steady") and npc.state == "fleeing" and doorsSought == 0, "one that does not know: " .. npc.state)
+T.teach(npc)
+tick(25)
+assert(npc.fighting.hold and told():find("I stop running and go to the doorway", 1, true), "in the middle of a flight: " .. npc.state)
+fresh(nil, "police")
+assert(T.knows(npc), "a police officer knows")
+fresh("hard")
+doorAt, npc.order = { 1300, 1300 }, { kind = "hold", strict = true }
+many(3, true, 4)
+tick(4)
+assert(not npc.fighting.hold, "told to stay")
+doorsSought = 0
+fresh("hard")
+doorAt, force = { 1300, 1300 }, 0.4
+many(3, true, 4)
+tick(4)
+assert(not npc.fighting.hold and told():find("I would hold a doorway, but: weak arms", 1, true), "with weak arms")
+for _, set in ipairs({ function() npc.rings = "1,1" end, function() npc.mending = {} end }) do
+    fresh("hard")
+    doorAt = { 1300, 1300 }
+    many(3, true, 4)
+    npc.fighting = { since = now, hits = 0, swings = 0 }
+    set()
+    assert(T.seek(npc, now, {}, 3, 3) == false and doorsSought == 0, "not with an alarm, nor in the middle of a bandage")
+end
+-- one gets there first
+fresh("hard")
+doorAt = { 1290, 1300 }
+many(3, true, 3)
+zombie.speed = 0.3
+tick(26)
+assert(not npc.fighting.hold and told():find("not to the doorway: one is", 1, true), "one at its heels: " .. npc.state)
+-- what it learns from it
+fresh("bare")
+many(2, true, 3)
+tick(20)
+assert(npc.fighting, "a fight")
+health = 78
+for _ = 1, 200 do if attacks > 0 and landed > npc.fighting.hits then break end tick(1) end
+zombie = nil
+tick(4)
+assert(not npc.fighting and near(npc.past.lesson, -0.08) and npc.past.doorway and told():find("it cost 22 health: that was dear", 1, true), "dear: " .. tostring(npc.past.lesson))
+fresh()
+many(2, true, 3)
+zombie.tough = nil
+for _ = 1, 400 do if not zombie then break end tick(1) end
+tick(4)
+assert(not zombie and not npc.fighting and near(npc.past.lesson or 0, 0.04) and not npc.past.doorway, "well done: " .. tostring(npc.past.lesson))
+fresh()
+many(1, false, 3)
+zombie.tough = nil
+for _ = 1, 400 do if not zombie then break end tick(1) end
+tick(4)
+assert(not zombie and npc.past.lesson == nil, "one alone teaches nothing")
+fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

@@ -59,7 +59,7 @@ public final class EscapeRun {
 
         private double cost(int x, int y, int dx, int dy, double door, double window, double fence, double out) {
             char c = at(x + dx, y + dy);
-            if (c == '#') return Escape.NO;
+            if (c == '#' || at(x, y) == '#') return Escape.NO;
             boolean slant = dx != 0 && dy != 0;
             if (c == 'o' || at(x, y) == 'o') return slant ? Escape.NO : 1 + (c == 'o' ? out : 0);
             if (slant && ("#+wf".indexOf(at(x + dx, y)) >= 0 || "#+wf".indexOf(at(x, y + dy)) >= 0 || "+wf".indexOf(c) >= 0
@@ -99,6 +99,105 @@ public final class EscapeRun {
             }
         }
         return Escape.find(d, Escape.zombies(d, zombies), bx, by, lead);
+    }
+
+    /** The narrow place to hold, as "x,y from dx,dy" and "!" without another way out; or "none". R: a sprinter. */
+    private static String door(String... map) {
+        Drawn d = new Drawn(map);
+        List<int[]> slow = new ArrayList<>();
+        List<int[]> fast = new ArrayList<>();
+        int bx = 0;
+        int by = 0;
+        for (int y = 0; y < map.length; y++) {
+            for (int x = 0; x < map[y].length(); x++) {
+                char c = map[y].charAt(x);
+                if (c == 'z') slow.add(new int[] {x, y});
+                if (c == 'R') fast.add(new int[] {x, y});
+                if (c == 'N') {
+                    bx = x;
+                    by = y;
+                }
+            }
+        }
+        Escape.Doors seen = new Escape.Doors();
+        Escape.Door door = Escape.doorway(d, slow, fast, Escape.haste(1, true), bx, by, 1, seen);
+        return door == null ? "none: " + seen.narrow + " narrow, " + seen.late + " late, " + seen.round + " round"
+            : door.x() + "," + door.y() + " from " + door.dx() + "," + door.dy() + (door.behind() ? "" : "!");
+    }
+
+    private static void doorways() {
+        String[] room = {
+            "..........#########............",
+            "z.........#.......#............",
+            "z.....N........................",
+            "z.........#.......#............",
+            "..........#########............"};
+        String found = door(room);
+        check("into the doorway of a room with a back door: " + found, found.equals("10,2 from 1,0"), null);
+        room[2] = "z.....N...........#";
+        found = door(room);
+        check("into a closed room, if need be: " + found, found.equals("10,2 from 1,0!"), null);
+        // The same room, but it is in there already and they are in front of the door
+        found = door(
+            "..........#########",
+            "..........#.......#",
+            ".....zzz.....N....#",
+            "..........#.......#",
+            "..........#########");
+        check("from inside: " + found, found.startsWith("1") && found.endsWith(",2 from 1,0!"), null);
+        found = door(
+            "..........#...#####",
+            "z.........#.......#",
+            "z.....N...........#",
+            "z.........#.......#",
+            "..........#...#####",
+            "...................");
+        check("not where they walk round to its back: " + found, found.startsWith("none") && found.contains("round") && !found.contains("0 round"), null);
+        found = door(
+            "..........#########",
+            "z.........#.......#",
+            "z.....N............",
+            "z.........#.....z.#",
+            "..........#########");
+        check("not with one of them inside: " + found, !found.startsWith("10,2"), null);
+        found = door("....................", "z...N...............", "....................");
+        check("none in the open: " + found, found.startsWith("none: 0 narrow"), null);
+        found = door(
+            "..........#########",
+            "..........#.......#",
+            "......RN..........#",
+            "..........#.......#",
+            "..........#########");
+        check("not with one at its heels: " + found, found.startsWith("none"), null);
+        String[] far = {
+            "............#########",
+            "............#.......#",
+            "..z...N.............#",
+            "............#.......#",
+            "............#########"};
+        check("an ordinary one gives it the time: " + door(far), door(far).startsWith("12,2"), null);
+        far[2] = far[2].replace('z', 'R');
+        check("a sprinter does not: " + door(far), door(far).startsWith("none"), null);
+        found = door(
+            "..........#########",
+            "z.........#.......#",
+            "z.....N...........#",
+            "z.........#.......#",
+            "..........#.#######",
+            "...................",
+            "...................",
+            "...................");
+        check("a hole in its back: " + found, found.startsWith("none"), null);
+        found = door(
+            "..........#########",
+            "z.........#.......#",
+            "z.....N...+.......#",
+            "z.........#.......#",
+            "..........####+####",
+            "...................",
+            "...................",
+            "...................");
+        check("a shut door behind it holds them for a while: " + found, found.equals("10,2 from 1,0"), null);
     }
 
     private static void check(String what, boolean ok, Escape.Way way) {
@@ -232,6 +331,7 @@ public final class EscapeRun {
         fast = Escape.zombies(yard, List.of(), List.of(new int[] {4, 1}), 2, 4, 0);
         check("a fence holds it as long", Math.abs(Escape.gap(fast, 4, 0) - 3.5) < 0.01, null);
         book();
+        doorways();
         double[][] corners = {{0.5, 0.5, 0}, {4.5, 0.5, 0}, {4.5, 6.5, 0}, {4.5, 8.5, 1}, {4.5, 20.5, 1}};
         List<double[]> steps = Escape.ahead(corners, 2.5, 0.9, 0, 5);
         StringBuilder drawn = new StringBuilder();

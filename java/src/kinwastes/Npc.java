@@ -45,6 +45,10 @@ final class Npc {
     boolean narrow;
     /** Where the flight leads: kept while it is as good as any other, or the body would run to and fro. */
     IsoGridSquare refuge;
+    /** The narrow place found last (Escape.doorway), on this floor; and when it was last said why there is none. */
+    Escape.Door door;
+    int doorZ;
+    long doorTold;
     /** When a map of a place without a way out was last written down. */
     long mapAt;
     final Map<String, Integer> badFences = new HashMap<>();

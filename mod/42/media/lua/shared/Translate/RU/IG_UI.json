@@ -16,6 +16,8 @@
     "IGUI_KinWastes_LootIsOff": "Лут: выкл",
     "IGUI_KinWastes_LineLoot": "Есть: %1",
     "IGUI_KinWastes_LineNeeds": "Чувствует: %1",
+    "IGUI_KinWastes_LineTactics": "Бой сейчас: %1",
+    "IGUI_KinWastes_Doorway": "Научить держать проём",
     "IGUI_KinWastes_LineKitchen": "Еда и вода: %1",
     "IGUI_KinWastes_Hungry": "Голод и жажда",
     "IGUI_KinWastes_Kitchen": "Дать консервы и грязную воду",

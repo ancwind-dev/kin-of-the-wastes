@@ -77,6 +77,11 @@ final class Senses {
     private static final double CORNER_TILES = 4;
     private static final double STRETCH_TILES = 10;
 
+    /** So far past the threshold one is inside, if it is this close; and why there is no doorway is said so often. */
+    private static final double THROUGH = 0.3;
+    private static final double INSIDE_TILES = 5;
+    private static final long DOOR_TOLD_MS = 10000;
+
     private static Field alarmX;
     private static Field alarmY;
     private static boolean alarmFailed;
@@ -687,6 +692,58 @@ final class Senses {
         float dy = z.getForwardDirectionY();
         if (Math.abs(dx) > Math.abs(dy)) enemies.add(new int[] {x + (dx > 0 ? 1 : -1), y});
         else enemies.add(new int[] {x, y + (dy > 0 ? 1 : -1)});
+    }
+
+    /** A doorway or another narrow place that all zombies around have to come through one by one; the square to stand on, or null. */
+    static IsoGridSquare doorway(Npc n, IsoPlayer body, double leash) {
+        n.door = null;
+        IsoCell cell = IsoWorld.instance.currentCell;
+        IsoGridSquare start = body.getCurrentSquare();
+        if (cell == null || start == null) return null;
+        List<int[]> slow = new ArrayList<>();
+        List<int[]> fast = new ArrayList<>();
+        double sight = Escape.RUN_TILES;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) place(sprints(z) ? fast : slow, z);
+        }
+        if (slow.isEmpty() && fast.isEmpty()) return null;
+        long began = System.nanoTime();
+        Ground ground = new Ground(cell, n, body, leash, -1, -1, start.getZ());
+        double pace = pace(body);
+        Escape.Doors seen = new Escape.Doors();
+        n.door = Escape.doorway(ground, slow, fast, Escape.haste(pace, sprints(body)), start.getX(), start.getY(), pace, seen);
+        n.doorZ = start.getZ();
+        double ms = (System.nanoTime() - began) / 1e6;
+        if (ms > 15) n.note(String.format(Locale.ROOT, "looking for a doorway took %.0f ms, %d zombies", ms, slow.size() + fast.size()));
+        long now = System.currentTimeMillis();
+        if (n.door == null) {
+            if (now - n.doorTold > DOOR_TOLD_MS) {
+                n.doorTold = now;
+                n.note(seen.narrow == 0 ? "no doorway near" : String.format("no doorway to hold: %d narrow places near, %d too late to get to, %d with a way round",
+                    seen.narrow, seen.late, seen.round));
+            }
+            return null;
+        }
+        return ground.at(n.door.x(), n.door.y());
+    }
+
+    /** The square on the other side of it, where they come from. */
+    static IsoGridSquare doorSide(Npc n) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        return cell == null || n.door == null ? null : cell.getGridSquare(n.door.x() - n.door.dx(), n.door.y() - n.door.dy(), n.doorZ);
+    }
+
+    /** How many are on this side of it already, close and in sight. */
+    static int through(Npc n, IsoPlayer body) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        Escape.Door d = n.door;
+        if (cell == null || d == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            double along = (z.getX() - d.x() - 0.5) * d.dx() + (z.getY() - d.y() - 0.5) * d.dy() + 0.5;
+            if (along > THROUGH && distSq(z, body) <= INSIDE_TILES * INSIDE_TILES && isEnemy(z, body) && !isDown(z) && reachable(cell, body, z)) count++;
+        }
+        return count;
     }
 
     /** A place to walk to, away from zombies that stand behind a fence and will not leave; or null. */

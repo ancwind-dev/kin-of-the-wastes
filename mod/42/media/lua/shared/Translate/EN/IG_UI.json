@@ -16,6 +16,8 @@
     "IGUI_KinWastes_LootIsOff": "Looting: off",
     "IGUI_KinWastes_LineLoot": "Has: %1",
     "IGUI_KinWastes_LineNeeds": "Feels: %1",
+    "IGUI_KinWastes_LineTactics": "A fight now: %1",
+    "IGUI_KinWastes_Doorway": "Teach the doorway",
     "IGUI_KinWastes_LineKitchen": "Food and water: %1",
     "IGUI_KinWastes_Hungry": "Hungry, thirsty",
     "IGUI_KinWastes_Kitchen": "Give cans, dirty water",

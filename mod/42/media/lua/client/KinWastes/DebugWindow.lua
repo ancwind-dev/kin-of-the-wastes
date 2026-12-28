@@ -82,6 +82,7 @@ local BUTTONS = {
     { key = "Wound", npc = true, click = function(w) K.wound(w.chosen) end },
     { key = "Hungry", npc = true, click = function(w) K.Needs.set(w.chosen, { HUNGER = 0.3, THIRST = 0.3 }) end },
     { key = "Kitchen", npc = true, click = function(w) K.Kitchen.give(w.chosen) end },
+    { key = "Doorway", npc = true, click = function(w) K.Tactics.teach(w.chosen) end },
     { key = "Tired", npc = true, click = function(w) K.Needs.set(w.chosen, { FATIGUE = 0.7 }) end },
     { key = "Breathless", npc = true, click = function(w) K.Needs.set(w.chosen, { ENDURANCE = 0.3 }) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
@@ -209,6 +210,7 @@ local function details(npc)
     table.insert(out, text("LineNeeds", K.Needs.describe(npc)))
     table.insert(out, text("LineLoot", K.Loot.describe(npc)))
     table.insert(out, text("LineKitchen", K.Kitchen.describe(npc)))
+    table.insert(out, text("LineTactics", K.Tactics.describe(npc)))
     table.insert(out, text("LineSwing", KinNative.attackResult(b)))
     table.insert(out, text("LineZombies"))
     local near = KinNative.threats(b, Npc.NOTICE_TILES)
@@ -332,6 +334,7 @@ Events.OnTick.Add(function()
         highlight(getCell():getGridSquare(npc.order.x, npc.order.y, npc.order.z), 0.3, 0.6, 1)
     end
     if npc.entry then highlight(npc.entry.near, 1, 1, 0.3) end
+    if npc.fighting and npc.fighting.hold then highlight(npc.fighting.hold.square, 1, 0.3, 0.3) end
 end)
 
 ----- the key -----

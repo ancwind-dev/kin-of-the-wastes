@@ -17,7 +17,7 @@ import zombie.iso.IsoWorld;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 18;
+    public static final int API_VERSION = 19;
 
     /** The save whose NPCs were read: nothing is written anywhere else. */
     private static Path folder;
@@ -193,6 +193,26 @@ public final class KinNative {
      */
     public static zombie.iso.IsoGridSquare retreat(IsoPlayer body, double leash, double goalX, double goalY) {
         return Bridge.retreat(body, leash, goalX, goalY);
+    }
+
+    /** Where to stand so that all zombies around have to come through one doorway, or null: none that is reached in time. */
+    public static zombie.iso.IsoGridSquare doorway(IsoPlayer body, double leash) {
+        return Bridge.doorway(body, leash);
+    }
+
+    /** Of the doorway found last: the square on the other side, where they come from. */
+    public static zombie.iso.IsoGridSquare doorSide(IsoPlayer body) {
+        return Bridge.doorSide(body);
+    }
+
+    /** ... whether there is another way out behind it. */
+    public static boolean doorBehind(IsoPlayer body) {
+        return Bridge.doorBehind(body);
+    }
+
+    /** ... and how many zombies are on this side of it already. */
+    public static double through(IsoPlayer body) {
+        return Bridge.through(body);
     }
 
     /** A square to walk to, so many tiles from all zombies and without climbing, or null. */

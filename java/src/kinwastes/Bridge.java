@@ -580,6 +580,26 @@ public final class Bridge {
         return n == null ? null : Senses.retreat(n, body, leash, goalX, goalY);
     }
 
+    static IsoGridSquare doorway(IsoPlayer body, double leash) {
+        Npc n = BODIES.get(body);
+        return n == null ? null : Senses.doorway(n, body, leash);
+    }
+
+    static IsoGridSquare doorSide(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? null : Senses.doorSide(n);
+    }
+
+    static boolean doorBehind(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n != null && n.door != null && n.door.behind();
+    }
+
+    static int through(IsoPlayer body) {
+        Npc n = BODIES.get(body);
+        return n == null ? 0 : Senses.through(n, body);
+    }
+
     static String fence(IsoPlayer body) {
         Npc n = BODIES.get(body);
         return n == null ? "" : Fences.kind(n.fence);

@@ -38,6 +38,18 @@ final class Escape {
 
     /** A step that costs more than this is a climb; a door costs 2.5. */
     private static final double MOST_WALKED = 3;
+    /** A narrow place to stand in: no farther than this ... */
+    private static final double DOOR_TILES = 14;
+    /** ... reached so long before them (tiles of an ordinary zombie) that the weapon is up in time ... */
+    private static final double DOOR_LEAD = 2.5;
+    /** ... with any other way to its back so much longer (a shut door or window counts for ten) ... */
+    private static final double DOOR_ROUND = 8;
+    /** ... and rather with a way out behind it, one that leads so far. */
+    private static final double BEHIND_TILES = 16;
+    private static final double NO_WAY_BEHIND = 4;
+    private static final double NO_ROOM_BEHIND = 2;
+    /** The ways round are looked up for so many places at most: that takes time. */
+    private static final int DOORS_TRIED = 4;
 
     private Escape() {}
 
@@ -198,6 +210,123 @@ final class Escape {
      */
     static Way find(Ground ground, Map<Long, Double> zombies, int x, int y, double lead) {
         return find(ground, zombies, x, y, lead, 1);
+    }
+
+    /** Stand at x, y: they can only come from x - dx, y - dy, one at a time. behind: the body has another way out. */
+    record Door(int x, int y, int dx, int dy, double cost, boolean behind) {}
+
+    /** What the search has seen, for the journal: narrow places, those too far to be there in time, those with a way round. */
+    static final class Doors {
+        int narrow;
+        int late;
+        int round;
+    }
+
+    /** The ground without one step, there and back. */
+    private record Without(Ground ground, int x, int y, int dx, int dy) implements Ground {
+        private boolean gone(int fromX, int fromY, int stepX, int stepY) {
+            return fromX == x && fromY == y && stepX == dx && stepY == dy
+                || fromX == x + dx && fromY == y + dy && stepX == -dx && stepY == -dy;
+        }
+
+        @Override
+        public double mine(int fromX, int fromY, int stepX, int stepY) {
+            return gone(fromX, fromY, stepX, stepY) ? NO : ground.mine(fromX, fromY, stepX, stepY);
+        }
+
+        @Override
+        public double theirs(int fromX, int fromY, int stepX, int stepY) {
+            return gone(fromX, fromY, stepX, stepY) ? NO : ground.theirs(fromX, fromY, stepX, stepY);
+        }
+
+        @Override
+        public double worth(int squareX, int squareY) {
+            return ground.worth(squareX, squareY);
+        }
+    }
+
+    /** Is this step an opening one of them wide: a doorway, a gate, a passage? */
+    private static boolean narrow(Ground ground, int x, int y, int dx, int dy) {
+        if (ground.theirs(x, y, dx, dy) >= NO || ground.mine(x, y, dx, dy) > MOST_WALKED) return false;
+        for (int side = -1; side <= 1; side += 2) {
+            int sx = dy * side;
+            int sy = dx * side;
+            if (ground.theirs(x + sx, y + sy, dx, dy) < NO || ground.theirs(x + dx + sx, y + dy + sy, -dx, -dy) < NO) return false;
+        }
+        return true;
+    }
+
+    /** The best narrow place that all of them have to come through and that the body reaches in time, or null. */
+    static Door doorway(Ground ground, List<int[]> slow, List<int[]> fast, double haste, int x, int y, double pace, Doors seen) {
+        Map<Long, Double> zombies = zombies(ground, slow, fast, haste, x, y);
+        double ratio = ratio(pace);
+        PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+        Set<Long> done = new HashSet<>();
+        List<Door> doors = new ArrayList<>();
+        open.add(new Way(x, y, 0, null));
+        while (!open.isEmpty()) {
+            Way way = open.poll();
+            if (!done.add(key(way.x, way.y))) continue;
+            for (int i = 0; i < 4; i++) {
+                int dx = i == 0 ? 1 : i == 1 ? -1 : 0;
+                int dy = i == 2 ? 1 : i == 3 ? -1 : 0;
+                double theirs = gap(zombies, way.x - dx, way.y - dy) + 1;
+                // They have to come that way, or it would be a place to wait for nobody
+                if (theirs >= FAR || theirs > gap(zombies, way.x, way.y) + 0.01 || !narrow(ground, way.x - dx, way.y - dy, dx, dy)) continue;
+                seen.narrow++;
+                if (theirs < way.cost / ratio + DOOR_LEAD) seen.late++;
+                else doors.add(new Door(way.x, way.y, dx, dy, way.cost, false));
+            }
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0 || done.contains(key(way.x + dx, way.y + dy))) continue;
+                    double step = ground.mine(way.x, way.y, dx, dy);
+                    double cost = way.cost + step;
+                    if (step > MOST_WALKED || cost > DOOR_TILES || gap(zombies, way.x + dx, way.y + dy) < cost / ratio + 0.4) continue;
+                    open.add(new Way(way.x + dx, way.y + dy, cost, way));
+                }
+            }
+        }
+        Door best = null;
+        double bestScore = 0;
+        int tried = 0;
+        for (Door d : doors) {      // the nearest first
+            if (tried >= DOORS_TRIED || best != null && d.cost >= bestScore) break;
+            Ground without = new Without(ground, d.x - d.dx, d.y - d.dy, d.dx, d.dy);
+            tried++;
+            double way = gap(zombies, d.x - d.dx, d.y - d.dy) + 1;
+            Double round = zombies(without, slow, fast, haste, x, y).get(key(d.x, d.y));
+            if (round != null && round < way + DOOR_ROUND) {
+                seen.round++;
+                continue;
+            }
+            boolean behind = leads(without, d.x, d.y);
+            double score = d.cost + (behind ? 0 : NO_WAY_BEHIND) + (ground.mine(d.x, d.y, d.dx, d.dy) <= 1 ? 0 : NO_ROOM_BEHIND);
+            if (best != null && score >= bestScore) continue;
+            best = new Door(d.x, d.y, d.dx, d.dy, d.cost, behind);
+            bestScore = score;
+        }
+        return best;
+    }
+
+    /** Does a way from here lead far away? */
+    private static boolean leads(Ground ground, int x, int y) {
+        PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+        Set<Long> done = new HashSet<>();
+        open.add(new Way(x, y, 0, null));
+        while (!open.isEmpty()) {
+            Way way = open.poll();
+            if (!done.add(key(way.x, way.y))) continue;
+            if (way.cost >= BEHIND_TILES) return true;
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0 || done.contains(key(way.x + dx, way.y + dy))) continue;
+                    double step = ground.mine(way.x, way.y, dx, dy);
+                    if (step < NO) open.add(new Way(way.x + dx, way.y + dy, way.cost + step, null));
+                }
+            }
+        }
+        return false;
     }
 
     static Way find(Ground ground, Map<Long, Double> zombies, int x, int y, double lead, double pace) {

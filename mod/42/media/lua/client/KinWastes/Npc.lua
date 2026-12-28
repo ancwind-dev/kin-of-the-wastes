@@ -7,6 +7,7 @@
 
 require "KinWastes/Journal"
 require "KinWastes/Windows"
+require "KinWastes/Tactics"
 require "KinWastes/Combat"
 require "KinWastes/Mend"
 require "KinWastes/Gear"
@@ -315,15 +316,17 @@ local function stepAside(npc, now)
     end
     if npc.order.strict or (npc.asideAt and now < npc.asideAt) then return false end
     local barred = KinNative.barred(npc.body, Npc.BARRED_TILES)
-    if barred == 0 then return false end
+    -- Those it does not want to fight (KinWastes/Tactics): away before they notice it
+    local idle = npc.letBe and now - npc.letBe.at < 1000
+    if barred == 0 and not idle then return false end
     npc.asideAt = now + Npc.ASIDE_MS
     local square = KinNative.aside(npc.body, K.Combat.LEASH, Npc.ASIDE_TILES)
     if not square then
-        K.note(npc, "zombies behind the fence, and nowhere to go from here")
+        K.note(npc, (idle and "zombies that have not noticed me" or "zombies behind the fence") .. ", and nowhere to go from here")
         return false
     end
     npc.aside = true
-    setState(npc, "moving away", string.format("%d behind the fence, going to %d,%d", barred, square:getX(), square:getY()))
+    setState(npc, "moving away", string.format("%s, going to %d,%d", idle and "they have not noticed me" or string.format("%d behind the fence", barred), square:getX(), square:getY()))
     walk(npc, square)
     return true
 end
@@ -542,6 +545,7 @@ local function watch(npc, now)
         K.note(npc, "has: " .. K.Loot.describe(npc))
         K.note(npc, "food and water: " .. K.Kitchen.describe(npc))
         K.note(npc, "feels: " .. K.Needs.describe(npc))
+        K.note(npc, "a fight now: " .. K.Tactics.describe(npc))
     end
 end
 
