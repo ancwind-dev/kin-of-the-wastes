@@ -23,6 +23,7 @@ local L = {
     WEAPONS = 3,            -- the one in the hands and two spare ones, if each has its place on the back or the belt
     SPARE = 0.25,           -- a spare one may be weak, but not weaker than this
     CROWD = 3,              -- where it sees so many zombies ...
+    CROWD_FAST = 2,         -- (so many where at least half of all zombies sprint: they look alike until they run)
     CROWD_TILES = 6,        -- ... this close to a place it does not go by itself
     NEAR_TILES = 8,         -- nobody on its feet closer than this ...
     HUNTED_TILES = 12,      -- ... and nobody after it closer than this, or behind a wall ...
@@ -497,6 +498,11 @@ end
 
 L.feared, L.houseOf = feared, houseOf
 
+-- So many together are too many to go near them
+function L.crowd()
+    return KinNative.sprinterShare() >= 0.5 and L.CROWD_FAST or L.CROWD
+end
+
 -- Another room of this house; the nearest first, other floors last
 local function nextRoom(npc, house, limit)
     local known, best, bestGap = memory(npc), nil, nil
@@ -512,7 +518,7 @@ local function nextRoom(npc, house, limit)
             npc.shunned = K.Alarm.shunned(npc, square) and "where the alarm went off" or "where I had to run from"
             return
         end
-        if KinNative.crowd(npc.body, square:getX(), square:getY(), L.CROWD_TILES) >= L.CROWD then
+        if KinNative.crowd(npc.body, square:getX(), square:getY(), L.CROWD_TILES) >= L.crowd() then
             npc.shunned = "where zombies stand about"
             return
         end
@@ -568,7 +574,7 @@ local function lookAhead(npc, now, act)
     local part = far > L.AHEAD_TILES and L.AHEAD_TILES / far or 1
     x, y = x + dx * part, y + dy * part
     local count = KinNative.crowd(body, x, y, L.CROWD_TILES)
-    if count < (npc.frail and L.CROWD - 1 or L.CROWD) then return false end
+    if count < math.max(1, L.crowd() - (npc.frail and 1 or 0)) then return false end
     K.log(string.format("%d of them stand about on my way, at %.0f,%.0f: not there. %s", count, x, y,
         KinNative.threats(body, L.FEAR_TILES)), npc)
     shun(npc, now, x, y)

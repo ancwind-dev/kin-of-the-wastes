@@ -17,7 +17,7 @@ import zombie.iso.IsoWorld;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 15;
+    public static final int API_VERSION = 16;
 
     /** The save whose NPCs were read: nothing is written anywhere else. */
     private static Path folder;
@@ -178,7 +178,11 @@ public final class KinNative {
         return Fight.arms(body);
     }
 
-    /** How many zombies are after the body, but for those behind a tall fence; inSight: only those it could get at. */
+    /**
+     * How many zombies are after the body, but for those behind a tall fence; inSight: only those it could get at.
+     * Here, in standing and in around a sprinter after the body counts from as far as it comes in the time an ordinary
+     * one needs for the radius.
+     */
     public static double hunters(IsoPlayer body, double radius, boolean inSight) {
         return Senses.hunters(body, radius, inSight);
     }
@@ -316,6 +320,26 @@ public final class KinNative {
     /** What is left of a blow for a tired or aching body, 0 to 1. */
     public static double force(IsoPlayer body) {
         return Fight.force(body);
+    }
+
+    /** How many sprinters are after the body and not behind a tall fence; the radius counts for them as in hunters. */
+    public static double sprinters(IsoPlayer body, double radius) {
+        return Senses.sprinters(body, radius);
+    }
+
+    /** Is this one known to be a sprinter? As for a player: when it runs, or when all of them do in this world. */
+    public static boolean isSprinter(IsoZombie zombie) {
+        return zombie != null && Senses.sprints(zombie);
+    }
+
+    /** The part of all zombies that sprint in this world, 0 to 1, by its settings. */
+    public static double sprinterShare() {
+        return Senses.sprinterShare();
+    }
+
+    /** What is left of a healthy body's running speed, 0 to 1. */
+    public static double pace(IsoPlayer body) {
+        return Senses.pace(body);
     }
 
     /** Is there a low fence between them? Blows pass over it. */

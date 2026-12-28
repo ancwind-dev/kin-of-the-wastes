@@ -367,7 +367,7 @@ player = { x = 10, y = 10, getZ = function() return 0 end,
     getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end, getX = function(s) return s.x end, getY = function(s) return s.y end, Say = function() end }
 function getSpecificPlayer() return player end
 function getPlayer() return player end
-function addZombiesInOutfit() end
+function addZombiesInOutfit() return list({ { doSprinter = function() sprintersMade = (sprintersMade or 0) + 1 end } }) end
 bat = { class = "HandWeapon", getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
 worn = 0
 function newBody(x, y, z)
@@ -446,7 +446,7 @@ function onDisk(t)
     return out
 end
 KinNative = {
-    apiVersion = function() return 15 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 16 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
     -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
     pack = function(b)
@@ -523,6 +523,8 @@ KinNative = {
         local z = stalks and zombie or nil
         return z and math.abs(z.x - b.x) <= r and z or nil
     end,
+    sprinters = function(b, r) return zombie and zombie.after == b and zombie.sprints and not zombie.down and math.abs(zombie.x - b.x) <= r * 1.7 and (crowd or 1) or 0 end,
+    isSprinter = function(z) return z.sprints == true end, sprinterShare = function() return share or 0 end, pace = function() return limp or 1 end,
     fallen = function(b, r) return downed and math.abs(downed.x - b.x) <= r and downed or nil end,
     besieger = function(b, r) return zombie and zombie.sill and math.abs(zombie.x - b.x) <= r and zombie or nil end,
     sill = function(b, z) return z.sill end,

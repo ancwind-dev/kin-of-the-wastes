@@ -9,6 +9,8 @@ import java.util.Locale;
 import java.util.Map;
 import zombie.AmbientStreamManager;
 import zombie.GameTime;
+import zombie.SandboxOptions;
+import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.characters.Stats;
@@ -115,10 +117,11 @@ final class Senses {
         Stats stats = body.getStats();
         stats.setLastNumberChasingZombies(stats.numChasingZombies);
         stats.numChasingZombies = 0;
-        if (n.chasers.isEmpty()) return;
         float seconds = GameTime.getInstance().getRealworldSecondsSinceLastUpdate();
+        if (n.run) measure(n, body, seconds);
         for (IsoZombie z : n.chasers) {
             if (z.isDead()) continue;
+            if (n.run) measure(n, z, seconds);
             if (z.getTarget() != body) {
                 // After a while unseen it may forget; with the sight still fresh it must not
                 if (z.getTarget() == null && z.timeSinceSeenFlesh < 10 && !n.forgottenTold && !body.isDead() && isEnemy(z, body) && targetVisible(z, body)) {
@@ -166,7 +169,7 @@ final class Senses {
         if (cell == null || body.getCurrentSquare() == null) return 0;
         int count = 0;
         for (IsoZombie z : cell.getZombieList()) {
-            if (distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z)
+            if (within(z, body, radius) && isEnemy(z, body) && !isDown(z)
                 && (reachable(cell, body, z) || entering(z, body))) count++;
         }
         return count;
@@ -178,7 +181,7 @@ final class Senses {
         if (cell == null || body.getCurrentSquare() == null) return 0;
         int count = 0;
         for (IsoZombie z : cell.getZombieList()) {
-            if (z.getTarget() == body && distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z)
+            if (z.getTarget() == body && within(z, body, radius) && isEnemy(z, body) && !isDown(z)
                 && (inSight ? reachable(cell, body, z) || entering(z, body) : barrier(cell, body, z) != Fences.TALL)) count++;
         }
         return count;
@@ -190,9 +193,73 @@ final class Senses {
         if (cell == null || body.getCurrentSquare() == null) return 0;
         int count = 0;
         for (IsoZombie z : cell.getZombieList()) {
-            if (distSq(z, body) <= radius * radius && isEnemy(z, body) && !isDown(z) && barrier(cell, body, z) != Fences.TALL) count++;
+            if (within(z, body, radius) && isEnemy(z, body) && !isDown(z) && barrier(cell, body, z) != Fences.TALL) count++;
         }
         return count;
+    }
+
+    /**
+     * Does it run? The game lets a sprinter run only when it is after something (shouldSprint) and shows it as any other
+     * until then: nobody can know before, unless all of them sprint.
+     */
+    static boolean sprints(IsoZombie z) {
+        String walk = z.getWalkType();
+        return walk != null && walk.startsWith("sprint") && !z.isCrawling() && (z.getTarget() != null || sprinterShare() >= 1);
+    }
+
+    static double sprinterShare() {
+        int speed = SandboxOptions.instance.lore.speed.getValue();
+        return speed == IsoZombie.SPEED_SPRINTER ? 1
+            : speed == IsoZombie.SPEED_RANDOM ? SandboxOptions.instance.lore.sprinterPercentage.getValue() / 100.0 : 0;
+    }
+
+    private static boolean within(IsoZombie z, IsoPlayer body, double radius) {
+        double d = distSq(z, body);
+        if (d <= radius * radius) return true;
+        double far = radius * Escape.haste(1);
+        return z.getTarget() == body && d <= far * far && sprints(z);
+    }
+
+    static int sprinters(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (z.getTarget() == body && within(z, body, radius) && sprints(z) && isEnemy(z, body) && !isDown(z)
+                && barrier(cell, body, z) != Fences.TALL) count++;
+        }
+        return count;
+    }
+
+    static double pace(IsoPlayer body) {
+        return Escape.pace(body.getVariableFloat("RunSpeed", 1), body.getVariableFloat("WalkInjury", 0));
+    }
+
+    private static void measure(Npc n, IsoGameCharacter who, float seconds) {
+        double[] m = n.meters.get(who);
+        String state = who.getCurrentActionContextStateName();
+        boolean moves = state != null && (state.equals("run") || state.equals("sprint") || state.equals("walktoward")
+            || state.equals("pathfind") || state.equals("lunge"));
+        if (m == null) n.meters.put(who, m = new double[] {who.getX(), who.getY(), 0, 0});
+        double step = Math.hypot(who.getX() - m[0], who.getY() - m[1]);
+        m[0] = who.getX();
+        m[1] = who.getY();
+        if (!moves || step > 1 || seconds <= 0) return;
+        m[2] += step;
+        m[3] += seconds;
+    }
+
+    /** After a flight: how fast everybody really was, to check the numbers in Escape against the game. */
+    static void tellSpeeds(Npc n, IsoPlayer body) {
+        StringBuilder out = new StringBuilder();
+        for (Map.Entry<IsoGameCharacter, double[]> e : n.meters.entrySet()) {
+            double[] m = e.getValue();
+            if (m[3] < 1.5) continue;
+            String who = e.getKey() instanceof IsoZombie z ? id(z) + (sprints(z) ? " (a sprinter)" : "") : "I";
+            out.append(out.isEmpty() ? "" : ", ").append(String.format(Locale.ROOT, "%s %.1f", who, m[2] / m[3]));
+        }
+        n.meters.clear();
+        if (!out.isEmpty()) n.note("tiles a second on the run: " + out);
     }
 
     /** Those within the radius of a place that the body can see from where it is. */
@@ -395,20 +462,23 @@ final class Senses {
         IsoGridSquare start = body.getCurrentSquare();
         if (cell == null || start == null) return null;
         List<int[]> enemies = new ArrayList<>();
+        List<int[]> slow = new ArrayList<>();
+        List<int[]> fast = new ArrayList<>();
         double sight = Escape.RUN_TILES + 10;
         for (IsoZombie z : cell.getZombieList()) {
-            if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) {
-                place(enemies, z);
-            }
+            if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) place(sprints(z) ? fast : slow, z);
         }
+        enemies.addAll(slow);
+        enemies.addAll(fast);
         if (enemies.isEmpty()) return null;
         long began = System.nanoTime();
         Ground ground = new Ground(cell, n, body, leash, goalX, goalY, start.getZ());
-        Map<Long, Double> theirs = Escape.zombies(ground, enemies);
-        Escape.Way best = Escape.find(ground, theirs, start.getX(), start.getY(), 1);
+        double pace = pace(body);
+        Map<Long, Double> theirs = Escape.zombies(ground, slow, fast, Escape.haste(pace), start.getX(), start.getY());
+        Escape.Way best = Escape.find(ground, theirs, start.getX(), start.getY(), 1, pace);
         double risk = Escape.risk(n.chasers.size());
         if (best == null && Escape.gap(theirs, start.getX(), start.getY()) < risk) {
-            best = Escape.find(ground, theirs, start.getX(), start.getY(), NARROW);
+            best = Escape.find(ground, theirs, start.getX(), start.getY(), NARROW, pace);
             if (best != null && !n.narrow) {
                 n.narrow = true;
                 n.note("no good way out, but better a narrow one than none");
@@ -738,8 +808,8 @@ final class Senses {
         StringBuilder out = new StringBuilder();
         for (IsoZombie z : near.subList(0, Math.min(6, near.size()))) {
             if (!out.isEmpty()) out.append("; ");
-            out.append(String.format(Locale.ROOT, "%s %.1f tiles, %s, health %.2f", id(z), Math.sqrt(distSq(z, body)),
-                doing(z, body), z.getHealth()));
+            out.append(String.format(Locale.ROOT, "%s %.1f tiles, %s, health %.2f%s", id(z), Math.sqrt(distSq(z, body)),
+                doing(z, body), z.getHealth(), sprints(z) ? ", a sprinter" : ""));
         }
         if (near.size() > 6) out.append("; and ").append(near.size() - 6).append(" more");
         return out.toString();

@@ -17,8 +17,18 @@ final class Escape {
     /** Longer ways of zombies than this are all the same: far enough. */
     static final double FAR = 18;
     static final double RUN_TILES = 22;
-    /** A running body is this much faster than a walking zombie. */
+    /**
+     * Speeds in tiles a second, from the clips the game moves them by (42.23.0, media/anims_X and AnimSets): a player runs
+     * 3.3, sprints 4.0, runs with a light limp 1.8; an ordinary zombie walks 0.3 to 0.9, a sprinter after somebody runs 2.3 to
+     * 2.6. So a sprinter is outrun as well, but slowly, and by a limping body not at all. The ways are reckoned with a
+     * reserve: the body is taken to be this much faster than an ordinary zombie, at most ...
+     */
     private static final double RUN_RATIO = 2;
+    private static final double RATIO_PER_PACE = 3;
+    /** ... and than a sprinter. */
+    private static final double SPRINTER_RATIO = 1.18;
+    /** A zombie is not followed farther from the body than this: nobody runs there. */
+    private static final double RING_TILES = RUN_TILES + 3;
     /** A shorter run than this is not worth it, nor one that gains less. */
     private static final double LEAST = 3;
     private static final double GAIN = 1.5;
@@ -49,18 +59,63 @@ final class Escape {
         PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
         for (int[] at : from) open.add(new Way(at[0], at[1], 0, null));
         Map<Long, Double> out = new HashMap<>();
+        spread(ground, open, out, 1, null);
+        return out;
+    }
+
+    /** The same for ordinary ones and for sprinters, whose ways count as haste times shorter, around the body. */
+    static Map<Long, Double> zombies(Ground ground, List<int[]> slow, List<int[]> fast, double haste, int x, int y) {
+        Map<Long, Double> out = new HashMap<>();
+        int[] body = {x, y};
+        for (int i = 0; i < 2; i++) {
+            List<int[]> from = i == 0 ? slow : fast;
+            if (from.isEmpty()) continue;
+            PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
+            for (int[] at : from) open.add(new Way(at[0], at[1], 0, null));
+            Map<Long, Double> theirs = new HashMap<>();
+            spread(ground, open, theirs, i == 0 ? 1 : haste, body);
+            theirs.forEach((square, gap) -> out.merge(square, gap, Math::min));
+        }
+        return out;
+    }
+
+    /** How much faster a body runs than an ordinary zombie walks; pace: 1 for a healthy one, less for one that limps. */
+    static double ratio(double pace) {
+        return Math.min(RUN_RATIO, RATIO_PER_PACE * pace);
+    }
+
+    /** How many tiles of an ordinary zombie one of a sprinter counts for, seen from such a body. */
+    static double haste(double pace) {
+        return ratio(pace) / (SPRINTER_RATIO * pace);
+    }
+
+    /** What is left of a healthy run: the game blends its clips by the variables RunSpeed (0 a walk, 1 a run) and WalkInjury. */
+    static double pace(double runSpeed, double injury) {
+        double run = 0.45 + 0.55 * Math.max(0, Math.min(1, runSpeed));
+        double limp = Math.min(1, Math.abs(injury));
+        return run * (limp <= 0.5 ? 1 - 0.87 * limp : 0.565 - 0.4 * (limp - 0.5));
+    }
+
+    private static void spread(Ground ground, PriorityQueue<Way> open, Map<Long, Double> out, double haste, int[] body) {
         while (!open.isEmpty()) {
             Way way = open.poll();
             if (out.putIfAbsent(key(way.x, way.y), way.cost) != null) continue;
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
                     if (dx == 0 && dy == 0 || out.containsKey(key(way.x + dx, way.y + dy))) continue;
-                    double cost = way.cost + ground.theirs(way.x, way.y, dx, dy);
+                    if (body != null && away(body, way.x + dx, way.y + dy) > Math.max(RING_TILES, away(body, way.x, way.y))) continue;
+                    // Fences and doors hold a sprinter as long as any other
+                    double step = ground.theirs(way.x, way.y, dx, dy);
+                    double plain = dx != 0 && dy != 0 ? 1.41 : 1;
+                    double cost = way.cost + step - plain + plain / haste;
                     if (cost <= FAR) open.add(new Way(way.x + dx, way.y + dy, cost, null));
                 }
             }
         }
-        return out;
+    }
+
+    private static double away(int[] from, int x, int y) {
+        return Math.hypot(x - from[0], y - from[1]);
     }
 
     /**
@@ -104,6 +159,11 @@ final class Escape {
      * lets the zombies come so much closer.
      */
     static Way find(Ground ground, Map<Long, Double> zombies, int x, int y, double lead) {
+        return find(ground, zombies, x, y, lead, 1);
+    }
+
+    static Way find(Ground ground, Map<Long, Double> zombies, int x, int y, double lead, double pace) {
+        double ratio = ratio(pace);
         double now = gap(zombies, x, y);
         if (now >= FAR) return null;    // none of them can get here
         PriorityQueue<Way> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost, b.cost));
@@ -124,7 +184,7 @@ final class Escape {
                 for (int dy = -1; dy <= 1; dy++) {
                     if (dx == 0 && dy == 0 || done.contains(key(way.x + dx, way.y + dy))) continue;
                     double cost = way.cost + ground.mine(way.x, way.y, dx, dy);
-                    if (cost > RUN_TILES || gap(zombies, way.x + dx, way.y + dy) < (cost / RUN_RATIO + 0.4) * lead) continue;
+                    if (cost > RUN_TILES || gap(zombies, way.x + dx, way.y + dy) < (cost / ratio + 0.4) * lead) continue;
                     open.add(new Way(way.x + dx, way.y + dy, cost, way));
                 }
             }

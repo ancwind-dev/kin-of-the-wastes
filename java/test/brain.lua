@@ -1401,4 +1401,62 @@ assert(tell():find("one lies there and will get up", 1, true), "says so")
 downed = nil
 tick(100)
 assert(npc.state ~= "on guard", "then goes on: " .. npc.state)
+-- sprinters: two are fought, three are run from; the same three of the ordinary kind are not
+K.npcs, live, zombie = {}, {}, nil
+local function told() K.Journal.flush() return tell() end
+local function chased(count, sprints, more, away)
+    K.npcs, live, zombie = {}, {}, nil
+    player.x, player.y = 1300, 1300
+    npc = spawnFree(square(1300, 1300, 0))
+    for k, v in pairs(more or {}) do npc.body.stats[k] = v end
+    tick(2)
+    zombie = newZombie(1300 + (away or 5), 1300.5)
+    zombie.after, zombie.speed, zombie.sprints, zombie.tough, crowd = npc.body, 0.02, sprints, true, count
+    tick(4)
+end
+chased(3, false)
+assert(npc.state ~= "fleeing", "three ordinary ones are met: " .. npc.state)
+chased(2, true)
+assert(npc.state == "ready", "two sprinters are met, the weapon up in time: " .. npc.state)
+chased(1, true, nil, 6)
+assert(npc.state == "ready", "one that runs is awaited from farther away: " .. npc.state)
+chased(1, false, nil, 6)
+assert(npc.state ~= "ready", "one that walks is not: " .. npc.state)
+chased(3, true)
+assert(npc.state == "fleeing" and told():find("3 of them around me, 3 of them fast", 1, true), "three are run from: " .. npc.state)
+-- hurt it would run from one, but not when that is no use
+health = 40
+chased(1, true)
+assert(npc.state == "fleeing", "runs when hurt: " .. npc.state)
+npc.body.stats.ENDURANCE = 0.2
+tick(4)
+assert(npc.state ~= "fleeing" and told():find("no use in running from a sprinter, 0.20 breath left", 1, true), "out of breath it turns: " .. npc.state)
+npc.body.stats.ENDURANCE = 0.4
+tick(4)
+assert(npc.state ~= "fleeing", "and does not begin again at once: " .. npc.state)
+npc.body.stats.ENDURANCE = 0.6
+tick(4)
+assert(npc.state == "fleeing", "with breath again it runs: " .. npc.state)
+limp = 0.56
+chased(1, true)
+assert(npc.state ~= "fleeing" and told():find("I run at 56% of my best", 1, true), "limping it stands: " .. npc.state)
+chased(1, false)
+assert(npc.state == "fleeing", "but an ordinary one it outruns: " .. npc.state)
+limp = nil
+chased(4, true, { ENDURANCE = 0.2 })
+assert(npc.state == "fleeing", "from four it runs all the same: " .. npc.state)
+health, crowd, zombie = 100, nil, nil
+-- where most of them sprint two are a crowd already
+assert(K.Loot.crowd() == 3, "three elsewhere")
+share = 0.6
+assert(K.Loot.crowd() == 2, "two where most sprint")
+share = 1
+fire("OnGameStart")
+tick(25)
+assert(told():find("100% of the zombies here are sprinters", 1, true), "knows its world")
+share = nil
+K.spawnZombie(square(5, 5, 0))
+assert(not sprintersMade, "an ordinary one")
+K.spawnZombie(square(5, 5, 0), true)
+assert(sprintersMade == 1 and told():find("a sprinter was put at 5,5", 1, true), "a sprinter from the window")
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

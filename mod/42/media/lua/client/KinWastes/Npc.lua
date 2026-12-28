@@ -655,6 +655,8 @@ Events.OnGameStart.Add(function()
     teach()
     if KinNative and not K.problem() then
         KinNative.reset()
+        local share = KinNative.sprinterShare()
+        K.note(nil, share > 0 and string.format("%.0f%% of the zombies here are sprinters", share * 100) or "no sprinters in this world by its settings")
         K.Save.load()
     end
 end)

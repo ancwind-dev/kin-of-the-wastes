@@ -47,9 +47,10 @@ function K.mark()
     K.report()
 end
 
-function K.spawnZombie(square)
-    addZombiesInOutfit(square:getX(), square:getY(), square:getZ(), 1, nil, nil)
-    K.note(nil, "a zombie was put at " .. square:getX() .. "," .. square:getY())
+function K.spawnZombie(square, sprinter)
+    local made = addZombiesInOutfit(square:getX(), square:getY(), square:getZ(), 1, nil, nil)
+    if sprinter and made and made:size() > 0 then made:get(0):doSprinter() end
+    K.note(nil, (sprinter and "a sprinter" or "a zombie") .. " was put at " .. square:getX() .. "," .. square:getY())
 end
 
 function K.spawnNpc(square)
@@ -71,6 +72,7 @@ end
 local BUTTONS = {
     { key = "Spawn", pick = function(w, square) w.chosen = K.spawnNpc(square) or w.chosen end },
     { key = "SpawnZombie", pick = function(_, square) K.spawnZombie(square) end },
+    { key = "SpawnSprinter", pick = function(_, square) K.spawnZombie(square, true) end },
     { key = "Go", npc = true, pick = function(w, square) if w.chosen then Npc.go(w.chosen, square) end end },
     { key = "Come", npc = true, click = function(w) Npc.go(w.chosen, getSpecificPlayer(0):getCurrentSquare()) end },
     { key = "Hold", npc = true, click = function(w) Npc.hold(w.chosen) end },

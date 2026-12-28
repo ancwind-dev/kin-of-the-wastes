@@ -572,6 +572,7 @@ public final class Bridge {
         n.fence = 0;
         n.narrow = false;
         n.badFences.clear();
+        Senses.tellSpeeds(n, body);
     }
 
     static IsoZombie fallen(IsoPlayer body, double radius) {

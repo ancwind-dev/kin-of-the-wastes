@@ -42,6 +42,11 @@ local C = {
     COMPANY = 3,            -- so many together ...
     COMPANY_TILES = 4,      -- ... this close to each other are not walked up to
     MISSES = 3,             -- swings in a row that met nothing: something is between
+    QUICK = 0.5,            -- a sprinter counts for so much more than another one: two of them are three, three are too many
+    QUICK_READY = 6,        -- one of those is awaited with the weapon up from this far
+    LAST_BREATH = 0.3,      -- with less breath than this one or two sprinters are not run from ...
+    NEXT_BREATH = 0.5,      -- ... until there is so much again
+    LIMP = 0.75,            -- less than this left of a healthy run: a sprinter is faster (2.4 tiles a second against 3.3)
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
     WEAK = 0.3,             -- less than this left of a blow (tired, aching arms): one fewer is too many
     AROUND_TILES = 7,       -- once one is after it or in sight, all this close count, behind walls and windows too ...
@@ -213,12 +218,13 @@ local function await(npc, zombie, gap, now, act)
     return true
 end
 
--- Why to run, or nil
-local function danger(health, standing, bleeding, around, force)
-    if around >= C.AROUND then return string.format("%d of them around me", around) end
+-- Why to run, or nil. quick: how many of them sprint
+local function danger(health, standing, bleeding, around, force, quick)
+    local extra, fast = quick * C.QUICK, quick > 0 and string.format(", %d of them fast", quick) or ""
+    if around > 0 and around + extra >= C.AROUND then return string.format("%d of them around me%s", around, fast) end
     if standing == 0 then return nil end
-    if standing >= C.MANY then return string.format("%d of them", standing) end
-    if force < C.WEAK and standing >= C.MANY - 1 then
+    if standing + extra >= C.MANY then return string.format("%d of them%s", standing, fast) end
+    if force < C.WEAK and standing + extra >= C.MANY - 1 then
         return string.format("%d of them and little strength left, %.2f", standing, force)
     end
     if health < C.HURT then return string.format("health %.0f", health) end
@@ -359,6 +365,22 @@ local function breakFree(npc, now, act)
     return true
 end
 
+-- One or two sprinters cannot be shaken off when it limps or is out of breath: they run as long as they like. Better to
+-- meet them standing, with what is left. From more than two it runs all the same
+local function hopeless(npc)
+    local body, why = npc.body, nil
+    if KinNative.sprinters(body, C.LOST_TILES) > 0 and KinNative.hunters(body, C.LOST_TILES, false) <= C.FEW then
+        local breath, pace = body:getStats():get(CharacterStat.ENDURANCE), KinNative.pace(body)
+        if pace < C.LIMP then why = string.format("I run at %.0f%% of my best", pace * 100)
+        elseif breath < (npc.spent and C.NEXT_BREATH or C.LAST_BREATH) then why = string.format("%.2f breath left", breath) end
+    end
+    if why and not npc.spent then
+        K.log("no use in running from a sprinter, " .. why .. ": I stand. " .. KinNative.threats(body, C.HUNT_TILES), npc)
+    end
+    npc.spent = why
+    return why ~= nil
+end
+
 -- True while running. why: the reason to begin, or nil
 local function flee(npc, now, act, why)
     local body, f = npc.body, npc.fighting
@@ -397,6 +419,11 @@ local function flee(npc, now, act, why)
             K.Loot.tiles(body, f.goal), act.busy(npc) and "walking" or "no walk", tostring(npc.bodyState), body:getPathFindBehavior2():getPathLength()), npc)
     end
     local spent = now - f.fleeing
+    local quick = KinNative.sprinters(body, C.LOST_TILES)
+    if not f.climb and not f.exit and hopeless(npc) then
+        stopRunning(npc, act)
+        return false
+    end
     if KinNative.standing(body, C.SAFE_TILES) == 0 and KinNative.hunters(body, C.LOST_TILES, false) == 0
             or spent > C.FLEE_MS then
         K.note(npc, string.format("ran for %.1f s, %d within %d tiles still after me", spent / 1000,
@@ -408,7 +435,7 @@ local function flee(npc, now, act, why)
         local left, health = KinNative.hunters(body, C.LOST_TILES, false), body:getBodyDamage():getOverallBodyHealth()
         -- With weak arms the second one would only make it run again (seen in game, 0.0.15: five times in a row)
         local few = KinNative.force(body) < C.WEAK and C.FEW - 1 or C.FEW
-        if left <= few and health >= C.WORN and KinNative.around(body, C.LEAD_TILES) == 0 then
+        if left + quick * C.QUICK <= few and health >= C.WORN and KinNative.around(body, C.LEAD_TILES) == 0 then
             K.note(npc, string.format("ran for %.1f s, only %d still after me: let them come, one by one", spent / 1000, left))
             stopRunning(npc, act)
             return false
@@ -646,7 +673,7 @@ end
 local function unfit(body, zombie)
     local health, breath = body:getBodyDamage():getOverallBodyHealth(), body:getStats():get(CharacterStat.ENDURANCE)
     local hunters = math.max(KinNative.hunters(body, C.MEET_TILES, false), KinNative.around(body, C.AROUND_TILES))
-    if hunters > C.FEW then return string.format("%d of them", hunters) end
+    if hunters + KinNative.sprinters(body, C.MEET_TILES) * C.QUICK > C.FEW then return string.format("%d of them", hunters) end
     if KinNative.company(body, zombie, C.COMPANY_TILES) >= C.COMPANY then return "it is not alone" end
     if health < C.WORN then return string.format("health %.0f", health) end
     if KinNative.force(body) < 0.5 then return string.format("weak arms, %.2f", KinNative.force(body)) end
@@ -714,7 +741,8 @@ function C.think(npc, now, act)
     local standing = math.max(KinNative.standing(body, Npc.FIGHT_TILES), KinNative.hunters(body, C.HUNT_TILES, true))
     local bleeding = health < C.WORN and K.Mend.urgent(body)
     local around = (standing > 0 or KinNative.hunters(body, C.HUNT_TILES, false) > 0) and KinNative.around(body, C.AROUND_TILES) or 0
-    local why = npc.fight and danger(health, standing, bleeding, around, KinNative.force(body)) or nil
+    local why = npc.fight and danger(health, standing, bleeding, around, KinNative.force(body), KinNative.sprinters(body, C.HUNT_TILES)) or nil
+    if why and hopeless(npc) then why = nil end
     -- One that could not be reached is still hit when it comes by itself
     local ignoring = npc.ignoreUntil and now < npc.ignoreUntil
     local radius = ignoring and C.reach(body) or Npc.FIGHT_TILES + (f and C.LINGER or 0)
@@ -783,7 +811,7 @@ function C.think(npc, now, act)
     stopStep(npc)
     -- Several that come by themselves are awaited from afar: walking into them only helps them to get all around
     local coming = zombie:getTarget() == body and standing >= 2
-    if (gap <= C.READY_TILES or coming) and not zombie:isOnFloor() and await(npc, zombie, gap, now, act) then return true end
+    if (gap <= (KinNative.isSprinter(zombie) and C.QUICK_READY or C.READY_TILES) or coming) and not zombie:isOnFloor() and await(npc, zombie, gap, now, act) then return true end
     if KinNative.overFence(body, zombie) then
         npc.ignoreUntil = now + C.IGNORE_MS
         C.finish(npc, "it stays behind the fence", now, act)

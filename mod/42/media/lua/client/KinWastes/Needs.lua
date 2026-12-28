@@ -250,7 +250,7 @@ local function findShelter(npc, tried, only)
                     if not square or not square:getRoom() or not L.leashed(square) then return end
                     local gap = L.tiles(body, square)
                     if (best and gap >= bestGap) or L.feared(npc, square)
-                            or KinNative.crowd(body, square:getX(), square:getY(), L.CROWD_TILES) >= L.CROWD then return end
+                            or KinNative.crowd(body, square:getX(), square:getY(), L.CROWD_TILES) >= L.crowd() then return end
                     best, bestGap = { square = square, id = id }, gap
                 end)
             end

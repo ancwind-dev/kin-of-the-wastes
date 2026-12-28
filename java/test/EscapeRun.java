@@ -171,6 +171,24 @@ public final class EscapeRun {
         said.addAll(c.see("lunge", 9000));
         check("a flicker is one line: " + said, said.equals(List.of("idle", "idle -> attack",
             "to and fro, idle <-> attack, 98 times in 1.6 s", "attack -> lunge")), null);
+        // Speeds: a sprinter is outrun by a healthy body, not by one that limps, but a fence holds it as long as any other
+        double limping = Escape.pace(1, -0.5);
+        check("the pace of a limp: " + limping, Escape.pace(1, 0) == 1 && limping > 0.5 && limping < 0.6 && Escape.pace(0, 0) < 0.5, null);
+        check("a sprinter counts more, for one that limps even more", Escape.haste(1) > 1.5 && Escape.haste(limping) > 2.2, null);
+        Drawn field = new Drawn(new String[] {".".repeat(40), ".".repeat(40), ".".repeat(40)});
+        List<int[]> one = List.of(new int[] {2, 1});
+        way = Escape.find(field, Escape.zombies(field, List.of(), one, Escape.haste(1), 8, 1), 8, 1, 1, 1);
+        check("from a sprinter in the open", way != null && way.x() > 20, way);
+        way = Escape.find(field, Escape.zombies(field, List.of(), one, Escape.haste(limping), 8, 1), 8, 1, 1, limping);
+        check("not far when limping", way == null || way.x() < 24, way);
+        java.util.Map<Long, Double> slow = Escape.zombies(field, one, List.of(), 1, 8, 1);
+        java.util.Map<Long, Double> fast = Escape.zombies(field, List.of(), one, 2, 8, 1);
+        java.util.Map<Long, Double> both = Escape.zombies(field, List.of(new int[] {10, 1}), one, 2, 8, 1);
+        check("twice as fast is half as far", Math.abs(Escape.gap(slow, 12, 1) - 10) < 0.01 && Math.abs(Escape.gap(fast, 12, 1) - 5) < 0.01, null);
+        check("the faster one passes the nearer one", Math.abs(Escape.gap(both, 12, 1) - 2) < 0.01 && Math.abs(Escape.gap(both, 24, 1) - 11) < 0.01, null);
+        Drawn yard = new Drawn(new String[] {"####f####", "#..z....#".replace('z', '.'), "#########"});
+        fast = Escape.zombies(yard, List.of(), List.of(new int[] {4, 1}), 2, 4, 0);
+        check("a fence holds it as long", Math.abs(Escape.gap(fast, 4, 0) - 3.5) < 0.01, null);
         long began = System.nanoTime();
         String[] wide = new String[70];
         for (int y = 0; y < 70; y++) wide[y] = ".".repeat(70);
