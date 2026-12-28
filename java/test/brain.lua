@@ -1314,4 +1314,19 @@ for _ = 1, 1200 do
 end
 assert(went, "goes there when so much is loaded: " .. npc.state)
 loadedTiles = 104
+
+-- the last save deleted, a new game: the game would write an empty mod list into it (seen in game, 0.0.23)
+modLists.currentGame = {}
+fire("OnGameStart")
+tick(25)
+assert(tell():find("PROBLEM this save does not list our mod", 1, true), "warns of a save that will lose us")
+fire("OnMainMenuEnter")
+assert(#modLists.currentGame == 2, "the new save gets the mods in use")
+fire("OnGameStart")
+tick(25)
+assert(tell():find("the game's mod list for a new save was without us, filled in the menu", 1, true), "tells of it")
+assert(not tell():find("PROBLEM this save", 1, true), "nothing to warn of any more")
+modLists.currentGame = { "Another", "KinOfTheWastes" }
+fire("OnMainMenuEnter")
+assert(modLists.currentGame[1] == "Another", "a list with us in it is left alone")
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

@@ -167,10 +167,28 @@ function S.tick(player)
     end
 end
 
+-- The save's own mod list (mods.txt) is written from "currentGame" when a game starts. The game fills that from
+-- "default" on the button for a solo game, but not when the last save is deleted and the new game screen opens by
+-- itself (LoadGameScreen:onDeleteModalClick): the save then plays with mods once, and without them ever after.
+local function listed()
+    return ActiveMods.getById("currentGame"):isModActive("KinOfTheWastes")
+end
+
+-- We run, so a list without us is not the one in use: do what the button does
+Events.OnMainMenuEnter.Add(function()
+    S.listFilled = nil
+    local default = ActiveMods.getById("default")
+    if listed() or not default:isModActive("KinOfTheWastes") then return end
+    ActiveMods.getById("currentGame"):copyFrom(default)
+    S.listFilled = true
+end)
+
 -- A save has been loaded
 function S.load()
     S.stored, S.open, S.savedAt = {}, true, nil
     lastCount, troubleTold, nextLook, nextWrite = 0, nil, 0, getTimestampMs() + S.EVERY_MS
+    if S.listFilled then K.note(nil, "the game's mod list for a new save was without us, filled in the menu") end
+    if not listed() then K.log("PROBLEM this save does not list our mod: the next time it is loaded without mods and NPCs") end
     local list = KinNative.recall()
     local trouble = KinNative.lastError()
     if trouble then K.log("PROBLEM with the saved NPCs: " .. tostring(trouble)) end

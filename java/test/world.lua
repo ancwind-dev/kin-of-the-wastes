@@ -1,7 +1,7 @@
 -- A flat fake world for the brain: walking moves one step per tick, a zombie dies after three swings.
 now = 1000
 gameSpeed = 1
-handlers = { OnTick = {}, OnGameStart = {}, OnFillWorldObjectContextMenu = {}, OnMouseDown = {}, OnRightMouseDown = {},
+handlers = { OnMainMenuEnter = {}, OnTick = {}, OnGameStart = {}, OnFillWorldObjectContextMenu = {}, OnMouseDown = {}, OnRightMouseDown = {},
     OnKeyPressed = {}, LevelPerk = {}, OnSave = {} }
 Events = {}
 for name, list in pairs(handlers) do Events[name] = { Add = function(f) table.insert(list, f) end } end
@@ -50,6 +50,20 @@ end
 hours = 12       -- of the world
 function getGameTime() return { getTimeOfDay = function() return hours % 24 end, getWorldAgeHours = function() return hours end, getHour = function() return 12 end, getMinutes = function() return 5 end,
     getTrueMultiplier = function() return ({ 1, 5, 20, 40 })[gameSpeed] end } end
+modLists = { default = { "ZombieBuddy", "KinOfTheWastes" }, currentGame = { "ZombieBuddy", "KinOfTheWastes" } }
+ActiveMods = { getById = function(id)
+    return {
+        id = id,
+        isModActive = function(_, name)
+            for _, mod in ipairs(modLists[id]) do if mod == name then return true end end
+            return false
+        end,
+        copyFrom = function(_, other)
+            modLists[id] = {}
+            for _, mod in ipairs(modLists[other.id]) do table.insert(modLists[id], mod) end
+        end,
+    }
+end }
 function getCore() return { getVersion = function() return "test" end, isKey = function(_, name, key) return key == 37 end } end
 function getActivatedMods() return { size = function() return 1 end, get = function() return "KinOfTheWastes" end } end
 function getTextManager() return { getFontHeight = function() return 14 end, MeasureStringX = function(_, _, t) return #t * 7 end } end
