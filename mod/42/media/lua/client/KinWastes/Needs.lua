@@ -2,6 +2,7 @@
 -- something about them, with a player's actions, times and refusals:
 --   thirsty: it drinks at a tap close by, else from its bottle, and fills its bottles where there is clean water;
 --   hungry: it eats what it carries, first what will spoil, and no more than it needs of it;
+--   what is shut or dirty is made ready first: cans, tablets, a pot on the fire or in the rain (KinWastes/Kitchen);
 --   out of breath: it sits down, on a chair if there is one in the room, and gets up again when it has recovered;
 --   tired: it looks for a bed in the house, or for a house, or sits down where it is. It sleeps as long as a player would,
 --   and like a player it cannot fall asleep in pain, in panic or with zombies about. In a bed it sleeps sitting, as a
@@ -167,18 +168,26 @@ local function pickBottle(npc, now)
     return best
 end
 
--- Every square of the house it is in; outside, what it sees
-local function around(npc, f)
+-- Every square of the house it is in; outside, what it sees. wide: the yard, too
+local function around(npc, f, wide)
     local here = npc.body:getCurrentSquare()
     local house = L.houseOf(here)
     if not house or not here:getRoom() then return L.inSight(npc.body, f) end
     each(house:getRooms(), function(room)
         if room:getIsoRoom() then each(room:getIsoRoom():getSquares(), f) end
     end)
+    -- What stands in the yard it knows from the windows
+    if not wide then return end
+    for x = here:getX() - L.OUT_TILES, here:getX() + L.OUT_TILES do
+        for y = here:getY() - L.OUT_TILES, here:getY() + L.OUT_TILES do
+            local square = getCell():getGridSquare(x, y, 0)
+            if square and not square:getRoom() then f(square) end
+        end
+    end
 end
 
 -- The best object of a kind around: worth(object) gives nil or what it is worse by, in tiles
-local function search(npc, now, most, worth)
+local function search(npc, now, most, worth, wide)
     local body, best, bestCost = npc.body, nil, nil
     around(npc, function(square)
         local far = L.tiles(body, square)
@@ -188,7 +197,7 @@ local function search(npc, now, most, worth)
             local extra = not failed(npc, object, now) and worth(object)
             if extra and (not best or far + extra < bestCost) then best, bestCost = object, far + extra end
         end)
-    end)
+    end, wide)
     return best, bestCost
 end
 
@@ -353,17 +362,23 @@ local function quick(body, job)
 end
 
 local function plan(npc, now, s)
-    if level(N.THIRST, s.thirst) == 0 then tell(npc, "thirst", nil) end
-    if level(N.HUNGER, s.hunger) == 0 then tell(npc, "hunger", nil) end
+    local thirsty, hungry, C = level(N.THIRST, s.thirst), level(N.HUNGER, s.hunger), K.Kitchen
+    if thirsty == 0 then tell(npc, "thirst", nil) end
+    if hungry == 0 then tell(npc, "hunger", nil) end
     if not sleepy(s) then tell(npc, "sleep", nil) end
-    if level(N.THIRST, s.thirst) > 0 then
-        local job = planDrink(npc, now, s)
-        tell(npc, "thirst", not job and "thirsty, and nothing to drink here" or nil)
+    local pot = C.planPot(npc, now, thirsty)
+    if pot then return pot end
+    if thirsty > 0 then
+        local job, missing = planDrink(npc, now, s), nil
+        if not job then job, missing = C.planOpen(npc, now, "water", thirsty) end
+        job = job or C.planWater(npc, now, s.thirst, thirsty)
+        tell(npc, "thirst", not job and "thirsty, and " .. (missing or "nothing to drink here") or nil)
         if job then return job end
     end
-    if level(N.HUNGER, s.hunger) > 0 then
-        local job = planEat(npc, now, s)
-        tell(npc, "hunger", not job and "hungry, and nothing I can eat" or nil)
+    if hungry > 0 then
+        local job, missing = planEat(npc, now, s), nil
+        if not job and moodle(npc.body, MoodleType.FOOD_EATEN) < N.FULL then job, missing = C.planOpen(npc, now, "food", hungry) end
+        tell(npc, "hunger", not job and "hungry, and " .. (missing or "nothing I can eat") or nil)
         if job then return job end
     end
     -- On the way somewhere only what cannot wait
@@ -375,7 +390,9 @@ local function plan(npc, now, s)
         local job = planSleep(npc, now, s, why)
         if job then return job end
     end
-    return planFill(npc, now)
+    local fill = planFill(npc, now)
+    if fill or L.stock(npc.body).water >= L.WANT.water then return fill end
+    return C.planWater(npc, now, s.thirst, thirsty)
 end
 
 ----- doing it -----
@@ -426,13 +443,14 @@ local function approach(npc, now, act, square)
 end
 
 -- Out of the bag first: nobody eats from a bag on the back. nil: it is in the pockets
-local function fetch(npc, now, act)
+local function fetch(npc, now, act, item)
     local body, job = npc.body, npc.need
     local pockets, bag = body:getInventory(), G.bag(body)
-    if pockets:contains(job.item) then return nil end
-    job.fetches = (job.fetches or 0) + 1
-    if job.fetches > N.TRIES or not bag or not bag:getInventory():contains(job.item) then return false end
-    return begin(npc, act, "fetch", G.Take:new(body, job.item, bag:getInventory(), pockets), now)
+    if pockets:contains(item) then return nil end
+    job.fetches = job.fetches or {}
+    job.fetches[item] = (job.fetches[item] or 0) + 1
+    if job.fetches[item] > N.TRIES or not bag or not bag:getInventory():contains(item) then return false end
+    return begin(npc, act, "fetch", G.Take:new(body, item, bag:getInventory(), pockets), now)
 end
 
 -- Eating, drinking, filling: what was gained by it?
@@ -457,7 +475,7 @@ local function consume(npc, now, act)
     local body, job = npc.body, npc.need
     if job.step == "use" then return gained(npc, now) end
     if job.item then
-        local way = fetch(npc, now, act)
+        local way = fetch(npc, now, act, job.item)
         if way == false then return giveUp(npc, now, job.item, "I cannot get it out of the bag") end
         if way then return true end
     end
@@ -543,8 +561,13 @@ local function work(npc, now, act)
     KinNative.run(npc.body, false)
     act.setState(npc, job.state, job.why)
     if job.kind == "rest" or job.kind == "sleep" then return settle(npc, now, act) end
+    if K.Kitchen.DOES[job.kind] then return K.Kitchen.DOES[job.kind](npc, now, act) end
     return consume(npc, now, act)
 end
+
+-- For KinWastes/Kitchen
+N.carried, N.failed, N.setFailed, N.search, N.shareOf = carried, failed, setFailed, search, shareOf
+N.begin, N.drop, N.giveUp, N.approach, N.fetch = begin, drop, giveUp, approach, fetch
 
 ----- sitting, lying, asleep -----
 

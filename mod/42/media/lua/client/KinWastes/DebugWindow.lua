@@ -81,6 +81,7 @@ local BUTTONS = {
     { key = "LootIsOn", npc = true, click = function(w) K.Loot.toggle(w.chosen) end },
     { key = "Wound", npc = true, click = function(w) K.wound(w.chosen) end },
     { key = "Hungry", npc = true, click = function(w) K.Needs.set(w.chosen, { HUNGER = 0.3, THIRST = 0.3 }) end },
+    { key = "Kitchen", npc = true, click = function(w) K.Kitchen.give(w.chosen) end },
     { key = "Tired", npc = true, click = function(w) K.Needs.set(w.chosen, { FATIGUE = 0.7 }) end },
     { key = "Breathless", npc = true, click = function(w) K.Needs.set(w.chosen, { ENDURANCE = 0.3 }) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
@@ -207,6 +208,7 @@ local function details(npc)
         K.Past.best(b, 8, PerkFactory.getPerkName)))
     table.insert(out, text("LineNeeds", K.Needs.describe(npc)))
     table.insert(out, text("LineLoot", K.Loot.describe(npc)))
+    table.insert(out, text("LineKitchen", K.Kitchen.describe(npc)))
     table.insert(out, text("LineSwing", KinNative.attackResult(b)))
     table.insert(out, text("LineZombies"))
     local near = KinNative.threats(b, Npc.NOTICE_TILES)

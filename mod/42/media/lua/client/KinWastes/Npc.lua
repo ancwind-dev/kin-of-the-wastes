@@ -540,6 +540,7 @@ local function watch(npc, now)
         npc.nextSnapshot = now + ((npc.fighting or npc.order.kind == "go") and Npc.BUSY_SNAPSHOT_MS or Npc.IDLE_SNAPSHOT_MS)
         K.note(npc, "now: " .. Npc.snapshot(npc))
         K.note(npc, "has: " .. K.Loot.describe(npc))
+        K.note(npc, "food and water: " .. K.Kitchen.describe(npc))
         K.note(npc, "feels: " .. K.Needs.describe(npc))
     end
 end

@@ -3,6 +3,7 @@
 --   it knows the furniture and the corpses it can see, but not what is inside before it stands there and looks;
 --   taking is the game's own action, item after item, with its animation and time, up to the weight it can carry;
 --   things on the floor it sees without searching, and picks up only what it wants;
+--   what is shut or dirty it takes, too, if it knows what to do about it (KinWastes/Kitchen);
 --   first the room it is in, then the other rooms of the house, then the nearest house it has not been to. That is an
 --   order it gives itself, so doors, windows and fences are dealt with as on any other order. Cellars are rooms, too.
 -- When it has the least it needs, it goes on for a stock, as long as it can carry that well.
@@ -84,8 +85,9 @@ local function litres(item)
     return fluid
 end
 
-local function drinkable(fluid)
-    if not fluid:canPlayerEmpty() then return false end     -- sealed
+-- shut: what it would be when opened
+local function drinkable(fluid, shut)
+    if not shut and not fluid:canPlayerEmpty() then return false end
     if fluid:isPoisonous() or fluid:isTainted() then return false end
     local what = fluid:getPrimaryFluid()
     if not what or what:isCategory(FluidCategory.Alcoholic) then return false end
@@ -95,6 +97,7 @@ end
 -- Can it be eaten as it is? The second result says why not.
 local function edible(item)
     if item:getHungChange() >= 0 then return false, "cannot be eaten like this" end
+    if item:getScriptItem():isCantEat() then return false, "shut" end
     if item:isRotten() then return false, "rotten" end
     if item:isBurnt() then return false, "burnt" end
     if item:isbDangerousUncooked() and not item:isCooked() then return false, "raw" end
@@ -106,8 +109,10 @@ L.litres, L.drinkable, L.edible = litres, drinkable, edible
 
 -- What it has, in the pockets and in the bag
 function L.stock(body)
-    local s = { bandage = 0, food = 0, water = 0, weapons = {}, best = 0, bag = K.Gear.bag(body) }
+    local s = K.Kitchen.nothing()
+    s.bandage, s.food, s.water, s.weapons, s.best, s.bag = 0, 0, 0, {}, 0, K.Gear.bag(body)
     local function count(item)
+        K.Kitchen.count(body, item, s)
         if instanceof(item, "HandWeapon") then
             local value = L.weaponValue(item, body)
             table.insert(s.weapons, { item = item, value = value or 0 })
@@ -139,6 +144,8 @@ local function judge(body, item, s)
         if enough(s, "bandage") then return nil, 0, "bandages enough" end
         return "bandage", 100 + item:getBandagePower(), string.format("I have %d bandages", s.bandage)
     end
+    local use, much, reason = K.Kitchen.judge(body, item, s)
+    if use ~= false then return use, much, reason end
     if instanceof(item, "HandWeapon") then
         if item:isRanged() then return nil, 0, "I cannot shoot yet" end
         local value = L.weaponValue(item, body)
@@ -202,10 +209,11 @@ local function goals(s)
     return need, #need > 0 and "for a stock of " .. table.concat(need, ", ") or "nothing"
 end
 
--- Food and drink go into the bag; the rest has to be at hand (Mend looks only into the pockets)
+-- What it does not need at once goes into the bag; the rest has to be at hand (Mend looks only into the pockets)
+local STOWED = { food = true, water = true, vessel = true, tinder = true, tool = true }
 local function destination(body, item, kind, s)
     local inventory = body:getInventory()
-    if (kind == "food" or kind == "water") and s.bag and s.bag:getInventory():hasRoomFor(body, item) then
+    if STOWED[kind] and s.bag and s.bag:getInventory():hasRoomFor(body, item) then
         return s.bag:getInventory()
     end
     if body:getInventoryWeight() + item:getActualWeight() > body:getMaxWeight() then return nil end
@@ -306,6 +314,7 @@ function Grab:perform()
 end
 
 function Grab:complete() return true end
+L.Grab = Grab
 
 -- ISWorldObjectContextMenu.grabItemTime
 local function grabTime(body, item)
@@ -418,7 +427,7 @@ local function nextOnFloor(npc)
         each(square:getWorldObjects(), function(object)
             local item = object:getItem()
             local mark = item and markOf(object, square)
-            if not item or known.searched[mark] or claimed(npc, object) or not leashed(square) then return end
+            if not item or known.searched[mark] or claimed(npc, object) or not leashed(square) or K.Kitchen.isPot(item) then return end
             local cost = tiles(body, square)
             if best and cost >= best.cost then return end
             local kind, _, why = judge(body, item, s)
@@ -636,6 +645,7 @@ local function pick(npc, job)
     each(job.container:getItems(), function(item)
         count = count + 1
         local kind, worth, why = judge(body, item, s)
+        if kind and K.Kitchen.isPot(item) then kind, why = nil, "somebody is cooking here" end
         if kind and job.failed[item] then kind, why = nil, "I could not take it" end
         local to = kind and destination(body, item, kind, s)
         if kind and not to then kind, why = nil, "too heavy for me now" end
@@ -905,6 +915,10 @@ function L.think(npc, now, act)
         return false
     end
     npc.stayTold = nil
+    if npc.pot then
+        npc.lootAt = now + L.REST_MS
+        return false
+    end
     local way = nextHouse(npc)
     if way then return head(npc, act, way, "a house I have not been to, " .. want) end
     npc.lootAt = now + L.REST_MS

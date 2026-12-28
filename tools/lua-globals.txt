@@ -62,3 +62,12 @@ getSleepingEvent
 BehaviorResult
 PerkFactory
 getClimateManager
+instanceItem
+HandcraftLogic
+ArrayList
+ISHandcraftAction
+ISCampingMenu
+ISToggleStoveAction
+ISBBQToggle
+ISBBQLightFromLiterature
+ISDropWorldItemAction

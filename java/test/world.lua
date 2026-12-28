@@ -32,6 +32,7 @@ function square(x, y, z)
         end,
         transmitRemoveItemFromSquare = function(s, o) for i = #s.floor, 1, -1 do if s.floor[i] == o then table.remove(s.floor, i) end end end,
         canReachTo = function(s, o) return (s.room == nil) == (o.room == nil) end,
+        getLightLevel = function() return light or 1 end,
         isFree = function(s) return not s.taken end, isOutside = function(s) return s.room == nil end }
     return squares[key]
 end
@@ -112,8 +113,10 @@ end
 Perks = {}
 for name in ("Fitness Strength Blunt SmallBlunt Axe Spear SmallBlade LongBlade Sneak Lightfoot Nimble Sprinting Maintenance Doctor PlantScavenging Cooking Tailoring Woodwork Aiming Reloading Trapping Tracking Butchering Farming Husbandry Mechanics MetalWelding"):gmatch("%w+") do Perks[name] = name end
 PerkFactory = { getPerkName = function(perk) return "the skill " .. perk end }
-function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end } end } end
-ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet" }
+function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end } end,
+    getPrecipitationIntensity = function() return rain or 0 end, getPrecipitationIsSnow = function() return snow == true end } end
+ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet", CAN_OPENER = "opener", SHARP_KNIFE = "knife", COOKABLE = "cookable",
+    START_FIRE = "fire", PURIFY_WATER = "tablets" }
 BodyPartType = { ToString = function(t) return t end }
 function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
 itemIds = 0
@@ -125,12 +128,15 @@ function newItem(kind, class, power, fabric, covered)
         getFluidContainer = function() return nil end, getActualWeight = function() return 0.1 end, isBroken = function() return false end,
         canBeEquipped = function() return nil end, getEquipSound = function() return nil end,
         isInfected = function() return false end, isAlcoholic = function() return false end, isFavorite = function() return false end,
-        hasTag = function(_, tag) return fabric == tag end, getNbrOfCoveredParts = function() return covered end,
+        hasTag = function(s, tag) return assert(tag, "no such tag") == fabric or s.tags ~= nil and s.tags[tag] == true end,
+        hasSharpness = function(s) return s.dull ~= nil end, isDull = function(s) return s.dull == true end, getCurrentUses = function(s) return s.uses or 0 end,
+        canStoreWater = function() return false end, getScriptItem = function(s) return { isCantEat = function() return s.shut == true end } end,
+        getWorldItem = function(s) return s.lies end, isEmittingLight = function() return false end, getNbrOfCoveredParts = function() return covered end,
         getAttachmentsProvided = function(s) return s.gives end, getAttachmentReplacement = function() return nil end,
         getAttachmentType = function(s) return s.hangs end, getAttachSound = function() return nil end,
         setAttachedSlot = function() end, setAttachedSlotType = function(s, v) s.slotType = v end, getAttachedSlotType = function(s) return s.slotType end,
         setAttachedToModel = function(s, v) s.spot = v end, getAttachedToModel = function(s) return s.spot end,
-        setWorldItem = function() end, getHolesNumber = function() return 0 end, getPatchesNumber = function() return 0 end, getDirtiness = function() return 0 end,
+        setWorldItem = function(s, v) s.lies = v end, getHolesNumber = function() return 0 end, getPatchesNumber = function() return 0 end, getDirtiness = function() return 0 end,
         getBloodLevel = function() return 0 end, getBodyLocation = function() return kind == "Trousers_DefaultTEXTURE_TINT" and "base:pants_skinny" or "loc" end }
 end
 KINDS = { RippedSheets = { nil, 2 }, RippedSheetsDirty = { nil, 0.5 }, Tshirt_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 5 },
@@ -175,7 +181,8 @@ FluidCategory = { Water = "water", Beverage = "beverage", Alcoholic = "alcohol" 
 function newDrink(kind, litres, what, poison)
     local fluid = { isEmpty = function() return litres == 0 end, getAmount = function() return litres end,
         getCapacity = function() return 1 end, canPlayerEmpty = function() return true end, set = function(_, v) litres = v end,
-        isPoisonous = function() return poison == true end, isTainted = function() return false end,
+        isPoisonous = function(s) return poison == true or s.foul == true end, isTainted = function(s) return s.foul == true end,
+        getRainCatcher = function() return 0 end,
         getPrimaryFluid = function() return { isCategory = function(_, c) return c == what end } end }
     return newThing(kind, "InventoryItem", { getFluidContainer = function() return fluid end, getActualWeight = litres,
         canStoreWater = true })
@@ -190,6 +197,7 @@ end
 function newContainer(at, kind, things, corpse)
     local c = newInventory()
     local parent = { class = corpse and "IsoDeadBody" or "IsoObject", hasWater = function() return false end, getSprite = function() return nil end, getContainerCount = function() return 1 end,
+        isGenericCraftingSurface = function() return false end, isFireInteractionObject = function() return false end,
         getContainerByIndex = function() return c end, getContainer = function() return c end, isAnimal = function() return false end }
     parent.getSquare = function() return at end
     parent.getX, parent.getY = function() return at:getX() + 0.5 end, function() return at:getY() + 0.5 end
@@ -212,7 +220,171 @@ end }
 ItemBodyLocation = { BACK = "back", SHOES = "shoes" }
 CharacterTrait = { DEXTROUS = "dextrous", ALL_THUMBS = "thumbs" }
 RECIPES = { RipClothing = 40, RipSheets = 40, MakeSheetSlingBag = 50 }
-function getScriptManager() return { getCraftRecipe = function(_, name)
+-- Cans and what opens them, as the game's recipes have it
+KITCHEN = {}
+local function newRecipe(name, more)
+    local function kinds(names)
+        local out = {}
+        for _, n in ipairs(names) do table.insert(out, { getFullName = function() return "Base." .. n end }) end
+        return list(out)
+    end
+    local inputs, outputs = {}, {}
+    if more.tool then table.insert(inputs, { isKeep = function() return true end, getPossibleInputItems = function() return kinds(more.tool) end }) end
+    local things = {}
+    for _, pair in ipairs(more.things) do table.insert(things, pair[1]) end
+    table.insert(inputs, { isKeep = function() return more.keeps == true end, getPossibleInputItems = function() return kinds(things) end })
+    if more.things[1][2] then
+        table.insert(outputs, { getIntAmount = function() return more.count or 1 end, getPossibleResultItems = function() return kinds({ more.things[1][2] }) end,
+            getOutputMapper = function()
+                if more.count then return nil end
+                return { isEmpty = function() return false end, getResultItems = function()
+                    local out = {}
+                    for _, pair in ipairs(more.things) do table.insert(out, pair[2]) end
+                    return kinds(out)
+                end, getPatternForResult = function(_, result)
+                    for _, pair in ipairs(more.things) do if "Base." .. pair[2] == result:getFullName() then return kinds({ pair[1] }) end end
+                end }
+            end })
+    end
+    local r = { more = more, getName = function() return name end, getCategory = function() return more.category or "Cooking" end,
+        getInputs = function() return list(inputs) end, getOutputs = function() return list(outputs) end,
+        isAnySurfaceCraft = function() return more.table == true end, canBeDoneInDark = function() return not more.table and not more.light end }
+    table.insert(KITCHEN, r)
+    return r
+end
+local TINS = { { "TinnedBeans", "OpenBeans" }, { "TinnedSoup", "TinnedSoupOpen" }, { "ModdedStew", "ModdedStewOpen" } }
+newRecipe("OpenCannedFoodWithKnifeOrSharpStoneFlake", { tool = { "KitchenKnife" }, table = true, things = TINS })
+newRecipe("OpenCannedFood", { tool = { "TinOpener" }, things = TINS })
+newRecipe("OpenCannedFood2", { things = { { "CannedSardines", "CannedSardinesOpen" } } })
+newRecipe("OpenDentedUnlabeledCan", { tool = { "TinOpener" }, things = { { "DentedCan" } }, creates = "MysteryFood" })
+newRecipe("OpenWaterRationCan", { tool = { "TinOpener" }, things = { { "WaterRationCan" } }, creates = "WaterRationCanOpen" })
+newRecipe("OpenCanOfBeverage", { keeps = true, things = { { "Pop" } } })
+newRecipe("OpenCandyPackage", { count = 5, things = { { "CandyPackage", "Candy" } } })
+newRecipe("OpenEggCarton", { count = 12, things = { { "EggCarton", "Egg" } } })
+newRecipe("OpenBoxOfNails", { category = "Packing", count = 5, things = { { "NailsBox", "Candy" } } })
+newRecipe("MakeStew", { things = { { "Carrots", "OpenBeans" } } })
+PURIFY = newRecipe("PurifyWater", { category = "Miscellaneous", light = true, tool = { "WaterPurificationTablets" }, things = { { "Pot" } } })
+OPENED = { OpenBeans = 0.24, TinnedSoupOpen = 0.3, ModdedStewOpen = 0.5, CannedSardinesOpen = 0.12, Candy = 0.02, MysteryFood = 0.2 }
+function instanceItem(name)
+    made = (made or 0) + 1
+    local kind = name:gsub("^Base%.", "")
+    if OPENED[kind] then return newFood(kind, OPENED[kind], { getOffAgeMax = 4 }) end
+    if kind == "Egg" then return newFood(kind, 0.1, { isbDangerousUncooked = true }) end
+    if kind == "Pop" then return newPop() end
+    if kind == "WaterRationCanOpen" then return newDrink(kind, 0.3, "water") end
+    return newItem(kind, "InventoryItem")
+end
+function newTin(kind) local t = newFood(kind, kind == "TinnedSoup" and 0.4 or 0) t.shut = true return t end
+function newPop()
+    local pop = newDrink("Pop", 0.3, "beverage")
+    pop:getFluidContainer().canPlayerEmpty = function(s) return s.unsealed == true end
+    return pop
+end
+function newTool(kind, tag, more)
+    local t = newThing(kind, "InventoryItem", {})
+    t.tags = { [tag] = true }
+    for k, v in pairs(more or {}) do t[k] = v end
+    return t
+end
+-- A pot: litres, does it stand fire, does it catch rain
+function newVessel(kind, capacity, litres, foul, pot, catches)
+    local v = newDrink(kind, litres, "water")
+    local f = v:getFluidContainer()
+    f.getCapacity, f.foul = function() return capacity end, foul
+    f.getRainCatcher = function() return catches or 0 end
+    v.tags, v.vessel = { cookable = pot }, true
+    return v
+end
+ArrayList = { new = function() local t = {} local l = list(t) l.add = function(_, v) table.insert(t, v) end return l end }
+HandcraftLogic = { new = function(body)
+    return { getBody = function() return body end,
+        findCraftSurface = function(_, who, r)
+            for x = -r, r do for y = -r, r do
+                for _, o in ipairs(square(math.floor(who.x) + x, math.floor(who.y) + y, 0).things or {}) do if o.top then return o end end
+            end end
+        end,
+        setIsoObject = function(s, o) s.object = o end, setContainers = function(s, l) s.places = l end,
+        setRecipeFromContextClick = function(s, recipe, item) s.recipe, s.item = recipe, item end,
+        canPerformCurrentRecipe = function(s)
+            local pocket, more = s.places:get(0), s.recipe.more
+            if forbidden or not pocket:contains(s.item) or (more.table and not s.object) then return false end
+            for _, name in ipairs(more.tool or {}) do
+                if pocket:count(name) > 0 then return true end
+            end
+            return more.tool == nil
+        end }
+end }
+ISHandcraftAction = { FromLogic = function(logic)
+    local c, item, more = logic.getBody(), logic.item, logic.recipe.more
+    return { character = c, ticks = 20, perform = function()
+        crafts = (crafts or 0) + 1
+        if wasted then return end
+        if logic.recipe == PURIFY then item:getFluidContainer().foul = nil return end
+        if more.keeps then item:getFluidContainer().unsealed = true return end
+        c.inventory:Remove(item)
+        local result = more.creates
+        for _, pair in ipairs(more.things) do if pair[1] == item.kind then result = pair[2] or result end end
+        for _ = 1, more.count or 1 do c.inventory:put(instanceItem("Base." .. result)) end
+    end }
+end }
+ISCampingMenu = { isValidTinder = function(item) return item.burns ~= nil end, getFuelDurationForItem = function(item) return item.burns or 0 end }
+-- Fire: a stove with current, a barbecue on gas, a hearth. What stands in it gets hot, and dirty water clean
+function newFire(at, more)
+    local box = newInventory()
+    local fire = newObject(at, more)
+    box.getParent, box.getType, box.isPowered = function() return fire end, function() return "stove" end, function() return fire.power == true end
+    box.getContainerPosition = function() return "High" end
+    fire.box, fire.getContainer = box, function() return box end
+    fire.isMicrowave, fire.Activated = function(s) return s.micro == true end, function(s) return s.lit == true end
+    fire.isLit, fire.isPropaneBBQ, fire.hasFuel = function(s) return s.lit == true end, function(s) return s.gas ~= nil end, function(s) return s.gas == true end
+    fires = fires or {}
+    table.insert(fires, fire)
+    return fire
+end
+local function toggle(what) return { new = function(_, c, fire) return { character = c, ticks = 5, perform = function()
+    switches = (switches or 0) + 1
+    assert(fire.power or fire.gas, "switches on " .. what)
+    if not broken then fire.lit = not fire.lit end
+end } end } end
+ISToggleStoveAction, ISBBQToggle = toggle("a stove without current"), toggle("a barbecue without gas")
+ISBBQLightFromLiterature = { new = function(_, c, tinder, lighter, fire) return { character = c, ticks = 10, perform = function()
+    assert(c.inventory:contains(tinder) and c.inventory:contains(lighter) and lighter.uses > 0 and not fire.lit, "lights it with nothing")
+    c.inventory:Remove(tinder)
+    lightings = (lightings or 0) + 1
+    if damp then return end
+    fire.lit, fire.left = true, tinder.burns * 10
+end } end }
+ISDropWorldItemAction = { new = function(_, c, item, at) return { character = c, ticks = 5, perform = function()
+    assert(c.inventory:contains(item), "puts down what it does not hold")
+    if wasted then return end
+    c.inventory:Remove(item)
+    item.lies = drop(at, item)
+end } end }
+function weather()
+    for _, fire in ipairs(fires or {}) do
+        if fire.lit and fire.left then
+            fire.left = fire.left - 1
+            if fire.left <= 0 then fire.lit = false end
+        end
+        for _, item in ipairs(fire.box:getItems().t) do
+            local f = item:getFluidContainer()
+            if fire.lit and f and f.foul then
+                item.heat = (item.heat or 0) + 1
+                if item.heat > (boilTicks or 100) then f.foul = nil end
+            end
+        end
+    end
+    for _, item in ipairs(outside or {}) do
+        local f = item:getFluidContainer()
+        if item.lies and item.lies:getSquare() and (rain or 0) > 0 then
+            assert(item.lies:getSquare():isOutside(), "a pot under a roof")
+            if f:getAmount() == 0 then f.foul = true end
+            f:set(math.min(f:getCapacity(), f:getAmount() + 0.002 * f:getRainCatcher()))
+        end
+    end
+end
+function getScriptManager() return { getAllCraftRecipes = function() return list(KITCHEN) end, getCraftRecipe = function(_, name)
+    if name == "PurifyWater" then return PURIFY end
     local time = assert(RECIPES[name], name)
     return { getTime = function() return time end }
 end } end
@@ -222,7 +394,8 @@ MoodleType = { FOOD_EATEN = "eaten", PAIN = "pain", PANIC = "panic" }
 IsoFlagType = { bed = "bed" }
 DOWN = { ["sitonground-sitting"] = true, sitonfurniture = true, onbed = true }
 function newObject(at, more)
-    local o = { class = "IsoObject", getContainerCount = function() return 0 end, hasWater = function() return false end,
+    local o = { class = "IsoObject", getContainerCount = function() return 0 end, getContainer = function() return nil end,
+        isGenericCraftingSurface = function(s) return s.top == true end, isFireInteractionObject = function(s) return s.hearth == true end, hasWater = function() return false end,
         isTaintedWater = function(s) return s.tainted == true end, getFluidAmount = function() return 20 end, getSprite = function() return {} end,
         getProperties = function(s) return { has = function(_, f) return s.bed and f == "bed" end, get = function(_, n) return s[n] end } end,
         isFurnitureOccupied = function() return false end, hasSpriteGrid = function() return true end, getSquare = function() return at end }
@@ -235,6 +408,7 @@ SeatingManager = { getInstance = function() return { getTilePositionCount = func
     getFacingDirection = function() return "N" end } end }
 ISEatFoodAction = { new = function(_, c, item, share) return { character = c, ticks = 30, perform = function()
     assert(c.inventory:contains(item), "eats out of the bag")
+    assert(not item.shut and item:getHungChange() < 0, "eats a shut can")
     c.stats.HUNGER = math.max(0, c.stats.HUNGER + item:getHungChange() * share)
     if share == 1 then c.inventory:Remove(item) else
         local left = item:getHungChange() * (1 - share)
@@ -245,13 +419,20 @@ end } end }
 ISDrinkFluidAction = { new = function(_, c, item, share) return { character = c, ticks = 30, perform = function()
     assert(c.inventory:contains(item), "drinks out of the bag")
     local f = item:getFluidContainer()
+    assert(f:canPlayerEmpty(), "drinks out of a shut can")
+    if f.foul then foulDrinks = (foulDrinks or 0) + 1 end
     c.stats.THIRST = math.max(0, c.stats.THIRST - f:getAmount() * share / 2)
     f:set(f:getAmount() * (1 - share))
 end } end }
 ISTakeWaterAction = { new = function(_, c, item, tap) return { character = c, ticks = 30, perform = function()
     assert(math.abs(c.x - tap:getSquare():getX() - 0.5) < 1.7 and math.abs(c.y - tap:getSquare():getY() - 0.5) < 1.7, "drinks from afar")
     if dry then return end
-    if item then item:getFluidContainer():set(1) else c.stats.THIRST = 0 end
+    if item then
+        local f = item:getFluidContainer()
+        assert(c.inventory:contains(item), "fills it in the bag")
+        f:set(f:getCapacity()) f.foul = tap.tainted
+    else
+        foulDrinks = (foulDrinks or 0) + (tap.tainted and 1 or 0) c.stats.THIRST = 0 end
     taps = (taps or 0) + 1
 end } end }
 ISPathFindAction = { pathToSitOnFurniture = function(_, c, seat)
@@ -371,7 +552,7 @@ player = { x = 10, y = 10, isDead = function() return false end, getZ = function
 function getSpecificPlayer() return player end
 function getPlayer() return player end
 function addZombiesInOutfit() return list({ { doSprinter = function() sprintersMade = (sprintersMade or 0) + 1 end } }) end
-bat = { class = "HandWeapon", getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
+bat = { class = "HandWeapon", isEmittingLight = function() return false end, getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
 worn = 0
 function newBody(x, y, z)
     return { class = "IsoPlayer", x = x + 0.5, y = y + 0.5, z = z, said = 0,
@@ -637,6 +818,7 @@ ISContextMenu = {}
 function tick(n)
     for _ = 1, n do
         now = now + 50
+        weather()
         for b in pairs(live) do
             if b.stateTicks then
                 b.stateTicks = b.stateTicks - 1

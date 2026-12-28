@@ -242,6 +242,13 @@ local function pack(body, trade, year, weapon)
     for _, what in ipairs(trade.kit or {}) do if chance(60) then put(what) end end
     if chance(year.torch) then put("HandTorch") end
     if chance(60) then put("Lighter") end
+    -- Nobody lives a year without boiling water or cleaning it
+    if chance(40) then
+        put("Pot")
+        put("Magazine")
+        put("Magazine")
+    end
+    if chance(15) then put("WaterPurificationTablets") end
     if chance(P.KEEPSAKE) then put(one(P.KEEPSAKES)) end
 end
 

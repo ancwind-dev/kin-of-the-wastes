@@ -58,7 +58,7 @@ if ($failed) { throw "$failed run(s) failed, logs in $out" }
 & "$KinJdk\bin\javac.exe" --release 25 -encoding UTF-8 -proc:none -cp "$jar;$KinPzJar" -d $out (Join-Path $root 'test\EscapeRun.java') (Join-Path $root 'test\StoreRun.java')
 if ($LASTEXITCODE) { throw 'javac failed' }
 $lua = Join-Path $root '..\mod\42\media\lua\client\KinWastes'
-$files = @((Join-Path $root 'test\world.lua')) + @('Core', 'Journal', 'Windows', 'Mend', 'Gear', 'Past', 'Loot', 'Needs', 'Alarm', 'Leisure', 'Combat', 'Save', 'Herd', 'Npc', 'DebugWindow', 'DebugMenu' | ForEach-Object { Join-Path $lua "$_.lua" }) + @((Join-Path $root 'test\brain.lua'))
+$files = @((Join-Path $root 'test\world.lua')) + @('Core', 'Journal', 'Windows', 'Mend', 'Gear', 'Past', 'Loot', 'Needs', 'Kitchen', 'Alarm', 'Leisure', 'Combat', 'Save', 'Herd', 'Npc', 'DebugWindow', 'DebugMenu' | ForEach-Object { Join-Path $lua "$_.lua" }) + @((Join-Path $root 'test\brain.lua'))
 $parts = [ordered]@{
     'escape' = @('-cp', "$jar;$out", 'kinwastes.EscapeRun')
     'store'  = @('--enable-native-access=ALL-UNNAMED', '-cp', "$jar;$KinPzJar;$out", 'kinwastes.StoreRun')
