@@ -451,7 +451,7 @@ KinNative = {
         for _, item in ipairs(p.items) do b.inventory:put(item) end
         for _, name in ipairs({ "clothing", "levels", "stats" }) do for k, v in pairs(p[name]) do b[name][k] = v end end
         b.hand, b.back = p.hand, p.back
-        live[b] = true
+        live[b] = not offWorld or nil       -- 0.0.21: a whole body the game knows nothing of
         return b
     end,
     store = function(all)

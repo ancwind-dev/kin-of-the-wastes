@@ -45,6 +45,7 @@ local Npc = {
     BUSY_SNAPSHOT_MS = 5000,
     IDLE_SNAPSHOT_MS = 30000,
     MAX_ERRORS = 5,
+    MAX_LOSSES = 3,         -- bodies that vanish for no reason: no more tries before the game is loaded again
     FAR_TILES = 45,         -- beyond this the world around the NPC unloads: take it out first. More on a large screen:
     EDGE_TILES = 8,         -- ... so far from the edge of what the game has loaded ...
     FLEE_EDGE = 12,         -- ... flights end so far before that, but not farther than ...
@@ -365,6 +366,7 @@ local function measure()
     Npc.FAR_TILES = math.max(45, math.floor(width / 2) - Npc.EDGE_TILES)
     K.Combat.LEASH = math.max(30, math.min(Npc.FLEE_MOST, Npc.FAR_TILES - Npc.FLEE_EDGE))
     K.Loot.LEASH = math.max(28, K.Combat.LEASH - Npc.LOOT_EDGE)
+    K.Loot.HOUSE_TILES = math.max(40, K.Loot.LEASH)     -- the next house was 44 tiles away, 0.0.22
     K.note(nil, string.format("the game has loaded %d tiles across: NPCs live within %d tiles of the player, run no farther than %d, look for things within %d",
         width, Npc.FAR_TILES, K.Combat.LEASH, K.Loot.LEASH))
 end
@@ -580,6 +582,19 @@ local function think(npc, player, now)
     calm(npc, now)
 end
 
+-- The game took the body away. Normal when its place unloads; anything else is a mistake of ours, not to be repeated
+-- for ever (0.0.21: a loaded body came and went each second)
+local function lost(npc)
+    local body = npc.body
+    if not getCell():getGridSquare(math.floor(body:getX()), math.floor(body:getY()), math.floor(body:getZ())) then
+        Npc.store(npc, "the world around it is gone")
+        return
+    end
+    npc.losses = (npc.losses or 0) + 1
+    K.log("PROBLEM the body is gone although its place is loaded, time " .. npc.losses, npc)
+    Npc.store(npc, "the game took the body away", npc.losses >= Npc.MAX_LOSSES)
+end
+
 local nextSweep = 0
 local nextCost = 0
 local function onTick()
@@ -608,7 +623,7 @@ local function onTick()
                 ISTimedActionQueue.queues[npc.body] = nil
                 K.log("body left the world (a corpse now)", npc)
             else
-                Npc.store(npc, "the world around it is gone")
+                lost(npc)
             end
         elseif now >= npc.nextThink then
             npc.nextThink = now + Npc.THINK_MS

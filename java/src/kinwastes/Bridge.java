@@ -403,6 +403,8 @@ public final class Bridge {
             return fail("that square is not loaded");
         }
         IsoPlayer before = IsoPlayer.getInstance();
+        // This constructor makes a body at 0,0,0, and such a one it does not put on the cell's object list. For the
+        // player IsoWorld.init does that after loading; without it the body is never updated nor drawn (0.0.21)
         IsoPlayer body = new IsoPlayer(cell);
         BODIES.put(body, new Npc());
         boolean done = false;
@@ -424,6 +426,9 @@ public final class Bridge {
             body.setAsleep(false);         // nothing but the flag is saved of its sleep: it lies down again if it is tired
             body.setSneaking(false);
             body.setCurrentSquareFromPosition();
+            body.setMovingSquareNow();
+            cell.addMovingObject(body);
+            if (!inWorld(cell, body)) return fail("the world did not take the body");
             body.getInventory().addItemsToProcessItems();
             body.setSceneCulled(false);
             body.resetModelNextFrame();
@@ -443,16 +448,19 @@ public final class Bridge {
         body.removeFromSquare();
     }
 
+    /** On the lists of what the game updates, now or from the next tick on. */
+    private static boolean inWorld(IsoCell cell, IsoPlayer body) {
+        return cell != null && (cell.getObjectList().contains(body) || cell.getAddList().contains(body));
+    }
+
     /** Forget bodies the game itself took out of the world (a corpse now, or an unloaded chunk). */
     static int sweep() {
         if (BODIES.isEmpty()) return 0;
         IsoCell cell = IsoWorld.instance.currentCell;
-        Set<IsoMovingObject> live = cell == null ? Set.of() : cell.getObjectList();
-        Set<IsoMovingObject> joining = cell == null ? Set.of() : cell.getAddList();
         int gone = 0;
         for (Iterator<IsoPlayer> it = BODIES.keySet().iterator(); it.hasNext(); ) {
             IsoPlayer body = it.next();
-            if (live.contains(body) || joining.contains(body)) continue;
+            if (inWorld(cell, body)) continue;
             it.remove();
             if (!body.isDead()) body.getInventory().removeItemsFromProcessItems();
             gone++;

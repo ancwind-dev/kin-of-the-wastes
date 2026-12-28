@@ -50,7 +50,7 @@ local function record(npc)
     local going = o.kind == "go" and not o.own
     npc.lastRecord = { body = packed, name = npc.name, x = body:getX(), y = body:getY(), z = math.floor(body:getZ()),
         hours = hoursNow(), outline = outline(body), fight = npc.fight == true, noLoot = npc.noLoot == true,
-        learned = npc.learned or 0, known = npc.known, shuns = npc.shuns,
+        learned = npc.learned or 0, losses = npc.losses, known = npc.known, shuns = npc.shuns,
         order = going and { kind = "go", x = o.x, y = o.y, z = o.z } or { kind = "hold", strict = o.strict == true } }
     return npc.lastRecord
 end
@@ -126,7 +126,7 @@ local function bring(r, square)
     end
     local npc = K.Npc.adopt(body, r.name)
     npc.fight, npc.noLoot, npc.learned = r.fight ~= false, r.noLoot or nil, r.learned
-    npc.known, npc.shuns = r.known, r.shuns
+    npc.known, npc.shuns, npc.losses = r.known, r.shuns, r.losses
     npc.lastRecord = r          -- until there is a newer one
     local ok, err = pcall(hang, body)
     if not ok then K.log("ERROR could not hang its things: " .. tostring(err), npc) end
@@ -175,7 +175,7 @@ function S.load()
     local trouble = KinNative.lastError()
     if trouble then K.log("PROBLEM with the saved NPCs: " .. tostring(trouble)) end
     for _, r in ipairs(list or {}) do
-        r.broken = nil          -- another try each time the game is loaded
+        r.broken, r.losses = nil, nil       -- another try each time the game is loaded
         table.insert(S.stored, r)
         K.note(r, string.format("in the save: at %.0f,%.0f,%d, %s", r.x, r.y, r.z, tostring(r.outline)))
     end

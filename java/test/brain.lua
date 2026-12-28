@@ -1232,11 +1232,27 @@ assert(told == 1, "said once: " .. told)
 
 -- the world around one unloads before it is taken out: it is not lost
 local gone = K.npcs[1]
+local goneX = math.floor(gone.body.x)
+unloaded = function(x) return x == goneX end
 live[gone.body] = nil
 tick(2)
 assert(#K.npcs == 1 and #K.Save.stored == 1 and K.Save.stored[1].name == gone.name, "kept when its chunk is gone")
+unloaded = nil
 tick(50)
-assert(#K.npcs == 2, "and back at once, the ground is there")
+assert(#K.npcs == 2 and not tell():find("the body is gone although", 1, true), "and back at once, the ground is there")
+
+-- a body the game does not take into its world (seen in game, 0.0.21): said aloud, three tries, and it is not lost
+offWorld = true
+reload()
+tick(400)
+assert(#K.npcs == 0 and #K.Save.stored == 2 and K.Save.stored[1].broken and K.Save.stored[2].broken, "gives up for now")
+local _, cries = tell():gsub("PROBLEM the body is gone although its place is loaded", "")
+assert(cries == 6 and K.Journal.problems >= 6, "says so each time: " .. cries)
+offWorld = nil
+reload()
+tick(100)
+assert(#K.npcs == 2 and #K.Save.stored == 0 and not K.npcs[1].losses, "and both are back after loading again")
+gone = K.npcs[1]
 
 -- too many errors: out of the world, into the save, and no second try before loading
 local think = K.Needs.guard
@@ -1280,4 +1296,22 @@ end
 K.togglePanel()
 K.panel:prerender()
 K.panel:render()
+
+-- a lonely house: the next one is 44 tiles away, too far on a small screen, not on a large one (seen in game, 0.0.22)
+K.npcs, live, K.Save.stored = {}, {}, {}
+newHouse("R", 744, 700, { "kitchen" })
+player.x, player.y = 700, 702
+npc = spawnFree(square(700, 702, 0))
+tick(400)
+assert(npc.order.kind == "hold", "too far on a small screen")
+tick(25)
+assert(tell():find("(no other house within 40 tiles of me and 28 of the player)", 1, true), "says why it stays")
+loadedTiles = 152
+local went
+for _ = 1, 1200 do
+    tick(1)
+    went = went or npc.order.kind == "go" and npc.order.x >= 744
+end
+assert(went, "goes there when so much is loaded: " .. npc.state)
+loadedTiles = 104
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

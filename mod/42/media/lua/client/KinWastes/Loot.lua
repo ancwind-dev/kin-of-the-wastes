@@ -30,7 +30,7 @@ local L = {
     FEAR_TILES = 14,        -- so far around the place where a flight began ...
     FEAR_MS = 120000,       -- ... it does not go by itself for this long
     OUT_TILES = 10,         -- outside: things this far are seen; in a room all of them are
-    HOUSE_TILES = 40,       -- a house this close is worth going to
+    HOUSE_TILES = 40,       -- a house this close is worth going to; as far as the leash when that is longer (Npc.lua)
     LEASH = 28,             -- not farther than this from the player: the world ends there (Npc.lua: more, when more is loaded)
     HINT = 5,               -- a place that promises what is lacking may be this many tiles farther
     LOOK_TIME = 70,         -- going through a container, as the game counts time
@@ -812,7 +812,8 @@ function L.think(npc, now, act)
     if way then return head(npc, act, way, "a house I have not been to, " .. want) end
     npc.lootAt = now + L.REST_MS
     if not npc.told then
-        K.log("nothing left to search around here" .. (npc.shunned and " but " .. npc.shunned or "") .. ", " .. want, npc)
+        K.log("nothing left to search around here" .. (npc.shunned and " but " .. npc.shunned
+            or string.format(" (no other house within %d tiles of me and %d of the player)", L.HOUSE_TILES, L.LEASH)) .. ", " .. want, npc)
     end
     npc.told = true
     return false
