@@ -1,5 +1,6 @@
 package kinwastes;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -51,6 +52,41 @@ final class Escape {
     }
 
     record Way(int x, int y, double cost, Way from) {}
+
+    /** The next tiles of a way of these corners {x, y, floor}, tile by tile, from where the body is on it to the first stairs. */
+    static List<double[]> ahead(double[][] corners, double x, double y, double z, double tiles) {
+        List<double[]> out = new ArrayList<>();
+        int from = 0;
+        double px = x, py = y, least = Double.MAX_VALUE;
+        for (int i = 0; i + 1 < corners.length; i++) {
+            double[] a = corners[i], b = corners[i + 1];
+            if (a[2] != z || b[2] != z) continue;
+            double dx = b[0] - a[0], dy = b[1] - a[1], length = dx * dx + dy * dy;
+            double part = length == 0 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / length));
+            double gap = Math.hypot(a[0] + dx * part - x, a[1] + dy * part - y);
+            if (gap >= least) continue;
+            least = gap;
+            from = i;
+            px = a[0] + dx * part;
+            py = a[1] + dy * part;
+        }
+        if (least == Double.MAX_VALUE) return out;
+        double left = tiles, next = 1;
+        for (int i = from + 1; i < corners.length && corners[i][2] == z && left > 0; i++) {
+            double length = Math.hypot(corners[i][0] - px, corners[i][1] - py), done = 0;
+            while (length - done >= next && left > 0) {
+                done += next;
+                left -= next;
+                next = 1;
+                out.add(new double[] {px + (corners[i][0] - px) * done / length, py + (corners[i][1] - py) * done / length, z});
+            }
+            next -= length - done;
+            left -= length - done;
+            px = corners[i][0];
+            py = corners[i][1];
+        }
+        return out;
+    }
 
     static long key(int x, int y) {
         return ((long) x << 32) ^ (y & 0xffffffffL);

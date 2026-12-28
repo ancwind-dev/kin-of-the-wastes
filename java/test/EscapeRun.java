@@ -25,6 +25,10 @@ public final class EscapeRun {
         check("nothing wrong with those: " + said, said.isEmpty() && l.problems == 0, null);
         l.count(3, 2);
         List<String> sum = l.sum();
+        said.addAll(l.see("z7#1", 11400, "idle", 1, 1, Ledger.NOBODY, 0, false, false, 1, false, ""));
+        said.addAll(l.see("z7#2", 11400, "idle", 1, 1, Ledger.NOBODY, 0, false, false, 2, false, ""));
+        said.addAll(l.see("z7#1", 11500, "idle", 1, 41, Ledger.NOBODY, 0, false, false, 3, false, ""));
+        check("two of one name, and one put to use again: " + said, said.isEmpty() && l.problems == 0, null);
         check("both sides: " + sum, sum.size() == 3 && sum.get(0).startsWith("3 zombies around, 2 of them after nobody; 0 problems")
             && sum.get(1).contains("1 noticed, at 10.0 tiles; 0 forgot") && sum.get(1).contains("others 0.7 tiles a second; 0 attacks")
             && sum.get(2).contains("1 forgot, after 10.4 s; sprinters 3.5, others - tiles a second; 1 attacks, 1 success"), null);
@@ -36,7 +40,8 @@ public final class EscapeRun {
             said.addAll(l.see("blind", now, "idle", 1, 1, Ledger.NOBODY, 0, true, false, 1, false, ""));
             said.addAll(l.see("thumps", now, "thump", 1, 1, Ledger.PLAYER, 6, false, false, 1, false, ""));
             said.addAll(l.see("lies", now, "onground", 1, 1, Ledger.PLAYER, 6, false, false, 1, false, ""));
-            said.addAll(l.see("heals", now, "idle", 1, 1, Ledger.NOBODY, 0, false, false, i < 5 ? 1 : 2, false, ""));
+            said.addAll(l.see("lies under", now, "onground under others", 1, 1, Ledger.PLAYER, 6, false, false, 1, false, ""));
+            said.addAll(l.see("heals#5", now, "idle", 1, 1, Ledger.NOBODY, 0, false, false, i < 5 ? 1 : 2, false, ""));
             said.addAll(l.see("off", now, "idle", 1, 1, Ledger.NOBODY, 0, false, false, 1, i > 5, ""));
         }
         for (String who : List.of("hangs hangs in", "frozen is after an NPC", "blind has somebody", "lies hangs in", "heals has more health", "off was switched off")) {
@@ -227,6 +232,13 @@ public final class EscapeRun {
         fast = Escape.zombies(yard, List.of(), List.of(new int[] {4, 1}), 2, 4, 0);
         check("a fence holds it as long", Math.abs(Escape.gap(fast, 4, 0) - 3.5) < 0.01, null);
         book();
+        double[][] corners = {{0.5, 0.5, 0}, {4.5, 0.5, 0}, {4.5, 6.5, 0}, {4.5, 8.5, 1}, {4.5, 20.5, 1}};
+        List<double[]> steps = Escape.ahead(corners, 2.5, 0.9, 0, 5);
+        StringBuilder drawn = new StringBuilder();
+        for (double[] p : steps) drawn.append(String.format(java.util.Locale.ROOT, "%.1f,%.1f ", p[0], p[1]));
+        check("the next tiles, round the corner: " + drawn, drawn.toString().equals("3.5,0.5 4.5,0.5 4.5,1.5 4.5,2.5 4.5,3.5 "), null);
+        check("as far as the stairs", Escape.ahead(corners, 4.5, 4.4, 0, 9).size() == 2 && Escape.ahead(corners, 4.5, 9, 1, 3).size() == 3, null);
+        check("no way on this floor", Escape.ahead(corners, 1, 1, 2, 9).isEmpty() && Escape.ahead(new double[0][], 1, 1, 0, 9).isEmpty(), null);
         long began = System.nanoTime();
         String[] wide = new String[70];
         for (int y = 0; y < 70; y++) wide[y] = ".".repeat(70);

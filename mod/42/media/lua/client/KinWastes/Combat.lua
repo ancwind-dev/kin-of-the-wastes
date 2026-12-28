@@ -49,7 +49,8 @@ local C = {
     HEELS_TILES = 5,        -- ... which matters once it is so close
     LIMP = 0.8,             -- less than this left of a healthy sprint: a sprinter is faster (measured: 3.5 tiles a second against 4.2)
     MANY = 4,               -- standing zombies within FIGHT_TILES that are too many
-    WEAK = 0.3,             -- less than this left of a blow (tired, aching arms): one fewer is too many
+    WEAK = 0.3,             -- less than this left of a blow (tired, aching arms) ...
+    WEAK_MANY = 2,          -- ... and so many are too many: a shove at one leaves the other its bite
     AROUND_TILES = 7,       -- once one is after it or in sight, all this close count, behind walls and windows too ...
     AROUND = 4,             -- ... when there are so many: a house does not hold them long, and more will come
     FEW = 2,                -- so many that are still after it are no reason to run on ...
@@ -71,6 +72,7 @@ local C = {
     CLIMB_MS = 1200,        -- a climb begins within this time, or not at all
     HELD_TILES = 1.2,       -- one this close can hold a runner ...
     HELD_MS = 600,          -- ... that has not moved for this long
+    FENCE_MS = 3000,        -- one this close pulls it off a fence, too: first shove it away, but not more often than this
     BREAK_MS = 3000,        -- breaking free takes no longer
     LEASH = 30,             -- do not run farther than this from the player (Npc.lua: more, when more is loaded)
     PANE_TILES = 8,         -- one at a window this close is dealt with
@@ -225,7 +227,7 @@ local function danger(health, standing, bleeding, around, force, quick)
     if around > 0 and around + extra >= C.AROUND then return string.format("%d of them around me%s", around, fast) end
     if standing == 0 then return nil end
     if standing + extra >= C.MANY then return string.format("%d of them%s", standing, fast) end
-    if force < C.WEAK and standing + extra >= C.MANY - 1 then
+    if force < C.WEAK and standing + extra >= C.WEAK_MANY then
         return string.format("%d of them and little strength left, %.2f", standing, force)
     end
     if health < C.HURT then return string.format("health %.0f", health) end
@@ -287,6 +289,12 @@ local function runAway(npc, now, act)
         K.Windows.flee(npc, window, here, square)
         f.exit = true
         return leaving(npc, now, act)
+    end
+    local holder = fence ~= "" and now - (f.fenceShove or -C.FENCE_MS) >= C.FENCE_MS and KinNative.nearestZombie(body, C.HELD_TILES) or nil
+    if holder and not holder:isOnFloor() then
+        f.fenceShove, f.breaking, f.shoved = now, now, false
+        act.setState(npc, "breaking free", string.format("one is %.1f tiles away and would pull me off the fence", gapTo(body, holder)))
+        return true
     end
     if fence ~= "" then
         act.halt(npc)

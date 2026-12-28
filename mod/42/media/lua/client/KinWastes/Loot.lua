@@ -34,7 +34,9 @@ local L = {
     WELL = { 80, 0.65 },    -- ... until there is so much of both ...
     DESPERATE = { THIRST = 0.5, HUNGER = 0.45 },    -- ... or until it cannot wait any longer
     AHEAD_TILES = 7,        -- on a journey of its own: who stands about there, so far ahead ...
-    AHEAD_MS = 500,         -- ... so often
+    AHEAD_MS = 500,         -- ... so often; and on the way itself, round the corners ...
+    WAY_AHEAD = 10,         -- ... so far ...
+    WAY_ASIDE = 4,          -- ... who stands this close to it
     BACK_TILES = 4,         -- and then back to where it came from, if that is farther than this
     OUT_TILES = 10,         -- outside: things this far are seen; in a room all of them are
     HOUSE_TILES = 40,       -- a house this close is worth going to; as far as the leash when that is longer (Npc.lua)
@@ -109,6 +111,7 @@ function L.stock(body)
         if instanceof(item, "HandWeapon") then
             local value = L.weaponValue(item, body)
             table.insert(s.weapons, { item = item, value = value or 0 })
+            if item ~= body:getPrimaryHandItem() and not body:isAttachedItem(item) and not K.Gear.placeFor(body, item) then s.homeless = true end
             if value and value > s.best then s.best, s.weapon = value, item end
         elseif instanceof(item, "Food") then
             if edible(item) then s.food = s.food - item:getHungChange() end
@@ -141,6 +144,9 @@ local function judge(body, item, s)
         local value = L.weaponValue(item, body)
         if not value then return nil, 0, "broken, or not to hit with" end
         if value <= s.best * L.BETTER then
+            -- With one that hangs nowhere a further one is one too many (seen in game, 0.0.27: the same plank taken and left 65 times)
+            if s.shed and s.shed[item] then return nil, 0, "I left it on purpose" end
+            if s.homeless then return nil, 0, "my spare one has no place as it is" end
             local place = #s.weapons < L.WEAPONS and value >= L.SPARE and K.Gear.placeFor(body, item)
             if place then return "weapon", 30 + value, "a spare one, " .. round(value) .. ", it can hang on: " .. place.name end
             return nil, 0, "a weapon no better than mine, " .. round(value) .. " against " .. round(s.best)
@@ -407,6 +413,7 @@ L.tiles, L.leashed, L.standAt, L.reaches, L.inSight = tiles, leashed, standAt, r
 local function nextOnFloor(npc)
     local body, known, best = npc.body, memory(npc), nil
     local s = L.stock(body)
+    s.shed = npc.shed
     inSight(body, function(square)
         each(square:getWorldObjects(), function(object)
             local item = object:getItem()
@@ -565,9 +572,11 @@ end
 L.safe = safe
 
 -- On a journey of its own, now and then: who is there? Until 0.0.24 it looked only before it set out, from afar, and then
--- walked up to seven of them. True when it has turned back
+-- walked up to seven of them. Until 0.0.27 it looked straight ahead only, while its way led round a corner into ten, and
+-- not at all on its way to a shelter. True when it has turned back
 local function lookAhead(npc, now, act)
-    local body, goal = npc.body, npc.heading
+    local body, order = npc.body, npc.order
+    local goal = npc.heading or order
     if npc.aheadAt and now < npc.aheadAt then return false end
     npc.aheadAt = now + L.AHEAD_MS
     local x, y = body:getX(), body:getY()
@@ -575,17 +584,25 @@ local function lookAhead(npc, now, act)
     local far = math.sqrt(dx * dx + dy * dy)
     local part = far > L.AHEAD_TILES and L.AHEAD_TILES / far or 1
     x, y = x + dx * part, y + dy * part
-    local count = KinNative.crowd(body, x, y, L.CROWD_TILES)
-    if count < math.max(1, L.crowd() - (npc.frail and 1 or 0)) then return false end
+    local count, most = KinNative.crowd(body, x, y, L.CROWD_TILES), math.max(1, L.crowd() - (npc.frail and 1 or 0))
+    -- The game needs a moment to find the way; until then it still has the last one
+    if count < most and act.busy(npc) and now - (npc.walkAt or now) > L.WAY_MS then
+        local those = KinNative.onTheWay(body, L.WAY_AHEAD, L.WAY_ASIDE)
+        count = those:size()
+        if count >= most then x, y = those:get(0):getX(), those:get(0):getY() end
+    end
+    if count < most then return false end
     K.log(string.format("%d of them stand about on my way, at %.0f,%.0f: not there. %s", count, x, y,
         KinNative.threats(body, L.FEAR_TILES)), npc)
     shun(npc, now, x, y)
     shun(npc, now, goal.x, goal.y)
-    local from = goal.from
+    local from = npc.heading and npc.heading.from or order.start
+    local back = order.back
     K.Npc.rest(npc)
     npc.heading = nil
     act.halt(npc)
-    if from and tiles(body, from) > L.BACK_TILES then act.goTo(npc, from, "back to where I came from") end
+    -- Between two lots of them it stays where it is
+    if from and not back and tiles(body, from) > L.BACK_TILES and act.goTo(npc, from, "back to where I came from") then npc.order.back = true end
     return true
 end
 
@@ -614,6 +631,7 @@ end
 -- The best thing in there, where it would go, and what is said about the rest
 local function pick(npc, job)
     local body, s = npc.body, L.stock(npc.body)
+    s.shed = npc.shed
     local best, left, count = nil, {}, 0
     each(job.container:getItems(), function(item)
         count = count + 1
@@ -649,13 +667,7 @@ local function handle(npc, now, act)
     end
     local s = L.stock(body)
     -- Not a whole arsenal: when a third one has no place to hang, the worst one stays here
-    local homeless = #s.weapons > L.WEAPONS
-    for _, w in ipairs(s.weapons) do
-        if w.item ~= body:getPrimaryHandItem() and not body:isAttachedItem(w.item) and not K.Gear.placeFor(body, w.item) then
-            homeless = homeless or #s.weapons > 2
-        end
-    end
-    if homeless and job.container then
+    if (#s.weapons > L.WEAPONS or (s.homeless and #s.weapons > 2)) and job.container then
         table.sort(s.weapons, function(a, b) return a.value > b.value end)
         local worst = s.weapons[#s.weapons].item
         if body:getInventory():contains(worst) and body:getPrimaryHandItem() ~= worst and not job.failed[worst]
@@ -686,6 +698,8 @@ local function settle(npc, job)
         end
     elseif job.step == "leave" then
         ok = job.container:contains(item)
+        npc.shed = npc.shed or {}
+        npc.shed[item] = true
         if ok then K.log("left " .. item:getFullType() .. " in " .. job.name .. ": one spare weapon is enough", npc) end
     end
     if not ok then
@@ -827,7 +841,7 @@ function L.think(npc, now, act)
     npc.lootNow = now
     if npc.noLoot or order.kind ~= "hold" or order.strict then
         L.drop(npc)
-        return order.own and npc.heading ~= nil and not npc.noLoot and lookAhead(npc, now, act)
+        return order.own and not order.hurry and lookAhead(npc, now, act) or false
     end
     if not safe(body) then
         if npc.loot then

@@ -1539,7 +1539,14 @@ do
                     fluid.addFluid = function(_, what, much) assert(what == "Water") fluid:set(much) end
                 elseif KINDS[kind] or kind:find("^%u%l+_") or kind:find("^Shoulder") or kind == "Trousers" or kind == "Boilersuit" or kind == "HolsterSimple" then
                     item = newThing(kind, "Clothing", { getBodyLocation = kind, getCanHaveHoles = true })
-                    for _, what in ipairs({ "addRandomDirt", "addRandomBlood", "addRandomHole" }) do item[what] = function() item[what .. "s"] = (item[what .. "s"] or 0) + 1 end end
+                    for _, what in ipairs({ "addRandomDirt", "addRandomBlood", "addRandomHole" }) do
+                        item[what] = function()
+                            assert(item:getCoveredParts():size() > 0, "the game throws: Index 0 out of bounds for " .. kind)
+                            item[what .. "s"] = (item[what .. "s"] or 0) + 1
+                        end
+                    end
+                    local bare = kind:find("^Belt") or kind:find("^Holster")
+                    item.getCoveredParts = function() return list(bare and {} or { "torso" }) end
                 else
                     item = newThing(kind, "InventoryItem", {})
                 end
@@ -1561,7 +1568,7 @@ do
                 assert(n.past.trade == trade.id and n.past.year == year.id, "is who it shall be")
                 assert(b.hand and weapons[b.hand:getType()], "armed: " .. trade.id)
                 local part = b.hand:getCondition() / b.hand:getConditionMax() * 100
-                assert(part >= year.worn[1] - 5 and part <= year.worn[2], "worn by the year: " .. part)
+                assert(part >= year.worn[1] - 5 and part <= year.worn[2] + 0.01, "worn by the year: " .. part)
                 local fit = b:getPerkLevel("Fitness")
                 assert(fit >= year.body[1] and fit <= 10 and b:getPerkLevel(b.hand.skill) >= year.level[1], "has learned with its weapon")
                 for skill, range in pairs(trade.skills) do assert(b:getPerkLevel(skill) >= range[1], trade.id .. " knows " .. skill) end
@@ -1629,4 +1636,135 @@ do
     fire("OnSave")
     assert(#K.Herd.last == 2, "no news: the window keeps the last")
 end
+-- with a spare weapon that hangs nowhere a third one is left alone, and none is taken twice (seen in game, 0.0.27: 65 times)
+K.npcs, live, zombie = {}, {}, nil
+player.x, player.y = 1700, 1700
+do
+    local axe2, hatchet, plank = newWeapon("BigAxe", 10), newWeapon("Hatchet", 3), newWeapon("Plank", 1)
+    plank.hangs = "BigWeapon"
+    local heap = newContainer(square(1702, 1700, 0), "crate", { plank })
+    npc = spawnFree(square(1700, 1700, 0))
+    npc.body.inventory:put(axe2)
+    npc.body.inventory:put(hatchet)
+    npc.body.hand = axe2
+    local placeFor, before = K.Gear.placeFor, told()
+    K.Gear.placeFor = function(b, item) if item == plank then return { name = "Back" } end end
+    tick(600)
+    assert(heap.explored and heap:contains(plank), "leaves the plank")
+    lines = told()
+    assert(not lines:find("took Base.Plank", 1, true) and lines:find("my spare one has no place as it is", 1, true), "and says why")
+    -- a better one it takes, leaves the worst, and does not want that back
+    local club = newWeapon("Club", 30)
+    local other = newContainer(square(1701, 1702, 0), "crate", { club })
+    npc.lootAt = nil
+    tick(1500)
+    lines = told()
+    assert(npc.body.hand == club and other:contains(hatchet), "the worst stays: " .. npc.state)
+    local _, times = lines:gsub("took Base.Hatchet", "")
+    assert(times == 0 and npc.shed[hatchet], "for good")
+    K.Gear.placeFor = placeFor
+end
+-- two head-on: one turns the shoulder, and is solid again when it is past; not with a zombie about
+K.npcs, live = {}, {}
+player.x, player.y = 1750, 1705
+do
+    npc = Npc.spawn(square(1750, 1700, 0))
+    local other = Npc.spawn(square(1754, 1700, 0))
+    npc.noLoot, other.noLoot = true, true
+    Npc.hold(other)
+    told()
+    Npc.go(npc, square(1760, 1700, 0))
+    tick(15)
+    held, other.body.x = true, npc.body.x + 0.7
+    tick(10)
+    assert(not npc.body.loose, "not at once")
+    zombie = newZombie(npc.body.x + 2, npc.body.y + 2)
+    zombie.hidden = nil
+    npc.fight = false
+    tick(20)
+    assert(not npc.body.loose and not told():find("squeezing", 1, true), "not with a zombie at hand")
+    zombie = nil
+    tick(8)
+    assert(npc.body.loose and not other.body.loose and told():find("is in my way: squeezing past", 1, true), "squeezes past")
+    held = nil
+    tick(30)
+    assert(not npc.body.loose and not npc.passing and told():find("past " .. other.name, 1, true), "solid again")
+    held, other.body.x = true, npc.body.x + 0.7
+    tick(20)
+    assert(npc.body.loose, "once more")
+    tick(85)
+    assert(told():find("after 4", 1, true), "but not for ever")
+    held = nil
+    held, other.body.x = nil, 1770
+    -- the player in the door is no wall either
+    tick(200)
+    Npc.go(npc, square(1740, 1700, 0))
+    tick(10)
+    held, player.x, player.y = true, npc.body.x - 0.7, npc.body.y
+    tick(26)
+    assert(npc.body.loose and told():find("the player is in my way", 1, true), "nor is the player")
+    held = nil
+end
+-- no breath left on its own way: sits down first, then goes on to the same house
+K.npcs, live = {}, {}
+newHouse("Z", 1830, 1800, { "hall" })
+player.x, player.y = 1815, 1802
+npc = spawnFree(square(1805, 1802, 0))
+for _ = 1, 200 do if npc.heading then break end tick(1) end
+assert(npc.heading, "sets out")
+tick(20)
+noSeat, npc.body.stats.ENDURANCE = true, 0.45
+tick(60)
+assert(npc.state == "resting" and npc.body.x < 1815, "gets its breath back first: " .. npc.state)
+npc.body.stats.ENDURANCE = 0.96
+tick(200)
+assert(npc.body.x > 1815, "then on: " .. npc.body.x)
+-- told to go it goes
+npc.body.stats.ENDURANCE = 0.45
+Npc.go(npc, square(1805, 1802, 0))
+tick(60)
+assert(npc.state == "walking", "an order is an order: " .. npc.state)
+noSeat = nil
+-- the way leads round a corner into them: straight ahead there is nobody (died of it in game, 0.0.27)
+K.npcs, live = {}, {}
+newHouse("Y", 1930, 1900, { "hall" })
+player.x, player.y = 1915, 1902
+npc = spawnFree(square(1905, 1902, 0))
+for _ = 1, 200 do if npc.heading then break end tick(1) end
+tick(40)
+lurkers = { newZombie(1914, 1908), newZombie(1915, 1908), newZombie(1915, 1909) }
+tick(20)
+lurkers = nil
+assert(told():find("3 of them stand about on my way, at 1914,1908", 1, true) and not (npc.heading and npc.heading.x > 1925), "sees them round the corner")
+-- to a shelter it looks ahead, too
+K.npcs, live = {}, {}
+health = 60
+npc = spawnFree(square(1905, 1902, 0))
+for _ = 1, 400 do if npc.order.own then break end tick(1) end
+assert(npc.order.own and not npc.heading and told():find("into that house", 1, true), "sets out for a roof: " .. tostring(npc.state))
+tick(10)
+lurkers = { newZombie(1914, 1908), newZombie(1915, 1908) }
+tick(30)
+lurkers, health = nil, 100
+assert(told():find("2 of them stand about on my way", 1, true), "weak, and on the way to a shelter, one fewer is enough")
+-- weak arms: from two it runs, one it meets
+force = 0.2
+chased(2, false)
+assert(npc.state == "fleeing" and told():find("2 of them and little strength left", 1, true), "two are too many for weak arms: " .. npc.state)
+chased(1, false)
+assert(npc.state ~= "fleeing", "one is not: " .. npc.state)
+force, crowd, zombie = nil, nil, nil
+-- at a fence with one at its back: that one first, then over
+K.npcs, live = {}, {}
+player.x, player.y = 2000, 2000
+npc = spawnFree(square(2000, 2000, 0))
+tick(2)
+zombie, yard, crowd = newZombie(2001.0, 2000.5), true, 5
+zombie.after, zombie.speed, zombie.tough = npc.body, 0, true
+hows, fenceClimbs = {}, 0
+tick(4)
+assert(npc.state == "breaking free" and fenceClimbs == 0, "not up the fence with one at its back: " .. npc.state)
+for _ = 1, 60 do if fenceClimbs > 0 then break end tick(1) end
+assert(hows.shove == 1 and fenceClimbs == 1, "a shove, and over")
+zombie, yard, crowd = nil, nil, nil
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

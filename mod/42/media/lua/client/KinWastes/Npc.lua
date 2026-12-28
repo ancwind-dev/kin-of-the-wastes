@@ -39,6 +39,10 @@ local Npc = {
     ASIDE_MS = 5000,        -- so often, at most
     LOOK_MS = 300,          -- the game has found the way within this time
     STUCK_MS = 6000,        -- walking without moving
+    BLOCKED_MS = 700,       -- walking and not getting on for so long ...
+    BLOCKED_TILES = 0.9,    -- ... with somebody this close: squeeze past ...
+    PASS_MS = 4000,         -- ... for no longer than this
+    PASS_TILES = 3,         -- not with a zombie this close: those shall hold it as they hold a player
     ROUND_TILES = 40,       -- a way longer than this ...
     ROUND_TIMES = 3,        -- ... plus so many times the distance is no way: it leads round half the town
     BUSY_SNAPSHOT_MS = 5000,
@@ -241,7 +245,8 @@ end
 local function goTo(npc, wanted, why)
     local square = standable(wanted)
     if not square then return false end
-    setOrder(npc, { kind = "go", x = square:getX(), y = square:getY(), z = square:getZ(), own = true })
+    setOrder(npc, { kind = "go", x = square:getX(), y = square:getY(), z = square:getZ(), own = true,
+        start = npc.body:getCurrentSquare() })
     K.log(string.format("my own idea: go to %d,%d,%d, %.1f tiles away. %s", npc.order.x, npc.order.y, npc.order.z,
         distance(npc.body, npc.order.x, npc.order.y), why), npc)
     return true
@@ -453,6 +458,47 @@ local function practise(npc)
     end
 end
 
+-- The one that stands in the way: another survivor or the player
+local function inTheWay(npc)
+    local body = npc.body
+    local function near(other)
+        return other ~= body and not other:isDead() and math.floor(other:getZ()) == math.floor(body:getZ())
+            and distance(body, other:getX(), other:getY()) < Npc.BLOCKED_TILES
+    end
+    for _, other in ipairs(K.npcs) do
+        if near(other.body) then return other.name end
+    end
+    local player = getSpecificPlayer(0)
+    return player and near(player) and "the player" or nil
+end
+
+-- Two that meet head-on in a doorway push each other back for ever: the game parts bodies along the line between them, and
+-- the way of each leads through the other (75 s in game, 0.0.27). A player turns the shoulder and walks round; so does it
+local function squeeze(npc, now)
+    local body, p = npc.body, npc.passing
+    local danger = KinNative.nearestZombie(body, Npc.PASS_TILES) ~= nil
+    if p then
+        if danger or now - p.since > Npc.PASS_MS or not inTheWay(npc) then
+            KinNative.solid(body, true)
+            npc.passing, npc.slowAt = nil, nil
+            K.note(npc, string.format("past %s after %.1f s%s", p.who, (now - p.since) / 1000, danger and ", a zombie is close" or ""))
+        end
+        return
+    end
+    local walks = busy(npc) and npc.action and npc.action.location ~= nil and not npc.bodyState:find("^climb")
+    local s = npc.slowAt
+    if not walks or not s or distance(body, s.x, s.y) > 0.3 then
+        npc.slowAt = walks and { x = body:getX(), y = body:getY(), at = now } or nil
+        return
+    end
+    if now - s.at < Npc.BLOCKED_MS or danger then return end
+    local who = inTheWay(npc)
+    if not who then return end
+    npc.passing = { who = who, since = now }
+    KinNative.solid(body, false)
+    K.note(npc, who .. " is in my way: squeezing past")
+end
+
 -- What happened to the body since the last look
 local function watch(npc, now)
     local body = npc.body
@@ -526,6 +572,7 @@ local function think(npc, player, now)
         K.log(KinNative.describe(body), npc)
     end
     watch(npc, now)
+    squeeze(npc, now)
     practise(npc)
     if now >= npc.nextNotice then
         npc.nextNotice = now + Npc.NOTICE_MS

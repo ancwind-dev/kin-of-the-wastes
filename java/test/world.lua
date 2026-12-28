@@ -366,7 +366,7 @@ function newWindow(near)
     near.window = w
     return w
 end
-player = { x = 10, y = 10, getZ = function() return 0 end,
+player = { x = 10, y = 10, isDead = function() return false end, getZ = function() return 0 end,
     getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end, getX = function(s) return s.x end, getY = function(s) return s.y end, Say = function() end }
 function getSpecificPlayer() return player end
 function getPlayer() return player end
@@ -451,7 +451,7 @@ function onDisk(t)
     return out
 end
 KinNative = {
-    apiVersion = function() return 17 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 18 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
     -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
     pack = function(b)
@@ -519,6 +519,8 @@ KinNative = {
         if not zombie or zombie.down or barred or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
+    onTheWay = function(b, tiles, r) return list(lurkers or {}) end,
+    solid = function(b, on) b.loose = not on end,
     crowd = function(b, x, y, r) return throng and throng(x, y) or 0 end,
     hunter = function(b, r)
         local z = zombie and zombie.after == b and zombie or sieger

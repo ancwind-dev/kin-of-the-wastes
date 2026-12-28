@@ -367,7 +367,8 @@ local function plan(npc, now, s)
         if job then return job end
     end
     -- On the way somewhere only what cannot wait
-    if npc.order.kind == "go" then return nil end
+    -- (and with no breath left every step costs more of it: seen in game, 0.0.27, from 0.76 to 0.14 on the way to a house)
+    if npc.order.kind == "go" and not (npc.order.own and s.breath <= N.REST_AT) then return nil end
     if s.breath <= N.REST_AT and not failed(npc, "rest", now) then return planRest(npc, now, s) end
     local why = sleepy(s)
     if why and not failed(npc, "sleep", now) then
@@ -701,7 +702,8 @@ function N.think(npc, now, act)
     local urgent = level(N.THIRST, s.thirst) >= 2 or level(N.HUNGER, s.hunger) >= 2
     -- A player's order comes first; its own way it interrupts only when it must; and it does not leave off with a hand
     -- in the cupboard
-    if order.kind == "go" and not (order.own and urgent) then return false end
+    local gasping = order.own and not order.hurry and s.breath <= N.REST_AT and not failed(npc, "rest", now)
+    if order.kind == "go" and not (order.own and urgent) and not gasping then return false end
     if npc.aside or npc.entry or ((npc.loot or npc.gear) and not urgent) then return false end
     npc.needAt = now + N.LOOK_MS
     local safe = L.safe(body)
@@ -714,7 +716,12 @@ function N.think(npc, now, act)
         npc.sheltersTried[job.id] = true
         return act.goTo(npc, job.square, job.why .. ", but not out here: into that house")
     end
-    if order.kind == "go" then K.Npc.rest(npc) end
+    if order.kind == "go" then
+        -- The house it was going to is as good as before
+        if npc.denGoal and npc.dens then npc.dens[npc.denGoal] = nil end
+        npc.denGoal = nil
+        K.Npc.rest(npc)
+    end
     npc.need = job
     K.log(job.state .. ": " .. job.why, npc)
     return work(npc, now, act)

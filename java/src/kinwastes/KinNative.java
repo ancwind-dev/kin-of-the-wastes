@@ -17,7 +17,7 @@ import zombie.iso.IsoWorld;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 17;
+    public static final int API_VERSION = 18;
 
     /** The save whose NPCs were read: nothing is written anywhere else. */
     private static Path folder;
@@ -223,6 +223,16 @@ public final class KinNative {
     /** How many zombies the body can see around a place. */
     public static double crowd(IsoPlayer body, double x, double y, double radius) {
         return Senses.crowd(body, x, y, radius);
+    }
+
+    /** The zombies the body knows of and would come close to on the next tiles of the way it is walking; the first on the way first. */
+    public static java.util.ArrayList<IsoZombie> onTheWay(IsoPlayer body, double tiles, double radius) {
+        return Senses.onTheWay(body, tiles, radius);
+    }
+
+    /** Whether others push the body aside, and it them. */
+    public static void solid(IsoPlayer body, boolean on) {
+        body.setSolid(on);
     }
 
     /** The nearest zombie that is after the body, walls or not, or null. */

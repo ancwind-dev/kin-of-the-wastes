@@ -159,7 +159,8 @@ local function wear(body, name, year)
     local item = name and body:getInventory():AddItem("Base." .. name)
     if not item then return nil end
     body:setWornItem(item:getBodyLocation(), item)
-    if instanceof(item, "Clothing") then
+    -- A belt or a holster covers nothing, and the game cannot make that dirty: it throws (26 red errors in game, 0.0.27)
+    if instanceof(item, "Clothing") and item:getCoveredParts():size() > 0 then
         for _ = 1, 1 + ZombRand(4) do item:addRandomDirt() end
         for _ = 1, ZombRand(3) do item:addRandomBlood() end
         if item:getCanHaveHoles() then

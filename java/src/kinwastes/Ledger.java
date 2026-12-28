@@ -33,6 +33,8 @@ final class Ledger {
     /** Faster than this it was put somewhere else. */
     private static final double JUMP = 8;
     private static final long FORGOTTEN_MS = 30000;
+    /** So far away all at once: the game has used the same object for another zombie. */
+    private static final double ANOTHER_TILES = 20;
 
     private static final String[] SHORT = {"attack", "hitreaction", "staggerback", "knockeddown", "getup", "climb", "falldown", "bumped", "face-target"};
 
@@ -73,14 +75,15 @@ final class Ledger {
     int problems;
     private boolean news;
 
-    /** One look at one zombie. gap: tiles to its target; sees: somebody it should notice stands right in front of it. */
-    List<String> see(String id, long now, String state, double x, double y, int target, double gap, boolean sees,
+    /** One look at one zombie. key: its name in the book, and behind a # what no other one has. gap: tiles to its target; sees: somebody it should notice stands right in front of it. */
+    List<String> see(String key, long now, String state, double x, double y, int target, double gap, boolean sees,
             boolean sprints, double health, boolean asleep, String outcome) {
         List<String> out = new ArrayList<>();
-        One z = known.get(id);
-        if (z == null || now - z.at > FORGOTTEN_MS) {
+        String id = key.contains("#") ? key.substring(0, key.indexOf('#')) : key;
+        One z = known.get(key);
+        if (z == null || now - z.at > FORGOTTEN_MS || Math.hypot(x - z.x, y - z.y) > ANOTHER_TILES) {
             z = new One();
-            known.put(id, z);
+            known.put(key, z);
             z.stateAt = z.stillAt = z.at = now;
             z.stillX = z.x = x;
             z.stillY = z.y = y;

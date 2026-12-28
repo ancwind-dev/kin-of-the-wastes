@@ -41,6 +41,8 @@ import zombie.pathfind.PolygonalMap2;
  */
 final class Senses {
     private static final double SIGHT_TILES = 16;
+    /** One that stands so close is heard through a wall. */
+    private static final double HEARD_TILES = 7;
     private static final double DOWN_TILES = 2.5;
     private static final int DIRECTIONS = 16;
     /** What getting over or through something costs, in tiles that could be walked in the same time: the body ... */
@@ -173,7 +175,10 @@ final class Senses {
             int who = target instanceof IsoPlayer p ? Bridge.isBody(p) ? Ledger.NPC : Ledger.PLAYER : Ledger.NOBODY;
             if (who == Ledger.NOBODY) nobody++;
             String outcome = z.getVariableString("AttackOutcome");
-            for (String line : ledger.see(id(z), now, z.getCurrentActionContextStateName(), z.getX(), z.getY(), who,
+            // The short name can be that of two; and the game keeps one lying as long as others stand on it (ZombieOnGroundState)
+            String state = z.getCurrentActionContextStateName();
+            if ("onground".equals(state) && z.isBeingSteppedOn()) state = "onground under others";
+            for (String line : ledger.see(id(z) + "#" + System.identityHashCode(z), now, state, z.getX(), z.getY(), who,
                     who == Ledger.NOBODY ? 0 : Math.sqrt(distSq(z, target)), who == Ledger.NOBODY && beforeItsEyes(cell, z, player),
                     sprints(z), z.getHealth(), z.isUseless(), outcome == null ? "" : outcome)) {
                 out.append(line).append('\n');
@@ -349,6 +354,36 @@ final class Senses {
                 && distSq(z, body) <= SIGHT_TILES * SIGHT_TILES && sees(cell, body, z)) count++;
         }
         return count;
+    }
+
+    /**
+     * Who stands about along the way the game has found. The body knows of those it sees, and of those close enough to be
+     * heard through a wall; and they matter where they will see it: with a wall all along between them they do not.
+     */
+    static ArrayList<IsoZombie> onTheWay(IsoPlayer body, double tiles, double radius) {
+        ArrayList<IsoZombie> out = new ArrayList<>();
+        IsoCell cell = IsoWorld.instance.currentCell;
+        zombie.pathfind.Path way = body.getPath2();
+        if (cell == null || body.getCurrentSquare() == null || way == null || way.size() == 0) return out;
+        double[][] nodes = new double[way.size()][];
+        for (int i = 0; i < nodes.length; i++) nodes[i] = new double[] {way.getNode(i).x, way.getNode(i).y, Math.floor(way.getNode(i).z)};
+        List<double[]> steps = Escape.ahead(nodes, body.getX(), body.getY(), Math.floor(body.getZ()), tiles);
+        List<Integer> places = new ArrayList<>();
+        for (IsoZombie z : cell.getZombieList()) {
+            double d = distSq(z, body);
+            if (d > SIGHT_TILES * SIGHT_TILES || !isEnemy(z, body) || isDown(z) || d > HEARD_TILES * HEARD_TILES && !sees(cell, body, z)) continue;
+            for (int i = 0; i < steps.size(); i++) {
+                double[] p = steps.get(i);
+                if (Math.hypot(z.getX() - p[0], z.getY() - p[1]) > radius || !clear(LosUtil.lineClear(cell, (int) Math.floor(p[0]), (int) Math.floor(p[1]),
+                    (int) p[2], (int) Math.floor(z.getX()), (int) Math.floor(z.getY()), (int) Math.floor(z.getZ()), false))) continue;
+                int at = 0;
+                while (at < places.size() && places.get(at) <= i) at++;
+                places.add(at, i);
+                out.add(at, z);
+                break;
+            }
+        }
+        return out;
     }
 
     /** The nearest one on its feet that is after the body, whatever is between them. */

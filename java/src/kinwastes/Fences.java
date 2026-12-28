@@ -69,12 +69,19 @@ final class Fences {
         return "refused";
     }
 
+    private static final double HELD_TILES = 1.2;
+
     /** After a climb: is the body on the other side? A fence that stops it again and again is given up. */
     static void settle(Npc n, IsoPlayer body) {
         if (!n.climbed) return;
         n.climbed = false;
         if (body.getCurrentSquare() != n.fenceFrom) {
             n.note(n.fence == WINDOW ? "out of the window" : "over the " + kind(n.fence) + " fence");
+            return;
+        }
+        // Torn off it: that is no fault of the fence (seen in game, 0.0.27)
+        if (Senses.standing(body, HELD_TILES) > 0) {
+            n.note("did not get over the " + kind(n.fence) + " fence, one of them held me");
             return;
         }
         int failed = n.badFences.merge(key(n.fenceFrom, n.fenceDir), 1, Integer::sum);
