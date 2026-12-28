@@ -243,10 +243,10 @@ function Npc.go(npc, wanted)
 end
 
 -- An order the NPC gives itself: it gives up without a word
-local function goTo(npc, wanted, why)
+local function goTo(npc, wanted, why, shelter)
     local square = standable(wanted)
     if not square then return false end
-    setOrder(npc, { kind = "go", x = square:getX(), y = square:getY(), z = square:getZ(), own = true,
+    setOrder(npc, { kind = "go", x = square:getX(), y = square:getY(), z = square:getZ(), own = true, shelter = shelter,
         start = npc.body:getCurrentSquare() })
     K.log(string.format("my own idea: go to %d,%d,%d, %.1f tiles away. %s", npc.order.x, npc.order.y, npc.order.z,
         distance(npc.body, npc.order.x, npc.order.y), why), npc)
@@ -385,6 +385,13 @@ local function calm(npc, now)
             and here and goal and here:getRoom() == goal:getRoom() then    -- not yet there on the other side of the wall
         setOrder(npc, { kind = "hold" })
         K.log("arrived", npc)
+        return
+    end
+    -- It wanted a roof over its head, not this very room
+    if order.shelter and here and goal and here:getRoom() and here:getBuilding() == goal:getBuilding() then
+        setOrder(npc, { kind = "hold" })
+        halt(npc)
+        K.log("inside, that will do", npc)
         return
     end
     if busy(npc) then

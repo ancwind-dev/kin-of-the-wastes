@@ -207,6 +207,10 @@ public final class EscapeRun {
     }
 
     public static void main(String[] args) {
+        check("no blow at one that falls", Escape.untouchable("staggerback-knockeddown", false) && Escape.untouchable("knockeddown-headleft", false)
+            && Escape.untouchable("reanimate", false), null);
+        check("but at one that lies, stands or staggers", !Escape.untouchable("staggerback-knockeddown", true) && !Escape.untouchable("onground", true)
+            && !Escape.untouchable("staggerback", false) && !Escape.untouchable("getup-fromonback", false) && !Escape.untouchable(null, false), null);
         Escape.Way way = run("....................", "z...N...............", "....................");
         check("away from one in the open", way != null && way.x() > 10, way);
         // Seen in game, 0.0.10: a crowd at the window of a room whose only other way out is a shut door

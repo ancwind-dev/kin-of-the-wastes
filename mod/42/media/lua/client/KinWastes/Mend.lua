@@ -3,11 +3,14 @@
 --   the worst wound first, bleeding ones before all others;
 --   with the best clean thing at hand; if there is none and it bleeds, clothes are torn up (first those not worn, then
 --   the smallest); with a dirty rag when nothing else is left; and before it bleeds to death, the trousers;
---   a bandage that got dirty is changed when there is a clean one.
+--   a bandage that got dirty is changed when there is a clean one;
+--   glass in a wound is taken out first, or it bleeds for ever: with tweezers, else with the fingers, as a player does it;
+--   and off the broken glass on the floor before that, when the shoes are gone.
 
 require "KinWastes/Journal"
 require "TimedActions/ISBaseTimedAction"
 require "TimedActions/ISApplyBandage"
+require "TimedActions/ISRemoveGlass"
 
 local K = KinWastes
 local M = {
@@ -20,6 +23,8 @@ local M = {
     PAUSE_MS = 60000,
     LONGEST_MS = 20000,     -- no bandaging takes this long
     CRAFT_TIMES = 5,        -- a recipe takes a player so many times what it says (ISHandcraftAction:getDuration)
+    OFF_TILES = 3,          -- from broken glass on the floor to a place without, not farther than this
+    OFF_MS = 5000,          -- and no second try for so long
     SHEET_RAGS = 10,        -- as the recipe RipSheets
     CLEAN = 10,             -- dirt and blood, in percent, that clothes to tear up may have
     KIT = 3,                -- at most this many rags to begin with
@@ -157,10 +162,38 @@ local function sore(part)
         or part:getCutTime() > 0 or part:getScratchTime() > 0
 end
 
--- The worst open wound, and one whose bandage is dirty
+-- Something to pull glass out with (ISHealthPanel, HRemoveGlass)
+local function tweezers(body)
+    local found = false
+    each(body:getInventory():getItems(), function(item)
+        local kind = item:getType()
+        if item:hasTag(ItemTag.REMOVE_GLASS) or kind == "Tweezers" or kind == "SutureNeedleHolder" then found = true end
+    end)
+    return found
+end
+
+-- Barefoot, or in shoes that are done for, on broken glass (IsoPlayer.updateFootInjuries): the square to go to, or nil
+local function offGlass(body)
+    local here, shoes = body:getCurrentSquare(), body:getWornItem(ItemBodyLocation.SHOES)
+    if not here or not here:getBrokenGlass() or (shoes and shoes:getCondition() > 0) then return nil end
+    local best, bestGap
+    for x = here:getX() - M.OFF_TILES, here:getX() + M.OFF_TILES do
+        for y = here:getY() - M.OFF_TILES, here:getY() + M.OFF_TILES do
+            local square = getCell():getGridSquare(x, y, here:getZ())
+            if square and square:isFree(false) and not square:getBrokenGlass() and square:getRoom() == here:getRoom() then
+                local gap = K.Loot.tiles(body, square)
+                if not best or gap < bestGap then best, bestGap = square, gap end
+            end
+        end
+    end
+    return best
+end
+
+-- The worst open wound, one whose bandage is dirty, and one with glass in it
 local function wounds(body)
-    local open, bleeding, openNeed, stale = nil, false, 0, nil
+    local open, bleeding, openNeed, stale, glass = nil, false, 0, nil, nil
     each(body:getBodyDamage():getBodyParts(), function(part)
+        if part:haveGlass() and (not glass or glass:bandaged()) then glass = part end
         if part:bandaged() then
             if part:isBandageDirty() and sore(part) then stale = stale or part end
             return
@@ -169,13 +202,18 @@ local function wounds(body)
         local need = part:getBandageNeededDamageLevel() + (bleeds and 1000 or 0)
         if need > openNeed then open, bleeding, openNeed = part, bleeds, need end
     end)
-    return open, bleeding, stale
+    return open, bleeding, stale, glass
 end
 
 -- What to do next, or nil. urgent: only what bleeds
 local function plan(npc, urgent)
     local body = npc.body
-    local part, bleeding, stale = wounds(body)
+    local part, bleeding, stale, glass = wounds(body)
+    if glass and not urgent then
+        -- Under a bandage nobody gets at it
+        if glass:bandaged() then return { kind = "unwrap", part = glass, glass = true } end
+        return { kind = "glass", part = glass, bare = not tweezers(body) }
+    end
     if not part and (urgent or not stale) then return nil end
     local clean, dirty = bandages(body)
     if part and clean and (bleeding or not urgent) then return { kind = "bandage", part = part, item = clean } end
@@ -198,12 +236,15 @@ end
 local function name(m)
     local where = m.part and tostring(BodyPartType.ToString(m.part:getType()))
     if m.kind == "tear" then return "tearing up " .. m.item:getFullType() end
+    if m.kind == "glass" then return "pulling the glass out of " .. where .. (m.bare and " with my fingers" or " with tweezers") end
+    if m.glass then return "the bandage off, there is glass in it: " .. where end
     if m.kind == "unwrap" then return "taking the dirty bandage off: " .. where end
     return "bandaging " .. where .. " with " .. m.item:getFullType()
 end
 
 local function done(npc, m)
     if m.kind == "tear" then return not npc.body:getInventory():contains(m.item) end
+    if m.kind == "glass" then return not m.part:haveGlass() end
     return m.part:bandaged() == (m.kind == "bandage")
 end
 
@@ -263,6 +304,19 @@ function M.think(npc, now, act, flying)
     -- At a window first things first
     if npc.entry or not safe(body, false, flying) then return false end
     m = plan(npc, flying)
+    if npc.offGlass then
+        if m and act.busy(npc) and npc.action == npc.offGlass.action and now < npc.offGlass.till then return true end
+        npc.offGlass = nil
+    end
+    local off = m and not flying and now >= (npc.offAt or 0) and offGlass(body)
+    if off then
+        npc.offAt = now + M.OFF_MS
+        act.setAim(npc, false, now)
+        act.setState(npc, "mending", "not here, there is broken glass on the floor and my shoes are done for")
+        act.walk(npc, off)
+        npc.offGlass = { action = npc.action, till = now + M.OFF_MS }
+        return true
+    end
     if not m then
         npc.mendAt = now + M.LOOK_MS
         return false
@@ -274,8 +328,13 @@ function M.think(npc, now, act, flying)
     end
     KinNative.run(body, false)
     act.setState(npc, "mending", name(m))
+    if m.kind == "glass" then
+        local shoes = body:getWornItem(ItemBodyLocation.SHOES)
+        K.note(npc, "on my feet: " .. (shoes and string.format("%s %d/%d", shoes:getType(), shoes:getCondition(), shoes:getConditionMax()) or "nothing"))
+    end
     m.since = now
     m.action = m.kind == "tear" and Rip:new(body, m.item)
+        or m.kind == "glass" and ISRemoveGlass:new(body, body, m.part, m.bare)
         or ISApplyBandage:new(body, body, m.item, m.part, m.kind == "bandage")
     npc.mending = m
     act.start(npc, m.action)

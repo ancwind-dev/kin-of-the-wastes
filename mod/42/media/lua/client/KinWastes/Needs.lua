@@ -462,6 +462,12 @@ local function gained(npc, now)
         K.log(string.format("filled %s: %.1f -> %.1f l", item:getFullType(), job.before, litres), npc)
     else
         local after = feel(npc.body)[job.stat]
+        -- Drunk already, while the last sip was still going on: nothing is wrong (three times in 0.0.30)
+        if after >= job.before and after <= 0.01 then
+            K.note(npc, "no " .. job.stat .. " any more")
+            drop(npc)
+            return false
+        end
         if after >= job.before then return giveUp(npc, now, job.tap or item, job.stat .. " is still " .. string.format("%.2f", after)) end
         local what = job.tap and "from the tap" or string.format("%.0f%% of %s", job.share * 100, item:getFullType())
         K.log(string.format("%s %s in %.1f s: %s %.2f -> %.2f", job.kind == "eat" and "ate" or "drank", what,

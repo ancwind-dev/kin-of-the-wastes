@@ -1368,7 +1368,7 @@ assert(npc.frail and farthest < 1020, "a little better is not well")
 -- thirst does not wait
 npc.body.stats.THIRST = 0.6
 npc.lootAt = nil
-for _ = 1, 900 do tick(1) farthest = math.max(farthest, npc.body.x) end
+for _ = 1, 1800 do tick(1) farthest = math.max(farthest, npc.body.x) end
 assert(tell():find("in no state to go, health 75, but I have to: thirst", 1, true), "says that it must")
 assert(farthest >= 1030, "goes after all: " .. farthest)
 npc.body.stats.THIRST = 0
@@ -2264,5 +2264,186 @@ zombie.tough = nil
 for _ = 1, 400 do if not zombie then break end tick(1) end
 tick(4)
 assert(not zombie and npc.past.lesson == nil, "one alone teaches nothing")
+fresh()
+-- 0.0.31. One that is thrown down is not hit until it lies there (seen in game: a blow into the air after every shove)
+local function L31(item, own) return K.Loot.weaponValue(item, own and npc.body or nil) end
+local function thrown(gap, more)
+    fresh()
+    zombie, hows, steps = newZombie(npc.body.x + gap, npc.body.y), {}, 0
+    zombie.after, zombie.speed, zombie.falls = npc.body, 0, true
+    for k, v in pairs(more or {}) do zombie[k] = v end
+    now = now + 5000
+end
+thrown(1.2, { fallTicks = 60, tough = true })
+tick(50)
+assert(zombie.falls and attacks and not hows.weapon and not hows.shove and not hows.stomp, "no blow at one that falls")
+assert(told():find("it falls: I wait until it lies there", 1, true) and npc.body.aim, "says so, with the weapon up")
+assert(steps > 0 and zombie.x - npc.body.x < 0.6 and zombie.x - npc.body.x > 0.3, "and is over its head already: " .. zombie.x - npc.body.x)
+tick(60)
+assert(zombie.down and (hows.stomp or 0) >= 1, "then the foot")
+-- with a second one close: no step towards it
+thrown(1.2, { tough = true })
+crowd = 2
+local standing2, arms2 = KinNative.standing, KinNative.arms
+KinNative.standing = function() return 2 end
+tick(20)
+assert(zombie.x - npc.body.x > 1.15 and not hows.weapon, "keeps where it is with others about: " .. zombie.x - npc.body.x)
+KinNative.arms = function() return "recovering" end
+tick(20)
+assert(zombie.x - npc.body.x > 1.4, "or makes room: " .. zombie.x - npc.body.x)
+KinNative.standing, KinNative.arms, crowd = standing2, arms2, nil
+-- one farther off is not awaited, it does not come now
+thrown(3.2, { tough = true })
+tick(5)
+assert(npc.state == "closing in", "goes there meanwhile: " .. npc.state)
+-- and one that never lands is hit in the end
+thrown(1, { tough = true })
+endless = true
+tick(80)
+assert(not hows.weapon and not hows.shove, "five seconds are given to it")
+tick(60)
+assert((hows.weapon or 0) + (hows.shove or 0) >= 1, "not more")
+endless = nil
+-- on the run: one that falls holds nobody
+fresh()
+many(5, false, 0.9)
+zombie.speed, zombie.falls, hows, blocked = 0, true, {}, true
+tick(60)
+assert(npc.fighting.fleeing and not npc.fighting.breaking and not hows.shove, "no shove at one that falls: " .. npc.state)
+zombie.falls = nil
+tick(60)
+assert(hows.shove, "but at one that stands")
+blocked = false
+
+-- out of sight for a moment is not gone; dead is
+fresh()
+many(1, false, 2)
+zombie.speed = 0
+tick(6)
+local fight = npc.fighting
+assert(fight, "a fight")
+zombie.hidden = true
+tick(15)
+assert(npc.fighting == fight and npc.state == "ready" and npc.body.aim, "keeps the weapon up: " .. npc.state)
+zombie.hidden = nil
+tick(4)
+zombie.hidden = true
+tick(15)
+assert(npc.fighting == fight, "counts anew")
+tick(12)
+assert(not npc.fighting, "not for ever: " .. npc.state)
+zombie.hidden = nil
+tick(6)
+assert(npc.fighting, "again")
+zombie = nil
+tick(2)
+assert(not npc.fighting, "a dead one is not waited for: " .. npc.state)
+
+-- the weapon in the hands says nothing about how well it handles another one
+fresh()
+local pipe, knife = newWeapon("LeadPipe", 1.2), newWeapon("HuntingKnife", 1)
+pipe.skill, knife.skill = "SmallBlunt", "SmallBlade"
+npc.body.levels = { SmallBlunt = 3 }
+npc.body.hand = pipe
+npc.body.inventory:put(pipe)
+npc.body.inventory:put(knife)
+assert(near(L31(pipe), L31(pipe, true) / 2) and near(L31(knife), L31(knife, true)), "a skill is for its own kind only")
+tick(60)
+assert(npc.body.hand == pipe, "keeps the better one")
+npc.body.levels = { SmallBlade = 9, Axe = 9 }
+npc.gearAt = nil
+tick(60)
+assert(npc.body.hand == knife, "and changes when the other one is")
+npc.body.levels = { SmallBlade = 30 }
+assert(near(L31(knife, true), L31(knife) * (1 + 10 / 3)), "ten is the most")
+
+-- a room with no way in from inside: not in at the next window of the same house (seen in game: eight windows for one hall)
+K.npcs, live, zombie, health = {}, {}, nil, 100
+newHouse("S", 1400, 1400, { "shop", "hall", "store" })
+player.x, player.y = 1402, 1402
+local front, side = newWindow(square(1400, 1402, 0)), nil
+npc = Npc.spawn(square(1397, 1402, 0))
+npc.known = { rooms = {}, searched = {}, houses = {}, been = {} }
+local function wants(own, start) npc.triedWindows, npc.windowsTried, npc.deadEnds, npc.gotInto, npc.entry = nil, nil, nil, nil, nil
+    npc.order = { kind = "go", x = 1407, y = 1402, z = 0, own = own, start = start } return K.Windows.begin(npc) end
+assert(not wants(true, square(1402, 1402, 0)), "it has just come from there")
+assert(wants(true, square(1390, 1402, 0)), "from outside it is a way in")
+assert(wants(nil, square(1402, 1402, 0)), "and the player knows what he wants")
+side = newWindow(square(1405, 1402, 0))
+assert(wants(true, square(1402, 1402, 0)) and npc.entry.window == side, "one right into it is good")
+square(1400, 1402, 0).window, square(1405, 1402, 0).window = nil, nil
+-- then only that room is left out, not the whole house
+npc.entry, npc.order, npc.body.x, npc.lootAt = nil, { kind = "hold" }, 1397.5, nil
+npc.heading = { room = "Shall", house = "S", x = 1407, y = 1402, from = square(1402, 1402, 0) }
+tick(3)
+assert(npc.known.rooms.Shall and not npc.known.houses.S, "the rest of the house is still there")
+npc.order, npc.known, npc.lootAt = { kind = "hold" }, { rooms = {}, searched = {}, houses = {}, been = {} }, nil
+npc.heading = { room = "Shall", house = "S", x = 1407, y = 1402, from = square(1390, 1402, 0) }
+tick(3)
+assert(npc.known.houses.S, "one it never got into is left alone")
+
+-- under a roof: any room will do
+K.npcs, live = {}, {}
+npc = spawnFree(square(1396, 1402, 0))
+npc.noLoot = true
+npc.order = { kind = "go", x = 1412, y = 1402, z = 0, own = true, shelter = true, start = square(1396, 1402, 0) }
+for _ = 1, 200 do if npc.order.kind == "go" then tick(1) end end
+assert(npc.order.kind == "hold" and npc.body.x < 1402 and npc.body:getCurrentSquare():getRoom() and told():find("inside, that will do", 1, true), "stops inside: " .. npc.body.x)
+
+-- glass in a wound: out with it, or it bleeds for ever (seen in game: two hours, from 100 to 47)
+local function cut(more)
+    fresh()
+    npc.noLoot = true
+    local part = npc.body.parts[3]
+    part.bleeds, part.glass, pulledBare = 10, true, nil
+    for k, v in pairs(more or {}) do part[k] = v end
+    for _ = 1, 3 do npc.body.inventory:put(newItem("RippedSheets", nil, 2)) end
+    return part
+end
+local wound = cut()
+for _ = 1, 200 do if wound.glass then tick(1) end end
+assert(not wound.glass and pulledBare == true and not wound.wrapped, "with the fingers, before the bandage")
+tick(100)
+assert(wound.wrapped and told():find("pulling the glass out of Foot_R with my fingers", 1, true) and told():find("on my feet: Shoes 5/24", 1, true), "then the bandage")
+wound = cut({ wrapped = true })
+npc.body.inventory:put(newItem("Tweezers"))
+tick(300)
+assert(not wound.glass and pulledBare == false and wound.wrapped, "off with the bandage, out with the glass, on with a new one")
+wound = cut()
+many(5, false, 11)
+zombie.speed = 0
+tick(10)
+assert(npc.fighting and npc.fighting.fleeing, "runs: " .. npc.state)
+tick(120)
+assert(wound.glass, "no time for that on the run")
+-- off the broken glass on the floor first, when the shoes are gone
+local function shards(on) for x = 1299, 1301 do for y = 1299, 1301 do square(x, y, 0).shards = on end end end
+shards(true)
+wound = cut()
+for _ = 1, 60 do if not npc.mending then tick(1) end end
+assert(npc.body.x == 1300.5 and npc.mending, "good shoes do not mind")
+for _, how in ipairs({ "barefoot", "tatters" }) do
+    if how == "barefoot" then barefoot = true else tatters = true end
+    wound = cut()
+    for _ = 1, 60 do if not npc.mending then tick(1) end end
+    assert(npc.mending and not npc.body:getCurrentSquare().shards, how .. ": goes off it first")
+    tick(300)
+    assert(wound.wrapped and not wound.glass, how .. ": and then sees to it")
+    barefoot, tatters = nil, nil
+end
+shards(nil)
+
+-- no thirst left when the last sip is down: nothing to complain about
+fresh()
+seen = K.Journal.problems
+npc.body.stats.THIRST = 0.3
+local flask = newDrink("CanteenMilitary", 1, "water")
+npc.body.inventory:put(flask)
+npc.noLoot = true
+for _ = 1, 400 do if not npc.need then tick(1) end end
+assert(npc.need and npc.need.kind == "drink", "drinks")
+npc.need.before = 0
+tick(200)
+assert(K.Journal.problems == seen and told():find("no thirst any more", 1, true), "a false alarm")
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

@@ -34,6 +34,8 @@ local C = {
     SPRINT_FAR = 8,         -- ... until nobody is closer than this
     SPRINT_BREATH = 0.6,    -- not with less breath than this; the game itself allows it down to a half
     SHOVE_TILES = 1,        -- the arms reach this far without a weapon
+    FALL_MS = 5000,         -- nobody falls for longer than this (seen: 1 to 4.5 s): then it is hit at all the same
+    LULL_MS = 1000,         -- the last one is out of sight, not dead: the fight is over after so long
     CROWD_TILES = 3,        -- zombies this close count as "several at once"
     KEEP_TILES = 2.2,       -- against several: step back while the next one is closer than this
     STEP_TILES = 1.5,       -- room needed behind for a step back
@@ -159,6 +161,20 @@ function C.finish(npc, why, now, act)
     npc.fails = 0
     npc.settleUntil = now + K.Npc.SETTLE_MS
     act.halt(npc)
+end
+
+-- It has been thrown down and is not there yet: no blow meets it, neither one at the ground nor one at the standing. (Seen
+-- in game, 0.0.30: every shove was followed by a blow into the air)
+local function falls(npc, zombie, now)
+    if not KinNative.falling(zombie) then return false end
+    local f = npc.fighting
+    if not f then return true end
+    if f.falls ~= zombie or now - f.fallSeen > 500 then
+        f.falls, f.fallAt = zombie, now
+        K.note(npc, "it falls: I wait until it lies there")
+    end
+    f.fallSeen = now
+    return now - f.fallAt < C.FALL_MS
 end
 
 -- True while stepping; false when there is no room behind
@@ -297,7 +313,7 @@ local function runAway(npc, now, act)
         return leaving(npc, now, act)
     end
     local holder = fence ~= "" and now - (f.fenceShove or -C.FENCE_MS) >= C.FENCE_MS and KinNative.nearestZombie(body, C.HELD_TILES) or nil
-    if holder and not holder:isOnFloor() then
+    if holder and not holder:isOnFloor() and not KinNative.falling(holder) then
         f.fenceShove, f.breaking, f.shoved = now, now, false
         act.setState(npc, "breaking free", string.format("one is %.1f tiles away and would pull me off the fence", gapTo(body, holder)))
         return true
@@ -357,7 +373,7 @@ local function breakFree(npc, now, act)
     if not f.breaking and now - f.movedAt < C.HELD_MS then return false end
     local arms = KinNative.arms(body)
     local holder = KinNative.nearestZombie(body, C.HELD_TILES)
-    if holder and holder:isOnFloor() then holder = nil end
+    if holder and (holder:isOnFloor() or KinNative.falling(holder)) then holder = nil end
     if not f.breaking and holder then
         f.breaking, f.shoved = now, false
         act.setState(npc, "breaking free", string.format("one is %.1f tiles away and I cannot get off", gapTo(body, holder)))
@@ -593,6 +609,15 @@ local function strike(npc, zombie, gap, now, act)
     if zombie:isOnFloor() then
         return finishOff(npc, zombie, f.noFoot ~= zombie and foot(body, crowd) or nil, now, ready, crowd)
     end
+    if falls(npc, zombie, now) then
+        f.tightSince = nil
+        -- With others about: room. Else over its head already, where the foot meets it as soon as it lies there
+        if crowd then
+            if arms == "recovering" and gap < C.KEEP_TILES then stepBack(npc, now) else stopStep(npc) end
+        elseif KinNative.partInFront(body, zombie, true) == "head" then stopStep(npc)
+        else stepCloser(npc, KinNative.angleDown(body, zombie, false), now) end
+        return true
+    end
     local tight = gap < near
     if not tight then f.tightSince = nil elseif not f.tightSince then f.tightSince = now end
     if ready and gap <= C.reach(body) then
@@ -800,7 +825,20 @@ function C.think(npc, now, act)
     end
     local sill, whole
     if not zombie and not why and npc.fight and not ignoring and radius > 0 then zombie, sill, whole = atWindow(npc) end
+    if f and zombie then f.last, f.goneAt = zombie, nil end
     if not zombie and not why then
+        -- Behind a corner for a moment, not dead: the arms stay up. (Seen in game, 0.0.30: a fight over after 0.2 s, and the
+        -- next one begun half a second later)
+        if f and not ignoring and radius > 0 and f.last and not f.last:isDead() then
+            f.goneAt = f.goneAt or now
+            if now - f.goneAt < C.LULL_MS then
+                stopStep(npc)
+                act.setState(npc, "ready", "it is out of sight, but not gone")
+                act.halt(npc)
+                act.setAim(npc, true, now)
+                return true
+            end
+        end
         if f then C.finish(npc, ignoring and "out of reach" or "nobody left", now, act) end
         return false
     end
@@ -858,7 +896,8 @@ function C.think(npc, now, act)
     stopStep(npc)
     -- Several that come by themselves are awaited from afar: walking into them only helps them to get all around
     local coming = zombie:getTarget() == body and standing >= 2
-    if (gap <= (KinNative.isSprinter(zombie) and C.QUICK_READY or C.READY_TILES) or coming) and not zombie:isOnFloor() and await(npc, zombie, gap, now, act) then return true end
+    if (gap <= (KinNative.isSprinter(zombie) and C.QUICK_READY or C.READY_TILES) or coming) and not zombie:isOnFloor()
+            and not falls(npc, zombie, now) and await(npc, zombie, gap, now, act) then return true end
     if KinNative.overFence(body, zombie) then
         npc.ignoreUntil = now + C.IGNORE_MS
         C.finish(npc, "it stays behind the fence", now, act)

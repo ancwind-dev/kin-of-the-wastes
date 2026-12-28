@@ -129,6 +129,15 @@ final class Escape {
         return out;
     }
 
+    /**
+     * CombatManager.calculateHitListWeapon looks for those on their feet, or for those on the ground. One that falls is
+     * neither: ZombieFallDownState lays it down only when it ends, after 1 to 4 seconds (0.0.30: 12 of 14 blows at such a
+     * one went into the air).
+     */
+    static boolean untouchable(String state, boolean onFloor) {
+        return !onFloor && state != null && (state.contains("knockeddown") || state.equals("reanimate"));
+    }
+
     /** How much faster a body runs than an ordinary zombie walks; pace: 1 for a healthy one, less for one that limps. */
     static double ratio(double pace) {
         return Math.min(RUN_RATIO, RATIO_PER_PACE * pace);

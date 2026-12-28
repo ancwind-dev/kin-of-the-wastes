@@ -141,8 +141,8 @@ function S.think(npc, now, act)
             if not den and npc.frail then den = N.findShelter(npc, npc.dens) end
             if den then
                 npc.dens[den.id], npc.denGoal = true, den.id
-                if npc.frail then return act.goTo(npc, den.square, "in no state to stay out here, " .. npc.frail .. ": into that house") end
-                return act.goTo(npc, den.square, "nothing to do, and I do not like to stand about out here: into that house")
+                if npc.frail then return act.goTo(npc, den.square, "in no state to stay out here, " .. npc.frail .. ": into that house", true) end
+                return act.goTo(npc, den.square, "nothing to do, and I do not like to stand about out here: into that house", true)
             end
             npc.dens, npc.denAt = nil, now + (npc.frail and S.FRAIL_MS or S.SHELTER_MS)
         end

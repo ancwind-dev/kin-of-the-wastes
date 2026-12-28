@@ -79,6 +79,10 @@ local function consider(npc, window, list)
         if into == goal.from or npc.deadEnds[into] then return end
         -- Inside already, and that room has been searched: one gets there on foot. (Seen in game, 0.0.26: three panes of a
         -- shop broken one after the other, each time back into the same shop)
+        -- Nor when it set out from another room of this house: round it and in at the next window is where it came from.
+        -- (Seen in game, 0.0.30: four of them, one after the other, in and out of eight windows for one hall)
+        local start = goal.own and goal.start
+        if start and start:getRoom() and start:getBuilding() == target:getBuilding() then return end
         local def = into:getRoomDef()
         if room and here:getBuilding() == target:getBuilding() and def and npc.known and npc.known.rooms[def:getIDString()] then return end
     end

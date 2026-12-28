@@ -33,7 +33,7 @@ function square(x, y, z)
         transmitRemoveItemFromSquare = function(s, o) for i = #s.floor, 1, -1 do if s.floor[i] == o then table.remove(s.floor, i) end end end,
         canReachTo = function(s, o) return (s.room == nil) == (o.room == nil) end,
         getLightLevel = function() return light or 1 end,
-        isFree = function(s) return not s.taken end, isOutside = function(s) return s.room == nil end }
+        isFree = function(s) return not s.taken end, getBrokenGlass = function(s) return s.shards end, isOutside = function(s) return s.room == nil end }
     return squares[key]
 end
 loadedTiles = 104
@@ -116,7 +116,9 @@ PerkFactory = { getPerkName = function(perk) return "the skill " .. perk end }
 function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end } end,
     getPrecipitationIntensity = function() return rain or 0 end, getPrecipitationIsSnow = function() return snow == true end } end
 ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet", CAN_OPENER = "opener", SHARP_KNIFE = "knife", COOKABLE = "cookable",
-    START_FIRE = "fire", PURIFY_WATER = "tablets" }
+    START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass" }
+WeaponCategory = { AXE = "Axe", SPEAR = "Spear", SMALL_BLADE = "SmallBlade", LONG_BLADE = "LongBlade", BLUNT = "Blunt", SMALL_BLUNT = "SmallBlunt" }
+function ofCategory(s, category) return assert(category, "no such category") == (s.skill or "Blunt") end
 BodyPartType = { ToString = function(t) return t end }
 function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
 itemIds = 0
@@ -168,6 +170,7 @@ function newWeapon(kind, damage, more)
     local o = newThing(kind, "HandWeapon", { isRanged = false, isUseSelf = false, isInstantExplosion = true, getCondition = 10,
         getConditionMax = 10, getMinDamage = damage, getMaxDamage = damage, getCriticalChance = 0, getBaseSpeed = 1,
         getMinRange = 0.61, getMaxRange = 1.4, isTwoHandWeapon = true, getActualWeight = 2 })
+    o.isOfWeaponCategory = ofCategory
     for k, v in pairs(more or {}) do o[k] = function() return v end end
     return o
 end
@@ -480,7 +483,7 @@ function newInventory()
         count = function(_, kind) local c = 0 for _, i in ipairs(t) do if i.kind == kind then c = c + 1 end end return c end }
 end
 function newPart(kind)
-    return { getType = function() return kind end, bandaged = function(s) return s.wrapped == true end,
+    return { getType = function() return kind end, bandaged = function(s) return s.wrapped == true end, haveGlass = function(s) return s.glass == true end,
         isBandageDirty = function(s) return s.stale == true end, getBleedingTime = function(s) return s.bleeds or 0 end,
         getDeepWoundTime = function() return 0 end, getBiteTime = function() return 0 end, getCutTime = function() return 0 end,
         getScratchTime = function(s) return s.scratch or 0 end, setCut = function(s) s.bleeds, s.wrapped = 10, false end,
@@ -491,6 +494,10 @@ ISApplyBandage = { new = function(_, c, _, item, part, on) return { character = 
     if fumbles then return end
     if on then c:getInventory():Remove(item) end
     part.wrapped, part.stale, wraps = on, on and item.kind == "RippedSheetsDirty", (wraps or 0) + 1
+end } end }
+ISRemoveGlass = { new = function(_, c, _, part, bare) return { character = c, ticks = 40, perform = function()
+    assert(not part.wrapped, "nobody gets at it under a bandage")
+    part.glass, pulledBare = nil, bare
 end } end }
 ISBaseTimedAction = Element:derive()
 function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
@@ -554,7 +561,7 @@ function getPlayer() return player end
 function addZombiesInOutfit() return list({ { doSprinter = function() sprintersMade = (sprintersMade or 0) + 1 end } }) end
 bat = { class = "HandWeapon", isRanged = function() return false end, isUseSelf = function() return false end, getCondition = function() return 10 end,
     getConditionMax = function() return 10 end, getMinDamage = function() return 1.17 end, getMaxDamage = function() return 1.17 end,
-    getCriticalChance = function() return 0 end, getBaseSpeed = function() return 1 end, isEmittingLight = function() return false end, getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end }
+    getCriticalChance = function() return 0 end, getBaseSpeed = function() return 1 end, isEmittingLight = function() return false end, getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end, isOfWeaponCategory = ofCategory }
 worn = 0
 function newBody(x, y, z)
     return { class = "IsoPlayer", x = x + 0.5, y = y + 0.5, z = z, said = 0,
@@ -577,7 +584,8 @@ function newBody(x, y, z)
         setBed = function() end, setBedType = function() end, setAsleepTime = function() end, setLastHourSleeped = function() end,
         setForceWakeUpTime = function(s, v) s.wakes = v end, getSleepingTabletEffect = function() return 0 end, getHoursSurvived = function() return 5 end,
         shouldBeTurning = function() return false end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
-        getWornItem = function(s, place) return place == "shoes" and not barefoot and s or nil end,
+        getWornItem = function(s, place) return place == "shoes" and not barefoot and { getCondition = function() return tatters and 0 or 5 end, getConditionMax = function() return 24 end,
+            getType = function() return "Shoes" end } or nil end,
         hasTrait = function() return false end, isWearingAwkwardGloves = function() return false end,
         getMaxWeight = function() return 12 end, getVehicle = function() return nil end,
         hung = {}, setAttachedItem = function(s, spot, item) s.hung[item] = spot end, removeAttachedItem = function(s, item) s.hung[item] = nil end,
@@ -594,7 +602,7 @@ function newBody(x, y, z)
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
         isFemale = function(s) return s.female == true end, getHumanVisual = function(s) return { setBeardModel = function(_, name) s.beard = name end } end,
-        getWeaponLevel = function(s, item) return s.levels[item.skill or "Blunt"] or 0 end,
+        getWeaponLevel = function() error("tells the skill for what is in the hands, whatever it is asked for") end,
         levels = {}, getPerkLevel = function(s, p) return s.levels[p] or 0 end, setPerkLevelDebug = function(s, p, l) s.levels[p] = l end,
         xp = {}, getXp = function(s) return { setXPToLevel = function() end, AddXP = function(_, p, n) s.xp[p] = (s.xp[p] or 0) + n end } end,
         getClimbingFailChanceInt = function(s) return 2 * ((s.levels.Fitness or 0) + (s.levels.Strength or 0)) end,
@@ -634,7 +642,7 @@ function onDisk(t)
     return out
 end
 KinNative = {
-    apiVersion = function() return 19 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 20 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
     -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
     pack = function(b)
@@ -715,6 +723,7 @@ KinNative = {
     end,
     sprinters = function(b, r) return zombie and zombie.after == b and zombie.sprints and not zombie.down and math.abs(zombie.x - b.x) <= r * 1.7 and (crowd or 1) or 0 end,
     isSprinter = function(z) return z.sprints == true end, sprinterShare = function() return share or 0 end, pace = function() return limp or 1 end,
+    falling = function(z) return z.falls == true end,
     fallen = function(b, r) return downed and math.abs(downed.x - b.x) <= r and downed or nil end,
     doorway = function(b) doorsSought = (doorsSought or 0) + 1 return doorAt and square(doorAt[1], doorAt[2], 0) or nil end,
     doorSide = function() return doorAt and square(doorAt[1] - 1, doorAt[2], 0) or nil end,
@@ -764,6 +773,7 @@ KinNative = {
         assert(how ~= "stomp" or zombie.down and KinNative.stompGap(b) < 0.6, "a stomp beside it")
         hows[how] = (hows[how] or 0) + 1
         assert(b.facing == zombie, "swing without facing")
+        assert(not zombie.falls or endless, "a blow at one that falls")
         if zombie.down then part = KinNative.partInFront(b, zombie, how == "stomp") parts[part] = (parts[part] or 0) + 1 end
         assert(not DOWN[b.state] and not b.asleep, "swings sitting")
         b.armsUntil = now + 1000
@@ -773,7 +783,7 @@ KinNative = {
         touched = touched + 1
         if how == "shove" or (how == "weapon" and math.abs(zombie.x - b.x) < 0.61 and not zombie.down) then
             shoves = shoves + 1
-            if topples then zombie.down = true end
+            if topples then zombie.falls, zombie.fallTicks = true, 30 end
             return
         end
         if zombie.sill then
@@ -807,7 +817,7 @@ gameXp = 0
 function addXp() gameXp = gameXp + 1 end
 xpUpdate = { lastX = 1, lastY = 2, onPlayerMove = function(p) moves = (moves or 0) + 1 xpUpdate.lastX = p:getX() addXp(p, "Nimble", 1) end }
 function newZombie(x, y)
-    return { x = x, y = y, hits = 0, isOnFloor = function(s) return s.down == true end, getTarget = function(s) return s.after end,
+    return { x = x, y = y, hits = 0, isDead = function(s) return s ~= zombie end, isOnFloor = function(s) return s.down == true end, getTarget = function(s) return s.after end,
         getCurrentActionContextStateName = function(s) return s.state or "idle" end, getX = function(s) return s.x end, getY = function(s) return s.y end,
         getCurrentSquare = function(s) return square(math.floor(s.x), math.floor(s.y), 0) end }
 end
@@ -837,7 +847,11 @@ function tick(n)
             end
             if b.step then b.x = b.x + math.cos(b.step) * 0.05 b.y = b.y + math.sin(b.step) * 0.05 end
         end
-        if zombie and zombie.after then
+        if zombie and zombie.fallTicks then
+            zombie.fallTicks = zombie.fallTicks - 1
+            if zombie.fallTicks <= 0 then zombie.falls, zombie.fallTicks, zombie.down = nil, nil, true end
+        end
+        if zombie and zombie.after and not zombie.falls then
             local d = zombie.after.x - zombie.x
             if math.abs(d) > 0.4 then zombie.x = zombie.x + (d > 0 and 1 or -1) * zombie.speed end
         end

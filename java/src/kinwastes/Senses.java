@@ -227,7 +227,7 @@ final class Senses {
 
     /**
      * The zombie to deal with first: the nearest one the body could walk up to and hit; one behind a window is not. One
-     * on its feet comes before one lying down that is up to DOWN_TILES closer.
+     * on its feet comes before one lying down, or falling, that is up to DOWN_TILES closer.
      */
     static IsoZombie nearest(IsoPlayer body, double radius) {
         IsoCell cell = IsoWorld.instance.currentCell;
@@ -237,7 +237,7 @@ final class Senses {
         for (IsoZombie z : cell.getZombieList()) {
             double d = distSq(z, body);
             if (d > radius * radius || !isEnemy(z, body)) continue;
-            double score = Math.sqrt(d) + (lies(z) ? DOWN_TILES : 0);
+            double score = Math.sqrt(d) + (lies(z) || falls(z) ? DOWN_TILES : 0);
             if (score >= bestScore || !reachable(cell, body, z)) continue;
             best = z;
             bestScore = score;
@@ -883,6 +883,11 @@ final class Senses {
         // True: something is in the way
         return r == LosUtil.TestResults.Clear
             && !PolygonalMap2.instance.lineClearCollide((float) fromX, (float) fromY, (float) x, (float) y, z);
+    }
+
+    /** On its way to the ground: out of reach of any blow until it lies there. */
+    static boolean falls(IsoZombie z) {
+        return Escape.untouchable(z.getCurrentActionContextStateName(), z.isOnFloor());
     }
 
     private static boolean lies(IsoZombie z) {

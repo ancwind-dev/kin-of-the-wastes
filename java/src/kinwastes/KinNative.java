@@ -17,7 +17,7 @@ import zombie.iso.IsoWorld;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 19;
+    public static final int API_VERSION = 20;
 
     /** The save whose NPCs were read: nothing is written anywhere else. */
     private static Path folder;
@@ -390,6 +390,11 @@ public final class KinNative {
     /** Whether the body is updated, drawn, solid and mortal: one line for the log. */
     public static String describe(IsoPlayer body) {
         return Bridge.describe(body);
+    }
+
+    /** Is it on its way to the ground, or up from the dead? Until it is over no blow meets it (Escape.untouchable). */
+    public static boolean falling(IsoZombie zombie) {
+        return Senses.falls(zombie);
     }
 
     /** The nearest zombie the body can see and get at (not behind a window or a tall fence), or null. */

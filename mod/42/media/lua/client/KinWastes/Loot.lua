@@ -66,6 +66,17 @@ local function round(value)
     return string.format("%.2f", value)
 end
 
+-- How well the body handles this one. Not to be asked: body:getWeaponLevel(item). It looks at what is in the hands and
+-- not at the item (seen in game, 0.0.30: a lead pipe laid aside for a hunting knife that is worse in every way)
+local SKILLS = { AXE = "Axe", SPEAR = "Spear", SMALL_BLADE = "SmallBlade", LONG_BLADE = "LongBlade", BLUNT = "Blunt", SMALL_BLUNT = "SmallBlunt" }
+local function skill(item, body)
+    local level = 0
+    for category, perk in pairs(SKILLS) do
+        if item:isOfWeaponCategory(WeaponCategory[category]) then level = level + body:getPerkLevel(Perks[perk]) end
+    end
+    return math.min(10, level)
+end
+
 -- What a weapon does per blow and time; nil for what is of no use in a melee. (Not to be asked: isInstantExplosion. It
 -- says yes to every weapon without a fuse; in 0.0.13 no NPC knew a weapon when it saw one.) With body: in its hands. A level of
 -- skill adds a third of what somebody without any does (CombatManager.applyWeaponLevelDamageModifier: 0.3 + 0.1 a level).
@@ -75,7 +86,7 @@ function L.weaponValue(item, body)
     if worn < 0.15 then return nil end
     local damage = (item:getMinDamage() + item:getMaxDamage()) / 2 * (1 + item:getCriticalChance() / 100)
     -- A long one keeps them off
-    if body then damage = damage * (1 + math.min(10, body:getWeaponLevel(item)) / 3) end
+    if body then damage = damage * (1 + skill(item, body) / 3) end
     return damage * item:getBaseSpeed() * (0.6 + 0.4 * worn) * (0.5 + 0.5 * item:getMaxRange())
 end
 
@@ -813,7 +824,8 @@ local function arrived(npc)
     local room, house = here and here:getRoom(), houseOf(here)
     -- A room it did get into counts as searched only when nothing is left in it
     if not (room and room:getRoomDef() and room:getRoomDef():getIDString() == goal.room) then known.rooms[goal.room] = true end
-    if not house or house:getIDString() ~= goal.house then
+    local from = houseOf(goal.from)
+    if (not house or house:getIDString() ~= goal.house) and not (from and from:getIDString() == goal.house) then
         known.houses[goal.house] = true
         K.log("did not get into that house, leaving it alone", npc)
     end
