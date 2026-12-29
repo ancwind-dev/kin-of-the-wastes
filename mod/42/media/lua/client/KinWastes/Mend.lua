@@ -115,6 +115,12 @@ local function tear(body, item)
     for _ = 1, count do inventory:AddItem(ZombRand(99) + 1 <= filth and M.RAG .. "Dirty" or M.RAG) end
 end
 
+-- About as many as that will be
+function M.yield(item)
+    if item:hasTag(ItemTag.SHEET) then return M.SHEET_RAGS end
+    return math.max(1, math.floor((item:getNbrOfCoveredParts() or 1) / 2))
+end
+
 -- How long a player is busy with this recipe
 function M.craftTime(body, recipe)
     return getScriptManager():getCraftRecipe(recipe):getTime(body) * M.CRAFT_TIMES

@@ -2724,5 +2724,179 @@ square(60, 402, 0).shards, tatters = nil, nil
 tick(100)
 assert(attacks > 0, "without glass there it goes to the window")
 zombie = nil
+
+-- looting as a player does. A row of cupboards: it stands once, looks into all of them, takes all it wants in one go
+local function row(id, x, y, names)
+    K.npcs, live = {}, {}
+    newHouse(id, x, y, names or { "kitchen" })
+    player.x, player.y = x + 2, y + 2
+    npc = Npc.spawn(square(x, y + 4, 0))
+    npc.body.inventory:put(newWeapon("BaseballBat", 1))
+    grips = 0
+end
+local function untilTrue(most, f)
+    for i = 1, most do
+        if f() then return i end
+        tick(1)
+    end
+    return most + 1
+end
+row("L1", 1400, 1400)
+local bare = {}
+for i = 0, 2 do
+    square(1400 + i, 1400, 0).taken = true
+    bare[i] = newContainer(square(1400 + i, 1400, 0), "counter", {})
+end
+bare[1].creaks, played = "CupboardOpen", {}
+local hum = npc.body.playSound
+local creaks = 0
+npc.body.playSound = function(s, name) if name == "CupboardOpen" then creaks = creaks + 1 end return hum(s, name) end
+local larder = newContainer(square(1402, 1400, 0), "counter", { newFood("Crisps", 0.1), newFood("Bread", 0.1), newFood("Jam", 0.1), newThing("Spoon", "InventoryItem", {}) })
+local stood = {}
+local spent = untilTrue(400, function()
+    local at = npc.body:getCurrentSquare()
+    if npc.state == "searching" then stood[at:getX() .. "," .. at:getY()] = true end
+    return larder:count("Jam") == 0 and larder.explored
+end)
+local places = 0
+for _ in pairs(stood) do places = places + 1 end
+assert(places == 1 and bare[0].explored and bare[1].explored and bare[2].explored, "one place to stand for all four: " .. places)
+assert(grips == 1 and larder:count("Crisps") == 0 and larder:count("Bread") == 0 and larder:count("Spoon") == 1, "in one go: " .. grips)
+assert(creaks <= 1 and spent < 120, "a glance is enough for what is empty: " .. spent)
+for i = 0, 2 do square(1400 + i, 1400, 0).taken = nil end
+
+-- no more in one go than fits: the weight of what it already has in the hand counts
+row("L2", 1410, 1400)
+npc.body.load = 9.5
+local bricks = {}
+for i = 1, 6 do bricks[i] = newFood("Ham", 0.05, { getActualWeight = 1 }) end
+local fridge = newContainer(square(1412, 1402, 0), "fridge", bricks)
+untilTrue(300, function() return grips == 1 end)
+assert(fridge:count("Ham") == 4, "two in one go, a third would be too heavy: " .. fridge:count("Ham"))
+npc.body.load = 11.5
+tick(200)
+assert(fridge:count("Ham") == 4 and told():find("too heavy for me now", 1, true), "and leaves the rest: " .. fridge:count("Ham"))
+
+-- cotton only for as many rags as it lacks, counted by what it has already taken
+row("L3", 1420, 1400)
+local shirts = {}
+for i = 1, 8 do shirts[i] = newItem("Tshirt", "Clothing", nil, "cotton", 4) end
+local rail = newContainer(square(1422, 1402, 0), "wardrobe", shirts)
+untilTrue(300, function() return grips == 1 end)
+assert(rail:count("Tshirt") == 5 and grips == 1, "three shirts make the bandages it wants: " .. rail:count("Tshirt") .. " " .. grips)
+
+-- on its way to another room it sees what is in reach, stops for what it can use and then goes on
+row("L4", 1430, 1400, { "hall", "store" })
+local shelf = newContainer(square(1434, 1402, 0), "shelves", { newDrink("WaterBottle", 1, "water") })
+local dull = newContainer(square(1432, 1402, 0), "shelves", { newThing("Spoon", "InventoryItem", {}) })
+local goalBox = newContainer(square(1438, 1402, 0), "crate", {})
+npc.body.x, npc.body.y = 1430.5, 1402.5
+npc.order = { kind = "go", x = 1437, y = 1402, z = 0, own = true, start = square(1430, 1402, 0) }
+npc.heading = { room = "none", house = "L4", x = 1437, y = 1402, from = square(1430, 1402, 0) }
+untilTrue(300, function() return npc.body.inventory:count("WaterBottle") == 1 end)
+story = told()
+assert(shelf.explored and shelf:count("WaterBottle") == 0 and story:find("on my way: there is Base.WaterBottle in shelves", 1, true), "stops for the water")
+assert(dull.explored and not story:find("on my way: there is Base.Spoon", 1, true) and story:find("searched shelves at 1432,1402,0: took 0", 1, true), "but not for a spoon")
+untilTrue(400, function() return goalBox.explored end)
+assert(goalBox.explored, "and goes on")
+
+-- sent by the player it does not stop for anything
+row("L5", 1450, 1400, { "hall", "store" })
+local bait = newContainer(square(1454, 1402, 0), "shelves", { newDrink("WaterBottle", 1, "water") })
+npc.body.x, npc.body.y = 1450.5, 1402.5
+Npc.go(npc, square(1458, 1402, 0))
+untilTrue(300, function() return npc.order.kind == "hold" end)
+assert(npc.body.x > 1457 and not bait.explored, "an order is an order")
+
+-- two of them do not reach into the same place: one takes, the other looks elsewhere
+row("L6", 1470, 1400)
+local shared = newContainer(square(1472, 1402, 0), "shelves", { newFood("Crisps", 0.1), newFood("Bread", 0.1) })
+local mate = Npc.spawn(square(1474, 1404, 0))
+mate.body.inventory:put(newWeapon("BaseballBat", 1))
+seen = K.Journal.problems
+local both = 0
+for _ = 1, 300 do
+    tick(1)
+    if npc.loot and mate.loot and npc.loot.place and mate.loot.place and npc.loot.place.container == mate.loot.place.container then both = both + 1 end
+end
+assert(shared.explored and both == 0 and shared:count("Crisps") + shared:count("Bread") == 0 and K.Journal.problems == seen, "one at a time: " .. both)
+
+-- what somebody else takes while it is looking is gone, and that is no mishap
+row("L7", 1490, 1400)
+local raided = newContainer(square(1492, 1402, 0), "shelves", { newFood("Crisps", 0.1), newFood("Bread", 0.1) })
+untilTrue(200, function() return npc.gaze ~= nil end)
+for _, item in ipairs(raided.secret) do raided:Remove(item) end
+seen = K.Journal.problems
+tick(200)
+assert(raided.explored and K.Journal.problems == seen and not npc.loot, "somebody was faster: " .. npc.state)
+
+-- what somebody else has the hands in is left alone, also when he set out for the cupboard next to it
+row("L8", 1510, 1400)
+local his = newContainer(square(1512, 1402, 0), "shelves", { newFood("Crisps", 0.1) })
+mate = Npc.spawn(square(1514, 1404, 0))
+mate.nextThink = 1e15
+mate.loot = { place = { container = his }, container = {}, name = "a cupboard", square = square(1514, 1404, 0) }
+npc.body.x, npc.body.y = 1511.5, 1402.5
+tick(150)
+assert(his:count("Crisps") == 1 or not his.explored, "his hands are in there")
+assert(npc.body.x < 1511, "it goes elsewhere: " .. npc.state)
+
+-- a glance cut short does not count; and doors are heard when it stands there
+row("L9", 1530, 1400)
+local full = {}
+for n = 1, 20 do full[n] = newThing("Spoon", "InventoryItem", {}) end
+local deep = newContainer(square(1532, 1402, 0), "shelves", full)
+deep.creaks, creaks = "CupboardOpen", 0
+npc.body.playSound = function(s, name) if name == "CupboardOpen" then creaks = creaks + 1 end return hum(s, name) end
+npc.body.x, npc.body.y = 1531.5, 1402.5
+untilTrue(100, function() return npc.gaze ~= nil end)
+assert(npc.gaze and npc.state == "searching" and creaks == 1, "opens it: " .. creaks)
+Npc.go(npc, square(1534, 1404, 0))
+tick(4)
+assert(npc.gaze == nil, "called away")
+npc.order.strict = true
+npc.body.x, npc.body.y = 1534.5, 1404.5
+tick(20)
+assert(not told():find("searched shelves at 1532,1402,0", 1, true), "it has not seen all of it")
+npc.order, npc.lootAt = { kind = "hold" }, nil
+tick(200)
+assert(told():find("searched shelves at 1532,1402,0: took 0, left 20", 1, true), "but then it has")
+row("L11", 1570, 1400, { "hall", "store" })
+local rushed = {}
+for n = 1, 20 do rushed[n] = newThing("Spoon", "InventoryItem", {}) end
+local passed = newContainer(square(1573, 1402, 0), "shelves", rushed)
+npc.body.x, npc.body.y = 1570.5, 1402.5
+npc.order = { kind = "go", x = 1578, y = 1402, z = 0, own = true, start = square(1570, 1402, 0) }
+npc.heading = { room = "none", house = "L11", x = 1578, y = 1402, from = square(1570, 1402, 0) }
+untilTrue(300, function() return npc.order.kind == "hold" end)
+assert(passed.explored and not told():find("searched shelves at 1573,1402,0", 1, true), "too much in it to see it all in passing")
+
+-- seen while still walking that there is nothing in it: straight on to the next, and never looks while the feet still go
+row("L10", 1550, 1400)
+local near1, far1 = newContainer(square(1552, 1402, 0), "crate", {}), newContainer(square(1554, 1401, 0), "crate", {})
+newContainer(square(1554, 1402, 0), "crate", {})
+newContainer(square(1554, 1403, 0), "crate", {})
+npc.body.x, npc.body.y = 1550.5, 1402.5
+local slides = 0
+untilTrue(120, function()
+    if npc.state == "searching" and npc.gaze and npc.action and ISTimedActionQueue.hasAction(npc.action) then slides = slides + 1 end
+    return false
+end)
+assert(near1.explored and far1.explored and slides == 0, "both: " .. slides)
+assert(not told():find("searching: crate at 1552,1402", 1, true), "does not stop at the empty one")
+
+-- nothing to look for: what it does to pass the time goes on
+fresh()
+local pastime = { character = npc.body, ticks = 1000, perform = function() end }
+npc.known = { searched = {}, rooms = {}, houses = {}, been = {} }
+square(1300, 1300, 0).floor = nil
+tick(100)
+ISTimedActionQueue.clear(npc.body)
+npc.action, npc.lootAt = pastime, nil
+ISTimedActionQueue.add(pastime)
+K.Loot.think(npc, npc.lootNow + 100000, { busy = function() return true end, halt = function() error("broken off") end, setAim = function() end,
+    settling = function() return false end, setState = function() end, start = function() end, goTo = function() return false end })
+assert(npc.lootAt, "has looked around")
+
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

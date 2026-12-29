@@ -1,7 +1,10 @@
 -- Looking for things. With no order and nobody about, an NPC searches what is around for what it lacks: bandages, a
 -- better weapon, a bag, food and water. It plays by a player's rules:
---   it knows the furniture and the corpses it can see, but not what is inside before it stands there and looks;
---   taking is the game's own action, item after item, with its animation and time, up to the weight it can carry;
+--   it knows the furniture and the corpses it can see, but not what is inside before it comes near. Then it sees into all
+--   there is in reach, one after the other, with its eyes and not with its hands, on foot, too, as a player does with the
+--   loot window open (ISInventoryPage). So it stands where it gets at the most, and walks past what is of no use;
+--   taking is the game's own action, with its animation and time: all it wants from one place in one go, the best first,
+--   up to the weight it can carry. Things are put in order afterwards, not after each piece;
 --   things on the floor it sees without searching, and picks up only what it wants;
 --   what is shut or dirty it takes, too, if it knows what to do about it (KinWastes/Kitchen);
 --   first the room it is in, then the other rooms of the house, then the nearest house it has not been to. That is an
@@ -43,7 +46,14 @@ local L = {
     HOUSE_TILES = 40,       -- a house this close is worth going to; as far as the leash when that is longer (Npc.lua)
     LEASH = 28,             -- not farther than this from the player: the world ends there (Npc.lua: more, when more is loaded)
     HINT = 5,               -- a place that promises what is lacking may be this many tiles farther
-    LOOK_TIME = 70,         -- going through a container, as the game counts time
+    LOOK_MS = 300,          -- a glance into a cupboard ...
+    THING_MS = 70,          -- ... and so much more for each thing in it ...
+    LOOK_MOST = 1500,       -- ... but not longer than this
+    SOUND_MS = 500,         -- doors and drawers are not heard more often (ISInventoryPage.bagSoundDelay)
+    REACH = 0.8,            -- a place to stand may be so many tiles farther for each cupboard more in reach ...
+    REACH_MOST = 6,         -- ... up to so many
+    SPOTTED = 5,            -- where something of use was seen in passing: may be so many tiles farther
+    BATCH = 12,             -- things taken in one go
     WAY_TILES = 40,         -- a longer way than this to a cupboard is none
     WAY_MS = 300,           -- the game has found the way within this time
     TRIES = 3,              -- to get to one place, or to do one thing there
@@ -123,8 +133,12 @@ L.litres, L.drinkable, L.edible = litres, drinkable, edible
 function L.stock(body)
     local s = K.Kitchen.nothing()
     s.bandage, s.food, s.water, s.weapons, s.best, s.bag = 0, 0, 0, {}, 0, K.Gear.bag(body)
+    s.rags = 0      -- what the clothes in the pockets would give
     local function count(item)
         K.Kitchen.count(body, item, s)
+        if K.Mend.tearable(item) and not body:isEquippedClothing(item) and (s.bag or not K.Gear.SLINGS[item:getFullType()]) then
+            s.rags = s.rags + K.Mend.yield(item)
+        end
         if instanceof(item, "HandWeapon") then
             local value = L.weaponValue(item, body)
             table.insert(s.weapons, { item = item, value = value or 0 })
@@ -144,7 +158,18 @@ function L.stock(body)
     s.bandage = K.Mend.supply(body)
     s.shoes = s.shoes or not K.Mend.soleless(body)
     s.laden = body:getInventoryWeight() > L.LOAD * body:getMaxWeight()
+    s.count, s.extra = count, {}
     return s
+end
+
+-- As if it had this, too: what else would it take then?
+local function add(body, s, item, to)
+    s.count(item)
+    if item:isCanBandage() and item:getBandagePower() > 0 then s.bandage = s.bandage + 1 end
+    s.extra[to] = (s.extra[to] or 0) + item:getActualWeight()
+    local all = 0
+    for _, weight in pairs(s.extra) do all = all + weight end
+    s.laden = body:getInventoryWeight() + all > L.LOAD * body:getMaxWeight()
 end
 
 local function enough(s, kind)
@@ -182,7 +207,7 @@ local function judge(body, item, s)
         return "shoes", 85, "mine are done for"
     end
     if K.Mend.tearable(item) then
-        if s.bandage >= L.WANT.bandage then return nil, 0, "bandages enough" end
+        if s.bandage + s.rags >= L.WANT.bandage then return nil, 0, "bandages enough" end
         return "cloth", 90, string.format("to tear up, I have %d bandages", s.bandage)
     end
     if instanceof(item, "InventoryContainer") then
@@ -232,75 +257,17 @@ end
 -- What it does not need at once goes into the bag; the rest has to be at hand (Mend looks only into the pockets)
 local STOWED = { food = true, water = true, vessel = true, tinder = true, tool = true }
 local function destination(body, item, kind, s)
-    local inventory = body:getInventory()
-    if STOWED[kind] and s.bag and s.bag:getInventory():hasRoomFor(body, item) then
-        return s.bag:getInventory()
+    local inventory, weight = body:getInventory(), item:getActualWeight()
+    local function fits(place)
+        local extra = s.extra[place] or 0
+        return place:hasRoomFor(body, item) and (extra == 0 or place:getContentsWeight() + extra + weight <= place:getEffectiveCapacity(body))
     end
-    if body:getInventoryWeight() + item:getActualWeight() > body:getMaxWeight() then return nil end
-    return inventory:hasRoomFor(body, item) and inventory or nil
+    if STOWED[kind] and s.bag and fits(s.bag:getInventory()) then return s.bag:getInventory() end
+    if body:getInventoryWeight() + (s.extra[inventory] or 0) + weight > body:getMaxWeight() then return nil end
+    return fits(inventory) and inventory or nil
 end
 
 ----- the hands -----
-
-local function place(action, container)
-    action:setActionAnim("Loot")
-    action:setAnimVariable("LootPosition", "")
-    if container:getContainerPosition() then action:setAnimVariable("LootPosition", container:getContainerPosition()) end
-    if container:getType() == "freezer" and container:getFreezerPosition() then
-        action:setAnimVariable("LootPosition", container:getFreezerPosition())
-    end
-    if instanceof(container:getParent(), "IsoDeadBody") then action:setAnimVariable("LootPosition", "Low") end
-    action.character:reportEvent("EventLootItem")
-end
-
-local function turnTo(action, container)
-    if not container:getParent() then return false end
-    action.character:faceThisObject(container:getParent())
-    return action.character:shouldBeTurning()
-end
-
--- What a player does by opening the loot window next to a cupboard: only now the game decides what is inside
-local Search = ISBaseTimedAction:derive("KinWastesSearch")
-
-function Search:isValid() return true end
-
-function Search:waitToStart() return turnTo(self, self.container) end
-
-function Search:start()
-    place(self, self.container)
-    self:setOverrideHandModels(nil, nil)
-    self.sound = self.character:playSound("RummageInInventory")
-end
-
-function Search:quiet()
-    if self.sound then self.character:getEmitter():stopSound(self.sound) end
-    self.sound = nil
-end
-
-function Search:stop()
-    self:quiet()
-    ISBaseTimedAction.stop(self)
-end
-
-function Search:perform()
-    self:quiet()
-    if not self.container:isExplored() then
-        ItemPicker.fillContainer(self.container, self.character)
-        self.container:setExplored(true)
-    end
-    self.found = true
-    ISBaseTimedAction.perform(self)
-end
-
-function Search:complete() return true end
-
-function Search:new(character, container)
-    local o = ISBaseTimedAction.new(self, character)
-    o.container = container
-    o.maxTime = L.LOOK_TIME
-    o.stopOnWalk, o.stopOnRun, o.stopOnAim = true, true, true
-    return o
-end
 
 -- Something from the floor: ISGrabItemAction without the player's windows
 local Grab = ISBaseTimedAction:derive("KinWastesGrab")
@@ -386,7 +353,8 @@ local feared
 
 local function claimed(npc, container)
     for _, other in ipairs(K.npcs) do
-        if other ~= npc and not other.dead and other.loot and other.loot.container == container then return true end
+        if other ~= npc and not other.dead and other.loot and (other.loot.container == container
+            or other.loot.place and other.loot.place.container == container) then return true end
     end
     return false
 end
@@ -419,6 +387,17 @@ local function containersOn(square, f)
     each(square:getDeadBodys(), function(corpse)
         if corpse:getContainer() and not corpse:isAnimal() then f(corpse:getContainer(), square) end
     end)
+end
+
+local function inReach(body, f)
+    local here = body:getCurrentSquare()
+    if not here then return end
+    for x = here:getX() - 1, here:getX() + 1 do
+        for y = here:getY() - 1, here:getY() + 1 do
+            local square = getCell():getGridSquare(x, y, here:getZ())
+            if square and reaches(body, square) then containersOn(square, f) end
+        end
+    end
 end
 
 local function inSight(body, f)
@@ -461,6 +440,36 @@ local function nextOnFloor(npc)
     return best
 end
 
+local function nameOf(container)
+    return instanceof(container:getParent(), "IsoDeadBody") and "a corpse" or tostring(container:getType())
+end
+
+-- Where to stand for that cupboard: where the most others not looked into yet are in reach as well
+local function spotFor(npc, square)
+    local body, known, best, bestCost = npc.body, memory(npc), nil, nil
+    for x = square:getX() - 1, square:getX() + 1 do
+        for y = square:getY() - 1, square:getY() + 1 do
+            local s = getCell():getGridSquare(x, y, square:getZ())
+            if s and s:isFree(false) and s:canReachTo(square) then
+                local count = 0
+                for i = x - 1, x + 1 do
+                    for j = y - 1, y + 1 do
+                        local other = getCell():getGridSquare(i, j, square:getZ())
+                        if other and s:canReachTo(other) then
+                            containersOn(other, function(container)
+                                if not known.searched[markOf(container, other)] and not container:isLockedToCharacter(body) then count = count + 1 end
+                            end)
+                        end
+                    end
+                end
+                local cost = tiles(body, s) - L.REACH * math.min(count, L.REACH_MOST)
+                if not best or cost < bestCost then best, bestCost = s, cost end
+            end
+        end
+    end
+    return best
+end
+
 local function nextContainer(npc, need)
     local body, known, wanted = npc.body, memory(npc), {}
     for _, kind in ipairs(need) do wanted[kind] = true end
@@ -471,11 +480,12 @@ local function nextContainer(npc, need)
         count = count + 1
         local corpse = instanceof(container:getParent(), "IsoDeadBody")
         local hint = corpse and "shoes" or HINTS[container:getType()]
-        local cost = tiles(body, square) - (hint and wanted[hint] and L.HINT or 0)
+        local seen = npc.spotted and npc.spotted[mark]
+        local cost = tiles(body, square) - (seen and L.SPOTTED or 0) - (hint and wanted[hint] and L.HINT or 0)
         if best and cost >= best.cost or claimed(npc, container) then return end
         best = { container = container, square = square, cost = cost, tries = 0, mark = mark,
-            name = corpse and "a corpse" or tostring(container:getType()),
-            why = hint and wanted[hint] and "there may be " .. hint .. " in it" or "the nearest one" }
+            name = nameOf(container),
+            why = seen and "I saw something in it" or hint and wanted[hint] and "there may be " .. hint .. " in it" or "the nearest one" }
     end) end)
     return best, count
 end
@@ -659,16 +669,18 @@ local function begin(npc, act, step, action)
     return true
 end
 
--- The best thing in there, where it would go, and what is said about the rest
-local function pick(npc, job)
-    local body, s = npc.body, L.stock(npc.body)
+-- The best thing in there, where it would go, and what is said about the rest. s: with what it is about to take from there
+local function pick(npc, place, s, taking)
+    local body = npc.body
+    s = s or L.stock(body)
     s.shed = npc.shed
     local best, left, count = nil, {}, 0
-    each(job.container:getItems(), function(item)
+    each(place.container:getItems(), function(item)
+        if taking and taking[item] then return end
         count = count + 1
         local kind, worth, why = judge(body, item, s)
         if kind and K.Kitchen.isPot(item) then kind, why = nil, "somebody is cooking here" end
-        if kind and job.failed[item] then kind, why = nil, "I could not take it" end
+        if kind and place.failed[item] then kind, why = nil, "I could not take it" end
         local to = kind and destination(body, item, kind, s)
         if kind and not to then kind, why = nil, "too heavy for me now" end
         if kind then
@@ -680,67 +692,149 @@ local function pick(npc, job)
     return best, left, count
 end
 
-local function finish(npc, job, left, count)
+-- Done with that place: nothing in it (any more) that is of use
+local function finish(npc, place, left, count)
     local more = #left - L.LISTED
     while #left > L.LISTED do table.remove(left) end
-    K.log(string.format("searched %s at %s: took %d, left %d%s%s", job.name, where(job.square), job.taken, count,
+    K.log(string.format("searched %s at %s: took %d, left %d%s%s", place.name, where(place.square), place.taken, count,
         #left > 0 and ": " .. table.concat(left, ", ") or "", more > 0 and " and " .. more .. " more" or ""), npc)
-    memory(npc).searched[job.mark] = true
-    npc.loot = nil
+    memory(npc).searched[place.mark] = true
+    npc.spotted[place.mark] = nil
 end
 
--- The hands are free: what comes next at this container
-local function handle(npc, now, act)
-    local body, job = npc.body, npc.loot
-    -- What was taken goes to its place first: the weapon into the hand, the bag onto the back
-    if K.Gear.step(npc, now, act) then
-        job.step, job.action = "gear", npc.action
-        return true
+-- The eyes: into one cupboard after the other, all there is in reach. What is of no use is done with, the rest is kept in
+-- mind (npc.spotted). True while there is something in reach that it has not seen yet.
+local function read(npc, now, standing)
+    local body, known, gaze = npc.body, memory(npc), npc.gaze
+    npc.spotted = npc.spotted or {}
+    if gaze and not reaches(body, gaze.square) then gaze = nil end
+    if gaze and now >= gaze.till then
+        local best, left, count = pick(npc, gaze)
+        if best then npc.spotted[gaze.mark] = gaze else finish(npc, gaze, left, count) end
+        gaze = nil
     end
-    local s = L.stock(body)
-    -- Not a whole arsenal: when a third one has no place to hang, the worst one stays here
-    if (#s.weapons > L.WEAPONS or (s.homeless and #s.weapons > 2)) and job.container then
-        table.sort(s.weapons, function(a, b) return a.value > b.value end)
-        local worst = s.weapons[#s.weapons].item
-        if body:getInventory():contains(worst) and body:getPrimaryHandItem() ~= worst and not job.failed[worst]
-                and job.container:hasRoomFor(body, worst) then
-            job.item = worst
-            if body:isAttachedItem(worst) then K.Gear.takeOff(body, worst) end
-            return begin(npc, act, "leave", K.Gear.Take:new(body, worst, body:getInventory(), job.container))
+    if not gaze then
+        inReach(body, function(container, square)
+            if gaze or container:isLockedToCharacter(body) then return end
+            local mark = markOf(container, square)
+            if known.searched[mark] or npc.spotted[mark] then return end
+            -- Only now the game decides what is inside (ISInventoryPage:checkExplored)
+            if not container:isExplored() then
+                ItemPicker.fillContainer(container, body)
+                container:setExplored(true)
+            end
+            gaze = { container = container, square = square, mark = mark, name = nameOf(container), taken = 0, failed = {},
+                till = now + math.min(L.LOOK_MOST, L.LOOK_MS + L.THING_MS * container:getItems():size()) }
+        end)
+        if gaze and standing then
+            body:faceThisObject(gaze.container:getParent())
+            if gaze.container:getOpenSound() and now >= (npc.soundAt or 0) then
+                npc.soundAt = now + L.SOUND_MS
+                body:playSound(gaze.container:getOpenSound())
+            end
         end
     end
-    local best, left, count = pick(npc, job)
+    npc.gaze = gaze
+    return gaze ~= nil
+end
+
+-- Of what it has seen and can reach: the place with the best thing
+local function bestInReach(npc)
+    local best, place
+    inReach(npc.body, function(container, square)
+        local p = npc.spotted and npc.spotted[markOf(container, square)]
+        if not p or claimed(npc, container) then return end
+        p.container = container
+        local thing, left, count = pick(npc, p)
+        if not thing then finish(npc, p, left, count)
+        elseif not best or thing.worth > best.worth then best, place = thing, p end
+    end)
+    return best, place
+end
+
+-- After these the rest is judged anew, with the thing in its place
+local SORTED = { weapon = true, bag = true, belt = true, shoes = true, sling = true, tool = true }
+
+-- All it wants from there and would put in the same place, in the order of worth
+local function batch(npc, place, first)
+    local out, taking, s = { first }, { [first.item] = true }, L.stock(npc.body)
+    while #out < L.BATCH and not SORTED[out[#out].kind] do
+        add(npc.body, s, out[#out].item, first.to)
+        local thing = pick(npc, place, s, taking)
+        if not thing or thing.to ~= first.to then break end
+        table.insert(out, thing)
+        taking[thing.item] = true
+    end
+    return out
+end
+
+-- The hands are free, and all in reach is seen
+local function handle(npc, now, act)
+    local body, job = npc.body, npc.loot
+    -- The weapon into the hand, the bag onto the back before it goes on
+    if job.sort then
+        if K.Gear.step(npc, now, act) then
+            job.step, job.action = "gear", npc.action
+            return true
+        end
+        job.sort = nil
+    end
+    local s, last = L.stock(body), job.place
+    -- Not a whole arsenal: when a third one has no place to hang, the worst one stays here
+    if last and (#s.weapons > L.WEAPONS or (s.homeless and #s.weapons > 2)) and reaches(body, last.square) then
+        table.sort(s.weapons, function(a, b) return a.value > b.value end)
+        local worst = s.weapons[#s.weapons].item
+        if body:getInventory():contains(worst) and body:getPrimaryHandItem() ~= worst and not last.failed[worst]
+                and last.container:hasRoomFor(body, worst) then
+            job.batch = { { item = worst } }
+            if body:isAttachedItem(worst) then K.Gear.takeOff(body, worst) end
+            return begin(npc, act, "leave", K.Gear.Take:new(body, worst, body:getInventory(), last.container))
+        end
+    end
+    local best, from = bestInReach(npc)
     if not best then
-        finish(npc, job, left, count)
+        -- Neither of use nor of no use: somebody else is at it, or it cannot be looked into
+        if not job.object and not memory(npc).searched[job.mark] and not claimed(npc, job.container) then
+            forget(npc, job, "PROBLEM I cannot look into it")
+        end
+        npc.loot, npc.gearAt = nil, nil     -- now everything goes where it belongs
         return true
     end
-    job.item, job.kind, job.why, job.to = best.item, best.kind, best.why, best.to
-    return begin(npc, act, "take", K.Gear.Take:new(body, best.item, job.container, best.to))
+    job.place, job.batch = from, batch(npc, from, best)
+    begin(npc, act, "take", K.Gear.Take:new(body, best.item, from.container, best.to))
+    -- The game makes one action of them (ISInventoryTransferAction:checkQueueList), small things of a kind in one grip
+    for i = 2, #job.batch do
+        ISTimedActionQueue.add(K.Gear.Take:new(body, job.batch[i].item, from.container, best.to))
+    end
+    return true
 end
 
 -- Did the last action do what it was for?
 local function settle(npc, job)
-    local body, item = npc.body, job.item
-    local ok
-    if job.step == "take" then
-        ok = job.to:contains(item)
-        if ok then
-            job.taken = job.taken + 1
-            K.log("took " .. item:getFullType() .. " from " .. job.name .. ": " .. job.why, npc)
+    local place, moved = job.place, 0
+    for _, thing in ipairs(job.batch) do
+        local item = thing.item
+        if job.step == "take" and thing.to:contains(item) then
+            moved, place.taken = moved + 1, place.taken + 1
+            if SORTED[thing.kind] then job.sort = true end
+            K.log("took " .. item:getFullType() .. " from " .. place.name .. ": " .. thing.why, npc)
+        elseif job.step == "leave" then
+            npc.shed = npc.shed or {}
+            npc.shed[item] = true
+            if place.container:contains(item) then
+                moved = moved + 1
+                K.log("left " .. item:getFullType() .. " in " .. place.name .. ": one spare weapon is enough", npc)
+            end
         end
-    elseif job.step == "leave" then
-        ok = job.container:contains(item)
-        npc.shed = npc.shed or {}
-        npc.shed[item] = true
-        if ok then K.log("left " .. item:getFullType() .. " in " .. job.name .. ": one spare weapon is enough", npc) end
     end
-    if not ok then
-        job.attempts = (job.attempts or 0) + 1
-        if job.attempts < L.TRIES then return end
-        job.failed[item] = true
-        K.log(string.format("PROBLEM could not %s %s, %d times", job.step, item:getFullType(), job.attempts), npc)
+    if moved == 0 then
+        local item = job.batch[1].item
+        place.attempts = (place.attempts or 0) + 1
+        if place.attempts < L.TRIES then return end
+        place.failed[item] = true
+        K.log(string.format("PROBLEM could not %s %s, %d times", job.step, item:getFullType(), place.attempts), npc)
     end
-    job.attempts = 0
+    place.attempts = 0
 end
 
 local function work(npc, now, act)
@@ -753,13 +847,18 @@ local function work(npc, now, act)
             if way > L.WAY_TILES then
                 act.halt(npc)
                 forget(npc, job, string.format("%.0f tiles to walk", way))
+                return true
             end
+        end
+        if job.step == "walk" and not body:isRunning() then
+            read(npc, now, false)
+            -- Seen from here that there is nothing in it: on to the next one without stopping
+            if not job.object and memory(npc).searched[job.mark] then npc.loot, npc.adrift = nil, npc.action end
         end
         return true
     end
     if mine then
         npc.action = nil
-        if job.step == "search" then job.open = job.action.found == true end
         if job.step == "gear" then
             if K.Gear.step(npc, now, act) then
                 job.action = npc.action
@@ -777,7 +876,7 @@ local function work(npc, now, act)
             known.searched[job.mark] = true
             npc.loot, npc.gearAt = nil, nil     -- put it where it belongs at once
             return true
-        elseif job.step ~= "walk" and job.step ~= "search" then
+        elseif job.step ~= "walk" then
             settle(npc, job)
         end
     end
@@ -789,7 +888,7 @@ local function work(npc, now, act)
     end
     if not reaches(body, job.square) then
         job.tries = job.tries + 1
-        local goal = standAt(body, job.square)
+        local goal = job.object and standAt(body, job.square) or spotFor(npc, job.square)
         if not goal or job.tries > L.TRIES then
             forget(npc, job, goal and "I cannot get to it" or "nobody can stand next to it")
             return true
@@ -809,15 +908,29 @@ local function work(npc, now, act)
         return begin(npc, act, "grab", Grab:new(body, job.object, job.to))
     end
     act.setState(npc, "searching", job.name .. " at " .. where(job.square))
-    if not job.open then
-        job.searches = (job.searches or 0) + 1
-        if job.searches > L.TRIES then
-            forget(npc, job, "PROBLEM I cannot open it")
-            return true
-        end
-        return begin(npc, act, "search", Search:new(body, job.container))
-    end
+    if act.busy(npc) then act.halt(npc) end      -- still on the way to the last place
+    if read(npc, now, true) then return true end
     return handle(npc, now, act)
+end
+
+local function search(npc, now, act)
+    local done = work(npc, now, act)
+    if npc.loot then npc.loot.state = npc.state end
+    return done
+end
+
+-- On a journey of its own it sees what it walks past. True when it has stopped for something
+local function passing(npc, now, act)
+    local body = npc.body
+    if not npc.heading or npc.frail or npc.entry or body:isRunning() or not safe(body) then return false end
+    read(npc, now, false)
+    local thing, place = bestInReach(npc)
+    if not thing then return false end
+    K.log(string.format("on my way: there is %s in %s at %s, stopping for it", thing.item:getFullType(), place.name, where(place.square)), npc)
+    K.Npc.rest(npc)
+    npc.heading = nil       -- the room it was going to is still to be searched
+    npc.loot = { container = place.container, square = place.square, mark = place.mark, name = place.name, why = "I saw something in it", tries = 0 }
+    return true
 end
 
 -- The journey it sent itself on is over: did it get there?
@@ -874,23 +987,31 @@ function L.think(npc, now, act)
     npc.lootNow = now
     if npc.noLoot or order.kind ~= "hold" or order.strict then
         L.drop(npc)
-        return order.own and not order.hurry and lookAhead(npc, now, act) or false
+        if not order.own or order.hurry then
+            npc.gaze = nil
+            return false
+        end
+        if lookAhead(npc, now, act) then return true end
+        return not npc.noLoot and passing(npc, now, act)
     end
     if not safe(body) then
         if npc.loot then
             K.note(npc, "somebody is close: leaving " .. npc.loot.name .. " for later. " .. KinNative.threats(body, L.HUNTED_TILES))
         end
         L.drop(npc)
+        npc.gaze = nil      -- a look cut short does not count
         return false
     end
     if npc.heading then arrived(npc) end
     -- After a fight, a flight or a bandage it may be somewhere else: choose anew from here
-    if npc.loot and npc.loot.action and npc.action ~= npc.loot.action then
+    -- (while it only looks the hands are free: then what it was at tells)
+    if npc.loot and (npc.loot.action and npc.action ~= npc.loot.action or npc.loot.state and npc.state ~= npc.loot.state) then
         K.note(npc, "disturbed at " .. npc.loot.name .. ", looking around again")
         L.drop(npc)
+        npc.gaze = nil
     end
     local frail = L.frail(npc)
-    if npc.loot and (not frail or body:getCurrentSquare():getRoom()) then return work(npc, now, act) end
+    if npc.loot and (not frail or body:getCurrentSquare():getRoom()) then return search(npc, now, act) end
     if npc.loot then L.drop(npc) end
     -- A walk of another kind is still going on (out of the way of those behind a fence)
     if npc.aside then return false end
@@ -920,12 +1041,14 @@ function L.think(npc, now, act)
     local job, count = nextOnFloor(npc), 0
     if not job then job, count = nextContainer(npc, need) end
     if job then
-        job.taken, job.failed = 0, {}
         npc.loot, npc.told = job, nil
         K.note(npc, string.format("looking for things, %s; %d places here not searched yet, next %s at %s: %s", want,
             count, job.name, where(job.square), job.why))
-        return work(npc, now, act)
+        return search(npc, now, act)
     end
+    -- On the way to a place that turned out to be of no use, and there is no other
+    if npc.adrift and npc.adrift == npc.action then act.halt(npc) end
+    npc.adrift = nil
     local here, known = body:getCurrentSquare(), memory(npc)
     local room, house = here and here:getRoom(), houseOf(here)
     if room and room:getRoomDef() then known.rooms[room:getRoomDef():getIDString()] = true end

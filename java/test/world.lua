@@ -553,7 +553,8 @@ end
 function newInventory()
     local t = {}
     return { getItems = function() return list(t) end, put = function(_, item) table.insert(t, item) end,
-        hasRoomFor = function(s) return not s.full end, getCapacityWeight = function() return 4 end, getMaxWeight = function() return 8 end, isInCharacterInventory = function(s) return s.mine == true or s.bag == true end,
+        hasRoomFor = function(s) return not s.full end, getContentsWeight = function(s) return s.inside or 0 end, getEffectiveCapacity = function(s) return s.most or 50 end,
+        getOpenSound = function(s) return s.creaks end, getCapacityWeight = function() return 4 end, getMaxWeight = function() return 8 end, isInCharacterInventory = function(s) return s.mine == true or s.bag == true end,
         AddItem = function(_, n)
             local kind = type(n) == "string" and n:gsub("^Base%.", "") or nil
             if kind == "BaseballBat" then return bat end
@@ -614,8 +615,13 @@ function ISInventoryTransferAction:start() self:startActionAnim() end
 function ISInventoryTransferAction:perform()
     assert(self.selectedContainer == nil, "turns the pages of the player's window")
     if jammed then return end
-    self.srcContainer:Remove(self.item)
-    self.destContainer:put(self.item)
+    for _, a in ipairs({ self, unpack(self.more or {}) }) do
+        if a:isValid() then
+            self.srcContainer:Remove(a.item)
+            self.destContainer:put(a.item)
+        end
+    end
+    grips = (grips or 0) + 1
 end
 -- Pulls at the window: an unlocked one opens, a locked one is pulled at for ever
 letGos = 0
@@ -674,7 +680,7 @@ function newBody(x, y, z)
         isAsleep = function(s) return s.asleep == true end, setAsleep = function(s, v) s.asleep = v end, forceAwake = function(s) s.forced = true end,
         setBed = function() end, setBedType = function() end, setAsleepTime = function() end, setLastHourSleeped = function() end,
         setForceWakeUpTime = function(s, v) s.wakes = v end, getSleepingTabletEffect = function() return 0 end, getHoursSurvived = function() return 5 end,
-        shouldBeTurning = function() return false end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
+        shouldBeTurning = function() return false end, isRunning = function(s) return s.running == true end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
         getWornItem = function(s, place) return place == "shoes" and s.shoes or place == "shoes" and not barefoot and { getCondition = function() return tatters and 0 or 5 end, getConditionMax = function() return 24 end,
             getType = function() return "Shoes" end } or nil end,
         hasTrait = function() return false end, isWearingAwkwardGloves = function() return false end,
@@ -929,7 +935,14 @@ function ISWalkToTimedAction:isValid() return gameSpeed <= 2 end
 function ISWalkToTimedAction:new(c, l) local o = ISBaseTimedAction.new(self, c) o.location = l return o end
 current = {}
 ISTimedActionQueue = { queues = {}, clear = function(c) if current[c] and current[c].location then halts = halts + 1 end current[c] = nil end,
-    add = function(a) assert(current[a.character] == nil, "two walks at once") current[a.character] = a end,
+    add = function(a)
+        local first = current[a.character]
+        if not first then current[a.character] = a return end
+        -- ISInventoryTransferAction:canMergeAction: from the same place to the same place
+        assert(first.srcContainer and first.srcContainer == a.srcContainer and first.destContainer == a.destContainer, "two walks at once")
+        first.more = first.more or {}
+        table.insert(first.more, a)
+    end,
     getTimedActionQueue = function(c) return { queue = { current[c] } } end,
     hasAction = function(a) return current[a.character] == a end }
 ISContextMenu = {}
