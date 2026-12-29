@@ -140,18 +140,22 @@ function S.think(npc, now, act)
             local den = npc.known and N.findShelter(npc, npc.dens, npc.known.been)
             -- Hurt and weak, or with the night coming, it is not choosy: any house with nobody about
             local evening = K.Plan.evening()
-            if not den and (npc.frail or evening) then den = N.findShelter(npc, npc.dens) end
+            local tired = npc.denless ~= nil
+            if not den and (npc.frail or evening or tired) then den = N.findShelter(npc, npc.dens) end
             if den then
                 npc.dens[den.id], npc.denGoal = true, den.id
                 if npc.frail then return act.goTo(npc, den.square, "in no state to stay out here, " .. npc.frail .. ": into that house", true) end
                 if evening then return act.goTo(npc, den.square, "it gets dark, and I am out here: into that house", true) end
+                if tired then return act.goTo(npc, den.square, "I have stood about out here long enough: into that house", true) end
                 return act.goTo(npc, den.square, "nothing to do, and I do not like to stand about out here: into that house", true)
             end
-            npc.dens, npc.denAt = nil, now + ((npc.frail or evening) and S.FRAIL_MS or S.SHELTER_MS)
+            -- Soon a strange one will do, too (seen in game, 0.0.41: half an hour in the street, sprinters all around)
+            npc.dens, npc.denAt = nil, now + ((npc.frail or evening or not tired) and S.FRAIL_MS or S.SHELTER_MS)
+            npc.denless = true
         end
         return lookAround(npc, now, act)
     end
-    npc.dens, npc.denGoal = nil, nil
+    npc.dens, npc.denGoal, npc.denless = nil, nil, nil
     if K.Road.shutIn(npc, now, act) then return true end
     local breath = body:getStats():get(CharacterStat.ENDURANCE)
     if breath < S.BREATH and N.sit(npc, now, act, string.format("catching my breath, %.2f", breath), 0) then return true end

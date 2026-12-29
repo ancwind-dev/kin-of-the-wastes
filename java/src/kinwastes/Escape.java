@@ -61,6 +61,11 @@ final class Escape {
 
         /** Added to the worth of a square as the end of the way. */
         double worth(int x, int y);
+
+        /** How long the body stands on this square before the step, a pane to be broken first, in tiles run meanwhile. */
+        default double stands(int x, int y, int dx, int dy) {
+            return 0;
+        }
     }
 
     record Way(int x, int y, double cost, Way from) {}
@@ -252,6 +257,11 @@ final class Escape {
         public double worth(int squareX, int squareY) {
             return ground.worth(squareX, squareY);
         }
+
+        @Override
+        public double stands(int fromX, int fromY, int stepX, int stepY) {
+            return ground.stands(fromX, fromY, stepX, stepY);
+        }
     }
 
     /** Is this step an opening one of them wide: a doorway, a gate, a passage? */
@@ -361,6 +371,10 @@ final class Escape {
                     if (dx == 0 && dy == 0 || done.contains(key(way.x + dx, way.y + dy))) continue;
                     double cost = way.cost + ground.mine(way.x, way.y, dx, dy);
                     if (cost > RUN_TILES || gap(zombies, way.x + dx, way.y + dy) < (cost / ratio + 0.4) * lead) continue;
+                    // Seen in game, 0.0.41: a pane takes two seconds, and one that came meanwhile bit it from behind. No
+                    // narrow way does with less
+                    double stands = ground.stands(way.x, way.y, dx, dy);
+                    if (stands > 0 && gap < (way.cost + stands) / ratio + 0.4) continue;
                     open.add(new Way(way.x + dx, way.y + dy, cost, way));
                 }
             }

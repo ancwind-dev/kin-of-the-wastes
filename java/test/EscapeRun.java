@@ -78,7 +78,14 @@ public final class EscapeRun {
         public double worth(int x, int y) {
             return 0;
         }
+
+        public double stands(int x, int y, int dx, int dy) {
+            return at(x + dx, y + dy) == 'o' ? pane : 0;
+        }
     }
+
+    /** What breaking a pane takes, in tiles run meanwhile. */
+    private static double pane;
 
     private static Escape.Way run(String... map) {
         return run(1, map);
@@ -244,6 +251,23 @@ public final class EscapeRun {
         way = run(bedroom);
         if (way == null) way = run(0.5, bedroom);
         check("out of the window behind it", way != null && way.y() > 2, way);
+        // Seen in game, 0.0.41: turned to a locked window with a sprinter five tiles behind, and was bitten there
+        String[] shut = {
+            "###########.............",
+            "#z.......No.............",
+            "###########............."};
+        pane = 3.5;
+        way = run(shut);
+        check("time enough to break the pane", way != null && way.x() >= 10, way);
+        way = run(bedroom);
+        if (way == null) way = run(0.5, bedroom);
+        check("for the one in the bedroom, too, or it stays", way == null || way.y() > 2, way);
+        shut[1] = "#......z.No.............";
+        way = run(0.5, shut);
+        check("no time to break the pane, not even by a narrow way", way == null, way);
+        pane = 0;
+        way = run(0.5, shut);
+        check("but through an open one", way != null && way.x() > 10, way);
         way = run(0.5,
             "#########",
             "#zzz.N.z#",

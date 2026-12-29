@@ -32,6 +32,7 @@ local M = {
     SLOW_TILES = 7,         -- ... or than this, when it bleeds and none of them sprints (seen in game, 0.0.36: bled to death ahead of four slow ones)
     STOP_TILES = 4,         -- somebody closer than this: leave off
     RETRY_MS = 3000,        -- after a try that failed
+    FETCHED_MS = 60000,     -- what it took out of the bag stays at hand for so long
     MAX_FAILS = 3,          -- in a row: then PAUSE_MS without another try
     PAUSE_MS = 60000,
     LONGEST_MS = 20000,     -- no bandaging takes this long
@@ -578,6 +579,7 @@ function M.think(npc, now, act, flying)
         npc.mending = nil
         if done(npc, m) then
             npc.mendFails, npc.noBandage, npc.mendAt = 0, nil, nil
+            if m.kind == "fetch" then npc.fetched = { item = m.item, till = now + M.FETCHED_MS } end
             K.log(string.format("done in %.1f s: %s. Clean bandages left: %d, health %.0f", (now - m.since) / 1000, name(m),
                 M.supply(body), body:getBodyDamage():getOverallBodyHealth()), npc)
         elseif not mine then

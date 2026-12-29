@@ -270,6 +270,16 @@ public final class KinNative {
         return Bridge.fallen(body, radius);
     }
 
+    /** The nearest zombie that beats at a door, a window or a wall, whomever it is after, or null. */
+    public static IsoZombie thumper(IsoPlayer body, double radius) {
+        return Senses.thumper(body, radius);
+    }
+
+    /** How many of those that around counts are seen to sprint, whomever they are after. */
+    public static double fastAround(IsoPlayer body, double radius) {
+        return Senses.fastAround(body, radius);
+    }
+
     /** The nearest zombie after the body that stands at a window it can be hit through, or null. */
     public static IsoZombie besieger(IsoPlayer body, double radius) {
         return Senses.besieger(body, radius);

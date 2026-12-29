@@ -921,6 +921,8 @@ KinNative = {
         if not zombie or zombie.down or barred or math.abs(zombie.x - b.x) > r then return 0 end
         return crowd or 1
     end,
+    thumper = function(b, r) return thumps and math.abs(thumps.x - b.x) <= r and thumps or nil end,
+    fastAround = function(b, r) return swarm and zombie and math.abs(zombie.x - b.x) <= r and swarm or 0 end,
     onTheWay = function(b, tiles, r) return list(lurkers or {}) end,
     solid = function(b, on) b.loose = not on end,
     crowd = function(b, x, y, r) return throng and throng(x, y) or 0 end,

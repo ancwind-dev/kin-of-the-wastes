@@ -162,8 +162,12 @@ function L.stock(body)
             s.rags = s.rags + K.Mend.yield(item)
         end
         -- With a hammer and boards somebody builds, unless it has nothing else to hit with
-        if s.home and K.Home.count(item, s) and item ~= body:getPrimaryHandItem() then
+        -- And a saucepan is for water, not for the arsenal (seen in game, 0.0.41: left behind, full, as one weapon too many)
+        local pan = K.Kitchen.isVessel(item)
+        if (pan or s.home and K.Home.count(item, s)) and item ~= body:getPrimaryHandItem() then
             table.insert(tools, item)
+            local fluid = pan and litres(item)
+            if fluid and drinkable(fluid) then s.water = s.water + fluid:getAmount() end
         elseif instanceof(item, "HandWeapon") then
             local value = L.weaponValue(item, body)
             table.insert(s.weapons, { item = item, value = value or 0 })
@@ -241,7 +245,7 @@ local function judge(body, item, s)
     if use ~= false then return use, much, reason end
     use, much, reason = K.Home.judge(item, s)
     if use ~= false then return use, much, reason end
-    if instanceof(item, "HandWeapon") then
+    if instanceof(item, "HandWeapon") and not (s.best > 0 and K.Kitchen.isVessel(item)) then
         if item:isRanged() then return nil, 0, "I cannot shoot yet" end
         local value = L.weaponValue(item, body)
         if not value then return nil, 0, "broken, or not to hit with" end
@@ -734,6 +738,8 @@ local function safe(body)
         and KinNative.hunters(body, L.BEHIND_TILES, false) == 0
         and KinNative.barred(body, K.Npc.BARRED_TILES) == 0
         and (KinNative.hunters(body, L.HUNTED_TILES, false) < 2 and not KinNative.fallen(body, L.BEHIND_TILES))
+        -- Whomever it is after, the door will not hold for ever (seen in game, 0.0.41: sat on the floor until it was in)
+        and not KinNative.thumper(body, L.BEHIND_TILES)
 end
 L.safe = safe
 

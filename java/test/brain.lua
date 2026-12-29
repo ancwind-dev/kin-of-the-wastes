@@ -4829,5 +4829,202 @@ K.Leisure.think, hours, dawn, dusk, throng = rests, nil, nil, nil, nil
 end
 homes()
 
+-- what the long run of 0.0.41 has shown
+function hunted()
+local X, whole, upto = 100000, told, 0
+local rests, away = K.Leisure.think, KinNative.retreat
+hours, dawn, dusk = 5000 + 10, 6, 20
+local function told()
+    local all = whole()
+    if #all < upto then upto = 0 end
+    local new = all:sub(upto + 1)
+    upto = #all
+    return new
+end
+local function out(more)
+    X = X + 100
+    K.npcs, live, zombie, crowd, swarm, thumps, exit = {}, {}, nil, nil, nil, nil, nil
+    player.x, player.y = X, 7000
+    npc = spawnFree(square(X, 7000, 0))
+    npc.noLoot, npc.gearAt = true, 1e15
+    tick(2)
+    told()
+end
+local function near(gap, speed)
+    zombie = newZombie(npc.body.x + gap, npc.body.y)
+    zombie.after, zombie.speed, zombie.tough = npc.body, speed or 0.02, true
+end
+-- one does not let it get away: the second time it turns round and stays with that one, until it lies there
+out()
+KinNative.retreat = function() npc.body.x = X + 0.5 return square(X + 20, 7000, 0) end
+near(1)
+zombie.speed, swarm = 1, 8
+local breaks, turnedAt = 0, nil
+for i = 1, 400 do
+    local before = npc.state
+    npc.body.x = X + 0.5
+    if zombie then zombie.x = X + 1.3 end
+    tick(1)
+    if npc.state == "breaking free" and before ~= npc.state then breaks = breaks + 1 end
+    if not turnedAt and npc.noFlight and npc.fighting and npc.fighting.turnedOn then turnedAt = i break end
+end
+local story = told()
+assert(turnedAt and breaks == 2, "held twice, then it turns round: " .. breaks .. " " .. npc.state)
+assert(story:find("it does not let me get away: that one first", 1, true), story:sub(-800))
+hows = {}
+for _ = 1, 60 do
+    npc.body.x, zombie.x = X + 0.5, X + 1.3
+    tick(1)
+    assert(npc.state ~= "fleeing" and npc.state ~= "breaking free", "stays with it: " .. npc.state)
+end
+assert((hows.weapon or 0) > 0, "and strikes")
+zombie.down = true
+tick(10)
+assert(not npc.noFlight, "it lies there: now the way is free")
+-- with more of them about it runs all the same
+out()
+near(1)
+zombie.speed, swarm, crowd = 1, 8, 3
+for _ = 1, 300 do
+    npc.body.x, zombie.x = X + 0.5, X + 1.3
+    tick(1)
+    assert(not (npc.fighting and npc.fighting.turnedOn), "not among three")
+end
+-- held on its way out of a window: the first time already
+out()
+near(1)
+swarm = 8
+for _ = 1, 200 do
+    npc.body.x, zombie.x = X + 0.5, X + 1.3
+    tick(1)
+    if npc.state == "breaking free" then npc.fighting.exit = true break end
+end
+assert(npc.state == "breaking free", "held: " .. npc.state)
+for _ = 1, 100 do
+    npc.body.x, zombie.x = X + 0.5, X + 1.3
+    tick(1)
+    if npc.state ~= "breaking free" then break end
+end
+assert(npc.fighting.turnedOn == zombie and not npc.fighting.exit, "at a window at once")
+KinNative.retreat = away
+
+-- sprinters that are after somebody else are sprinters
+out()
+near(5, 0)
+crowd, swarm = 3, 3
+tick(3)
+assert(told():find("3 of them, 3 fast, that makes 4.5", 1, true), "all of them are fast")
+-- and three far off that are after it are three, not one
+out()
+near(6, 0)
+local sprinters = KinNative.sprinters
+KinNative.sprinters = function() return 3 end
+tick(3)
+KinNative.sprinters = sprinters
+assert(told():find("3 of them, 3 fast, that makes 4.5", 1, true), "three are three")
+
+-- a saucepan is no weapon: it stays, is counted as water, and nobody carries a dozen
+local function pan(litres)
+    local v = newVessel("Saucepan", 1, litres, nil, true)
+    local w = newWeapon("Saucepan", 0.5)
+    for k, f in pairs(w) do if v[k] == nil or k == "class" then v[k] = f end end
+    v.hangs = "BigWeapon"
+    return v
+end
+out()
+local pockets = npc.body.inventory
+local mine = pan(0.6)
+npc.body.hand = nil
+for _, item in ipairs({ mine, newWeapon("BaseballBat", 1), newWeapon("Crowbar", 0.9) }) do pockets:put(item) end
+local s = K.Loot.stock(npc.body)
+local arms = #s.weapons
+assert(K.Kitchen.isVessel(mine) and s.pot == mine and math.abs(s.water - 0.6) < 0.01, "to drink from: " .. s.water)
+for _, thing in ipairs(s.weapons) do assert(thing.item ~= mine, "no weapon") end
+assert(K.Gear.placeFor(npc.body, mine), "it could hang on the back")
+local few = K.Loot.stock(npc.body)
+few.weapons, few.homeless = {}, false
+assert(K.Loot.judge(npc.body, pan(0.5), few) ~= "weapon", "nor one with water in it")
+local use, _, why = K.Loot.judge(npc.body, pan(0), s)
+assert(use ~= "weapon", "a second one is no spare weapon: " .. tostring(why))
+use = K.Loot.judge(npc.body, pan(0.5), s)
+assert(use == "water" or use == nil, "but what is in it is water: " .. tostring(use))
+-- with nothing else it is better than bare hands
+for _, thing in ipairs(s.weapons) do pockets:Remove(thing.item) end
+s = K.Loot.stock(npc.body)
+assert(s.weapon == mine, "better than nothing")
+assert(arms >= 2)
+-- into the bag with it, not onto the belt
+out()
+npc.body.back = newBag("Bag_Schoolbag")
+npc.body.hand = newWeapon("BaseballBat", 1)
+mine = pan(0.6)
+npc.body.inventory:put(npc.body.hand)
+npc.body.inventory:put(mine)
+npc.gearAt, npc.noLoot, npc.lootAt = nil, nil, nil
+tick(200)
+assert(npc.body.back:getInventory():contains(mine), "into the bag: " .. told():sub(-600))
+
+-- pills taken out of the bag stay at hand until they are taken
+out()
+npc.body.back = newBag("Bag_Schoolbag")
+local pills = newFood("Antibiotics", 0, { getReduceInfectionPower = 50 })
+npc.body.inventory:put(pills)
+npc.fetched = { item = pills, till = 1e15 }
+npc.gearAt, npc.noLoot, npc.lootAt = nil, nil, nil
+tick(60)
+assert(npc.body.inventory:contains(pills), "stays at hand")
+npc.fetched.till = 0
+tick(60)
+npc.gearAt, npc.noLoot, npc.lootAt = nil, nil, nil
+tick(200)
+assert(npc.body.back:getInventory():contains(pills), "but not longer than need be")
+out()
+npc.order = { kind = "hold", strict = true }
+npc.body.back = newBag("Bag_Schoolbag")
+npc.body.back:getInventory():put(pills)
+npc.body.parts[3].foul, npc.body.parts[3].scratch, npc.body.parts[3].wrapped = true, 1, true
+for _ = 1, 200 do if npc.fetched then break end tick(1) end
+assert(npc.fetched and npc.fetched.item == pills, "Mend says what it has fetched")
+
+-- somebody beats at the door, whomever he is after: nobody stays on the floor
+row("K1", 101000, 7000, { "hall" })
+npc.body.x, npc.body.y, npc.noLoot, npc.gearAt = 101002.5, 7002.5, true, 1e15
+tick(2)
+K.Leisure.think = function(n, at, act)
+    if not K.Loot.safe(n.body) then return false end
+    return n.need == nil and K.Needs.sit(n, at, act, "nothing to do for now", 45000) or n.need ~= nil
+end
+for _ = 1, 100 do if npc.body.state == "sitonground-sitting" then break end tick(1) end
+assert(npc.state == "resting", "sits: " .. npc.state)
+told()
+thumps = newZombie(npc.body.x + 4, npc.body.y)
+tick(60)
+assert(npc.state == "on guard" and npc.body.facing == thumps, "gets up and watches: " .. npc.state)
+assert(told():find("one beats at the house", 1, true))
+thumps.x = npc.body.x + 9
+tick(60)
+assert(npc.state == "resting", "too far to matter: " .. npc.state)
+thumps = nil
+K.Leisure.think = rests
+
+-- no house it knows: soon a strange one will do
+out()
+row("K2", 101200, 7000, { "hall" })
+npc.noLoot, npc.gearAt = true, 1e15
+npc.body.x = 101190.5
+npc.known = npc.known or nil
+K.Loot.memory(npc).been = {}
+npc.dens, npc.denless, npc.denAt = nil, nil, nil
+told()
+tick(100)
+assert(npc.denless and npc.state == "looking around", "not at once: " .. npc.state)
+for _ = 1, 600 do if npc.body:getCurrentSquare().room then break end tick(1) end
+assert(told():find("I have stood about out here long enough: into that house", 1, true), "in it goes: " .. npc.state)
+tick(20)
+assert(npc.body:getCurrentSquare().room and not npc.denless, "and forgets about it inside")
+zombie, crowd, swarm, hours, dawn, dusk = nil, nil, nil, nil, nil, nil
+end
+hunted()
+
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

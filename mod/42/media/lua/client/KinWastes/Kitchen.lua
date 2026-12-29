@@ -317,6 +317,11 @@ local function isKettle(item)
     return false
 end
 
+-- Something to hit with as well, but meant for water and soup
+function C.isVessel(item)
+    return instanceof(item, "HandWeapon") and (vessel(item) ~= nil or isKettle(item))
+end
+
 local function goesInto(way, item)
     return fresh(item) and not item:isSpice() and -item:getHungChange() >= C.CRUMB and way.recipe:getItemRecipe(item) ~= nil
         and way.recipe:needToBeCooked(item)

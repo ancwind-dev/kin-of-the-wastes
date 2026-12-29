@@ -81,6 +81,11 @@ local C = {
     HELD_MS = 600,          -- ... that has not moved for this long
     FENCE_MS = 3000,        -- one this close pulls it off a fence, too: first shove it away, but not more often than this
     BREAK_MS = 3000,        -- breaking free takes no longer
+    BREAKS = 2,             -- held so often on one flight: that one first (seen in game, 0.0.41: turned from it to the
+                            -- window five times, and was scratched or bitten each time, by one it could have killed) ...
+    TURN_ON_MS = 6000,      -- ... for so long, or until it lies there ...
+    TURN_ON_MOST = 2,       -- ... if there are no more than so many this close
+    TURN_ON_TILES = 4,
     LEASH = 30,             -- do not run farther than this from the player (Npc.lua: more, when more is loaded)
     PANE_TILES = 8,         -- one at a window this close is dealt with
     PANE_MOST = 2,          -- with more about than this the glass is not broken from inside (one more, once it has begun)
@@ -389,6 +394,14 @@ local function breakFree(npc, now, act)
     if arms == "stunned" and now - f.breaking < C.FLEE_MS then return true end
     if (f.shoved and arms ~= "swinging") or (not holder and arms ~= "swinging") or now - f.breaking > C.BREAK_MS then
         f.breaking, f.movedAt, f.nextRun = nil, now, now
+        local still = KinNative.nearestZombie(body, C.KEEP_TILES)
+        if still and not still:isOnFloor() and not KinNative.falling(still) then
+            f.breaks = (f.breaks or 0) + 1
+            if (f.breaks >= C.BREAKS or f.exit) and KinNative.standing(body, C.TURN_ON_TILES) <= C.TURN_ON_MOST then
+                f.breaks, f.turnedOn, npc.noFlight = 0, still, now + C.TURN_ON_MS
+                return "turned"
+            end
+        end
         act.setAim(npc, false, now)
         act.setState(npc, "fleeing", "on again")
         return false
@@ -432,7 +445,7 @@ local function flee(npc, now, act, why)
         end
         stopStep(npc)
         f.fleeing, f.nextRun = now, now
-        f.runX, f.movedAt, f.stood, f.goal, f.before = nil, now, nil, nil, nil
+        f.runX, f.movedAt, f.stood, f.goal, f.before, f.breaks = nil, now, nil, nil, nil, 0
         f.flights = f.flights + 1
         npc.flights = (npc.flights or 0) + 1
         K.Loot.fear(npc, now)
@@ -447,7 +460,13 @@ local function flee(npc, now, act, why)
         f.movedAt, f.nextRun = now, now
         return true
     end
-    if breakFree(npc, now, act) then return true end
+    local held = breakFree(npc, now, act)
+    if held == "turned" then
+        K.log("it does not let me get away: that one first. " .. KinNative.threats(body, C.HUNT_TILES), npc)
+        stopRunning(npc, act)
+        return false
+    end
+    if held then return true end
     if leaving(npc, now, act) then return true end
     if npc.state == "mending" then
         f.sprinting = nil
@@ -824,7 +843,12 @@ function C.think(npc, now, act)
     local standing = math.max(KinNative.standing(body, Npc.FIGHT_TILES), KinNative.hunters(body, C.HUNT_TILES, true))
     local bleeding = health < C.WORN and K.Mend.urgent(body)
     local around = (standing > 0 or KinNative.hunters(body, C.HUNT_TILES, false) > 0) and KinNative.around(body, C.AROUND_TILES) or 0
-    local count, quick = math.max(standing, around), KinNative.sprinters(body, C.HUNT_TILES)
+    -- Those after somebody else are as fast (seen in game, 0.0.41: "3 of them, 0 fast", and they were all sprinters)
+    local quick = math.max(KinNative.sprinters(body, C.HUNT_TILES), around > 0 and KinNative.fastAround(body, C.AROUND_TILES) or 0)
+    -- A sprinter after it counts from farther away: it will be here in a moment
+    if standing > 0 or around > 0 then around = math.max(around, quick) end
+    local count = math.max(standing, around)
+    if f and f.turnedOn and (f.turnedOn:isDead() or f.turnedOn:isOnFloor()) then f.turnedOn, npc.noFlight = nil, nil end
     local limit, how
     if count > 0 then limit, how = K.Tactics.limit(npc) end
     local why = npc.fight and count > 0 and danger(health, standing, bleeding, around, KinNative.force(body), quick, limit) or nil

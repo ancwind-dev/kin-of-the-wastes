@@ -54,6 +54,11 @@ final class Senses {
     /** Two or three seconds: in 0.0.14 it was thought to take twice as long, and a body died next to a free window. */
     private static final double OPEN_WINDOW = 3;
     private static final double SHUT_WINDOW = 6;
+    /** Measured in game (0.0.41): 2 seconds until the pane is out, 1.4 for the climb. An ordinary zombie is slow, a sprinter not. */
+    private static final double PANE = 3.5;
+    private static final double PANE_QUICK = 8;
+    /** One that eats is busy: it does not count from farther than this. */
+    private static final double MEAL_TILES = 3;
     /** With no better way: one that leaves the zombies this part of the usual lead. */
     private static final double NARROW = 0.5;
     /** ... and a zombie, which has to beat most things down. */
@@ -277,9 +282,41 @@ final class Senses {
         if (cell == null || body.getCurrentSquare() == null) return 0;
         int count = 0;
         for (IsoZombie z : cell.getZombieList()) {
-            if (within(z, body, radius) && isEnemy(z, body) && !isDown(z) && barrier(cell, body, z) != Fences.TALL) count++;
+            if (within(z, body, radius) && isEnemy(z, body) && !isDown(z) && !eats(z, body) && barrier(cell, body, z) != Fences.TALL) count++;
         }
         return count;
+    }
+
+    /** Those of them that are seen to sprint, whomever they are after. */
+    static int fastAround(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return 0;
+        int count = 0;
+        for (IsoZombie z : cell.getZombieList()) {
+            if (within(z, body, radius) && sprints(z) && isEnemy(z, body) && !isDown(z) && !eats(z, body)
+                && barrier(cell, body, z) != Fences.TALL) count++;
+        }
+        return count;
+    }
+
+    /** At a corpse, and not after the body. */
+    private static boolean eats(IsoZombie z, IsoPlayer body) {
+        return "eatbody".equals(z.getCurrentActionContextStateName()) && z.getTarget() != body && distSq(z, body) > MEAL_TILES * MEAL_TILES;
+    }
+
+    /** The nearest one that beats at a door, a window or a wall, whomever it is after, or null. */
+    static IsoZombie thumper(IsoPlayer body, double radius) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        if (cell == null || body.getCurrentSquare() == null) return null;
+        IsoZombie best = null;
+        double least = radius * radius;
+        for (IsoZombie z : cell.getZombieList()) {
+            double d = distSq(z, body);
+            if (d > least || !"thump".equals(z.getCurrentActionContextStateName()) || !isEnemy(z, body)) continue;
+            best = z;
+            least = d;
+        }
+        return best;
     }
 
     /**
@@ -526,7 +563,7 @@ final class Senses {
     }
 
     /** The squares around the body as Escape sees them. */
-    private record Ground(IsoCell cell, Npc n, IsoPlayer body, double leash, double goalX, double goalY, int z) implements Escape.Ground {
+    private record Ground(IsoCell cell, Npc n, IsoPlayer body, double leash, double goalX, double goalY, int z, boolean quick) implements Escape.Ground {
         IsoGridSquare at(int x, int y) {
             return cell.getGridSquare(x, y, z);
         }
@@ -547,6 +584,15 @@ final class Senses {
                 return 1 + (w.IsOpen() || w.isSmashed() ? OPEN_WINDOW : SHUT_WINDOW);
             }
             return fence == 0 ? Escape.NO : 1 + (fence == Fences.LOW ? LOW_FENCE : TALL_FENCE);
+        }
+
+        @Override
+        public double stands(int x, int y, int dx, int dy) {
+            if (dx != 0 && dy != 0) return 0;
+            IsoGridSquare s = at(x, y);
+            IsoGridSquare next = at(x + dx, y + dy);
+            IsoWindow w = s == null || next == null || step(cell, s, dx, dy) != null ? null : s.getWindowTo(next);
+            return w == null || w.IsOpen() || w.isSmashed() ? 0 : quick ? PANE_QUICK : PANE;
         }
 
         @Override
@@ -609,7 +655,7 @@ final class Senses {
         enemies.addAll(fast);
         if (enemies.isEmpty()) return null;
         long began = System.nanoTime();
-        Ground ground = new Ground(cell, n, body, leash, goalX, goalY, start.getZ());
+        Ground ground = new Ground(cell, n, body, leash, goalX, goalY, start.getZ(), !fast.isEmpty());
         double pace = pace(body);
         Map<Long, Double> theirs = Escape.zombies(ground, slow, fast, Escape.haste(pace, sprints(body)), start.getX(), start.getY());
         Escape.Way best = Escape.find(ground, theirs, start.getX(), start.getY(), 1, pace);
@@ -728,7 +774,7 @@ final class Senses {
         }
         if (slow.isEmpty() && fast.isEmpty()) return null;
         long began = System.nanoTime();
-        Ground ground = new Ground(cell, n, body, leash, -1, -1, start.getZ());
+        Ground ground = new Ground(cell, n, body, leash, -1, -1, start.getZ(), !fast.isEmpty());
         double pace = pace(body);
         Escape.Doors seen = new Escape.Doors();
         n.door = Escape.doorway(ground, slow, fast, Escape.haste(pace, sprints(body)), start.getX(), start.getY(), pace, seen);
@@ -776,7 +822,7 @@ final class Senses {
         for (IsoZombie z : cell.getZombieList()) {
             if (distSq(z, body) <= sight * sight && isEnemy(z, body) && !isDown(z)) place(enemies, z);
         }
-        Ground ground = new Ground(cell, n, body, leash, -1, -1, start.getZ());
+        Ground ground = new Ground(cell, n, body, leash, -1, -1, start.getZ(), false);
         Escape.Way way = Escape.aside(ground, Escape.zombies(ground, enemies), enemies, start.getX(), start.getY(), tiles);
         return way == null || way.from() == null ? null : ground.at(way.x(), way.y());
     }

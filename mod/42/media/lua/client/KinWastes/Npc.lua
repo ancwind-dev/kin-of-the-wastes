@@ -363,7 +363,8 @@ local function calm(npc, now)
         halt(npc)
         -- Knocked down where it cannot be got at: it will be up again (seen in game, 0.0.24: went through a composter meanwhile)
         local fallen = KinNative.fallen(body, K.Loot.BEHIND_TILES)
-        local hunter = KinNative.hunter(body, Npc.GUARD_TILES)
+        local thumper = KinNative.thumper(body, K.Loot.BEHIND_TILES)
+        local hunter = KinNative.hunter(body, Npc.GUARD_TILES) or thumper
         if fallen and not hunter then
             setState(npc, "on guard", "one lies there and will get up. " .. KinNative.threats(body, Npc.GUARD_TILES))
             body:faceThisObject(fallen)
@@ -379,7 +380,7 @@ local function calm(npc, now)
                 walk(npc, square)
                 return
             end
-            setState(npc, "on guard", "somebody wants to get at me. " .. KinNative.threats(body, Npc.GUARD_TILES))
+            setState(npc, "on guard", (hunter == thumper and "one beats at the house. " or "somebody wants to get at me. ") .. KinNative.threats(body, Npc.GUARD_TILES))
             body:faceThisObject(hunter)
             return
         end
