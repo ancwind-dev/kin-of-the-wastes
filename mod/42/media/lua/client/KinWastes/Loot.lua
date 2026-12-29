@@ -78,6 +78,9 @@ local HINTS = { medicine = "bandage", fridge = "food", freezer = "food", counter
 -- ... and where clothes are, when it is cold
 local CLOTHES = { dresser = true, wardrobe = true, locker = true, clothingrack = true, clothingdryer = true, clothingdryerbasic = true }
 
+-- ... and what one builds with
+local SITE = { crate = true, metal_shelves = true, toolcabinet = true }
+
 ----- what a thing is worth -----
 
 local function each(list, f)
@@ -145,6 +148,8 @@ L.litres, L.drinkable, L.edible = litres, drinkable, edible
 function L.stock(body)
     local s = K.Kitchen.nothing()
     s.bandage, s.food, s.water, s.weapons, s.best, s.bag = 0, 0, 0, {}, 0, K.Gear.bag(body)
+    s.home, s.nails, s.boards = K.Home.stored(body), 0, 0       -- for those who have one
+    local tools = {}
     s.medicine, s.ails = {}, K.Mend.lacks(body)
     s.rags = 0      -- what the clothes in the pockets would give
     local stowed = false
@@ -156,7 +161,10 @@ function L.stock(body)
         if not stowed and K.Mend.tearable(item) and not body:isEquippedClothing(item) and (s.bag or not K.Gear.SLINGS[item:getFullType()]) then
             s.rags = s.rags + K.Mend.yield(item)
         end
-        if instanceof(item, "HandWeapon") then
+        -- With a hammer and boards somebody builds, unless it has nothing else to hit with
+        if s.home and K.Home.count(item, s) and item ~= body:getPrimaryHandItem() then
+            table.insert(tools, item)
+        elseif instanceof(item, "HandWeapon") then
             local value = L.weaponValue(item, body)
             table.insert(s.weapons, { item = item, value = value or 0 })
             if item ~= body:getPrimaryHandItem() and not body:isAttachedItem(item) and not K.Gear.placeFor(body, item) then s.homeless = true end
@@ -174,6 +182,13 @@ function L.stock(body)
     stowed = true
     if s.bag then each(s.bag:getInventory():getItems(), count) end
     stowed = false
+    if s.best == 0 then
+        for _, item in ipairs(tools) do
+            local value = L.weaponValue(item, body) or 0
+            table.insert(s.weapons, { item = item, value = value })
+            if value > s.best then s.best, s.weapon = value, item end
+        end
+    end
     s.bandage = K.Mend.supply(body)
     if not s.shoes and not K.Mend.soleless(body) then
         s.shoes = true
@@ -195,8 +210,15 @@ local function add(body, s, item, to)
     s.laden = body:getInventoryWeight() + all > L.LOAD * body:getMaxWeight()
 end
 
+-- Up to where it takes that along. Who has a home brings something for the stores as well (KinWastes/Home)
+function L.limit(s, kind)
+    if s.laden then return L.WANT[kind] end
+    if not s.home then return L.STOCK[kind] end
+    return math.max(L.WANT[kind], L.STOCK[kind] + K.Home.KEEP[kind] - K.Home.has(s, kind))
+end
+
 local function enough(s, kind)
-    return s[kind] >= (s.laden and L.WANT or L.STOCK)[kind]
+    return s[kind] >= L.limit(s, kind)
 end
 
 -- "kind", how much it is wanted, and why; or nil and why not
@@ -216,6 +238,8 @@ local function judge(body, item, s)
         return "medicine", pressing and 110 or 75, string.format("%s, I have %d%s", remedy, have, pressing and " and need it" or "")
     end
     local use, much, reason = K.Kitchen.judge(body, item, s)
+    if use ~= false then return use, much, reason end
+    use, much, reason = K.Home.judge(item, s)
     if use ~= false then return use, much, reason end
     if instanceof(item, "HandWeapon") then
         if item:isRanged() then return nil, 0, "I cannot shoot yet" end
@@ -290,13 +314,14 @@ local function goals(s)
     if #need > 0 then return need, "still lacking " .. table.concat(need, ", ") end
     if s.laden then return need, "nothing" end
     for _, kind in ipairs({ "bandage", "food", "water" }) do
-        if s[kind] < L.STOCK[kind] then table.insert(need, kind) end
+        if s[kind] < L.limit(s, kind) then table.insert(need, kind) end
     end
+    for _, kind in ipairs(K.Home.needs(s)) do table.insert(need, kind) end
     return need, #need > 0 and "for a stock of " .. table.concat(need, ", ") or "nothing"
 end
 
 -- What it does not need at once goes into the bag; the rest has to be at hand (Mend looks only into the pockets)
-local STOWED = { food = true, water = true, vessel = true, tinder = true, tool = true, medicine = true }
+local STOWED = { food = true, water = true, vessel = true, tinder = true, tool = true, medicine = true, nails = true, boards = true }
 local function destination(body, item, kind, s)
     local inventory, weight = body:getInventory(), item:getActualWeight()
     local function fits(place)
@@ -307,6 +332,8 @@ local function destination(body, item, kind, s)
     if body:getInventoryWeight() + (s.extra[inventory] or 0) + weight > body:getMaxWeight() then return nil end
     return fits(inventory) and inventory or nil
 end
+
+L.add, L.destination = add, destination
 
 ----- the hands -----
 
@@ -517,12 +544,14 @@ local function nextContainer(npc, need)
     local best, count = nil, 0
     inSight(body, function(at) containersOn(at, function(container, square)
         local mark = markOf(container, square)
-        if known.searched[mark] or container:isLockedToCharacter(body) or not leashed(square) then return end
+        if known.searched[mark] or container:isLockedToCharacter(body) or not leashed(square) or K.Home.private(npc, mark) then return end
         count = count + 1
         local corpse = instanceof(container:getParent(), "IsoDeadBody")
         local hint = corpse and "shoes" or HINTS[container:getType()]
         if container:getType() == "medicine" and wanted.medicine then hint = "medicine" end
         if wanted.clothes and (corpse or CLOTHES[container:getType()]) then hint = "clothes" end
+        local part = wanted.boards and "boards" or wanted.nails and "nails" or wanted.hammer and "hammer"
+        if part and SITE[container:getType()] then hint = part end
         local seen = npc.spotted and npc.spotted[mark]
         local cost = tiles(body, square) - (seen and L.SPOTTED or 0) - (hint and wanted[hint] and L.HINT or 0)
         if best and cost >= best.cost or claimed(npc, container) then return end
@@ -746,7 +775,7 @@ end
 
 -- Give up what is being done: an order came, or a zombie
 function L.drop(npc)
-    npc.loot, npc.gear = nil, nil
+    npc.loot, npc.gear, npc.housework = nil, nil, nil
 end
 
 local function where(square)
@@ -821,7 +850,7 @@ local function read(npc, now, standing)
         inReach(body, function(container, square)
             if gaze or container:isLockedToCharacter(body) then return end
             local mark = markOf(container, square)
-            if known.searched[mark] or npc.spotted[mark] then return end
+            if known.searched[mark] or npc.spotted[mark] or K.Home.private(npc, mark) then return end
             -- Only now the game decides what is inside (ISInventoryPage:checkExplored)
             if not container:isExplored() then
                 ItemPicker.fillContainer(container, body)
@@ -1137,6 +1166,7 @@ function L.think(npc, now, act)
     if npc.loot then L.drop(npc) end
     -- A walk of another kind is still going on (out of the way of those behind a fence)
     if npc.aside then return false end
+    if npc.housework and K.Home.work(npc, now, act) then return true end
     if K.Gear.think(npc, now, act) then return true end
     if npc.lootAt and now < npc.lootAt then return false end
     local s = L.stock(body)
@@ -1154,6 +1184,8 @@ function L.think(npc, now, act)
     end
     local need, want = goals(s)
     K.Plan.think(npc, s, need)
+    if K.Home.start(npc, now, act) then return true end
+    if K.Plan.stays(npc, s) then need = {} end
     if #need == 0 then
         npc.lootAt = now + L.REST_MS
         K.Plan.back(npc, s, need)
@@ -1209,6 +1241,7 @@ function L.think(npc, now, act)
     end
     if K.Road.notYet(npc, now) then return false end
     if K.Road.homeTime(npc) and K.Road.homeward(npc, now, act) then return true end
+    if K.Home.turnBack(npc, now, act, s) then return true end
     local go = K.Plan.choose(npc, s, need)
     if go then
         K.Plan.setOut(npc, s, go.kind, go.tiles)

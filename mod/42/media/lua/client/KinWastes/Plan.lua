@@ -49,8 +49,10 @@ local SIGNS = {
     weapon = { "toolstore", "gunstore", "armysurplus", "sportstore", "gardenstore", "knifestore", "mechanic" },
     bag = { "sportstore", "outdoorsupply", "armysurplus", "departmentstore" },
     shoes = { "shoestore", "sportstore", "departmentstore", "armysurplus" },
+    boards = { "toolstore", "gardenstore", "shed", "garagestorage", "storageunit", "barn", "farmstorage", "construction", "warehouse", "loggingfactory" },
 }
 SIGNS.water, SIGNS.bandage = SIGNS.food, SIGNS.medicine
+SIGNS.hammer, SIGNS.nails = SIGNS.boards, SIGNS.boards
 local SHOPS = {}
 for kind, names in pairs(SIGNS) do
     SHOPS[kind] = {}
@@ -114,10 +116,15 @@ local function daily()
         math.max(0.01, (g.ThirstIncrease * awake + g.ThirstSleepingIncrease * asleep) * less * K.Needs.THIRST_LITRES)
 end
 
+-- What it carries of that and what it has at home, if it has one
+local function owns(s, kind)
+    return s[kind] + (s.home and s.home[kind] or 0)
+end
+
 -- For how many days
 function Q.days(s)
     local food, water = daily()
-    return s.food / food, s.water / water
+    return owns(s, "food") / food, owns(s, "water") / water
 end
 
 -- The lower, the sooner
@@ -126,12 +133,12 @@ local function urgency(npc, s, kind)
     local stats = npc.body:getStats()
     if kind == "water" then return water - stats:get(CharacterStat.THIRST) end
     if kind == "food" then return food - stats:get(CharacterStat.HUNGER) end
-    if kind == "bandage" then return 0.2 + s.bandage / L.WANT.bandage end
-    return ({ medicine = 0.3, weapon = 0.5, clothes = 0.6, shoes = 0.7, bag = 1.5 })[kind] or 2
+    if kind == "bandage" then return 0.2 + owns(s, "bandage") / L.WANT.bandage end
+    return ({ medicine = 0.3, weapon = 0.5, clothes = 0.6, shoes = 0.7, bag = 1.5, hammer = 2.5, nails = 2.6, boards = 2.8 })[kind] or 2
 end
 
 local function amount(s, kind)
-    if kind == "food" or kind == "water" or kind == "bandage" then return s[kind] end
+    if kind == "food" or kind == "water" or kind == "bandage" or kind == "boards" or kind == "nails" then return owns(s, kind) end
     return nil
 end
 
@@ -139,7 +146,10 @@ local function state(s, kind)
     local food, water = Q.days(s)
     if kind == "food" then return string.format("food for %.1f days", food) end
     if kind == "water" then return string.format("water for %.1f days", water) end
-    if kind == "bandage" then return s.bandage .. " bandages" end
+    if kind == "bandage" then return owns(s, kind) .. " bandages" end
+    if kind == "hammer" or kind == "nails" or kind == "boards" then
+        return string.format("%d boards, %d nails and %s hammer", owns(s, "boards"), owns(s, "nails"), (s.hammer or s.home and s.home.hammer > 0) and "a" or "no")
+    end
     return string.format("food for %.1f days, water for %.1f", food, water)
 end
 
@@ -158,7 +168,14 @@ local function aim(npc, s, need, plan)
         local much = urgency(npc, s, kind)
         if not plan.given[kind] and (not best or much < least) then best, least = kind, much end
     end
-    return best or "anything", least
+    -- For the stores alone nobody goes on when it has given up the rest
+    return best or s.home and #L.lacking(s) == 0 and "home" or "anything", least
+end
+
+-- It has what it needs, has given up looking for more today, and stays at home
+function Q.stays(npc, s)
+    local plan = planOf(npc)
+    return s.home ~= nil and plan ~= nil and not plan.closed and plan.purpose == "home" and #L.lacking(s) == 0
 end
 
 local function word(purpose)
@@ -195,7 +212,8 @@ local function ways(npc, s, need)
     local way, gap = L.nextHouse(npc, nil, Q.signs(npc))
     if way then table.insert(out, { kind = way.sign and "sign" or "house", cost = gap, tiles = L.tiles(body, way.square), way = way }) end
     -- For a mere stock it does not go back anywhere
-    local lacking, best, cost = L.lacking(s), nil, nil
+    -- (but for its stores it does)
+    local lacking, best, cost = s.home and need or L.lacking(s), nil, nil
     if purpose and contains(lacking, purpose) then best, cost = K.Memory.best(npc, s, { purpose }) end
     if not best and #lacking > 0 then
         best, cost = K.Memory.best(npc, s, need)

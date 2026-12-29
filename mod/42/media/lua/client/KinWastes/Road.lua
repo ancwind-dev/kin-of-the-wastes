@@ -187,6 +187,8 @@ local function edges(house, here, body, f)
     end
 end
 
+R.edges = edges
+
 -- The nearest thing that stands open: doors first, they let somebody in
 local function nextOpen(npc, house, curtains)
     local body, here = npc.body, npc.body:getCurrentSquare()

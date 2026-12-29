@@ -91,6 +91,8 @@ local BUTTONS = {
     { key = "Breathless", npc = true, click = function(w) K.Needs.set(w.chosen, { ENDURANCE = 0.3 }) end },
     { key = "MoveOn", npc = true, click = function(w) K.Road.moveOn(w.chosen) end },
     { key = "Life", npc = true, click = function(w) K.Road.change(w.chosen) end },
+    { key = "Home", npc = true, click = function(w) K.Home.settle(w.chosen) end },
+    { key = "Boards", npc = true, click = function(w) K.Home.give(w.chosen) end },
     { key = "Plan", npc = true, click = function(w) K.Plan.tell(w.chosen) end },
     { key = "NewPlan", npc = true, click = function(w) K.Plan.anew(w.chosen) end },
     { key = "Memory", npc = true, click = function(w) K.Memory.tell(w.chosen) end },
@@ -142,7 +144,7 @@ function Window:arrange()
     end
     self.hintY = y + self.line + 8 + 4
     self.top = self.hintY + self.line + 4
-    self.middle = self.line * 16
+    self.middle = self.line * 17
     self.people:setY(self.top)
     self.people:setHeight(self.middle)
     local logY = self.top + self.middle + PAD
@@ -221,6 +223,7 @@ local function details(npc)
     table.insert(out, text("LinePast", npc.past and text("Trade_" .. npc.past.trade) or "-", npc.past and text("Year_" .. npc.past.year) or "-",
         K.Past.best(b, 8, PerkFactory.getPerkName)))
     table.insert(out, text("LineRoad", K.Road.describe(npc)))
+    table.insert(out, text("LineHome", K.Home.describe(npc)))
     table.insert(out, text("LinePlan", K.Plan.describe(npc)))
     table.insert(out, text("LineMemory", K.Memory.describe(npc)))
     table.insert(out, text("LineNeeds", K.Needs.describe(npc)))

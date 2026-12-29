@@ -381,7 +381,7 @@ local function choose(npc, now)
         end
     end
     for _, item in ipairs(loose) do
-        if instanceof(item, "HandWeapon") and K.Loot.weaponValue(item) then
+        if instanceof(item, "HandWeapon") and K.Loot.weaponValue(item) and not (s.home and K.Home.part(item) == "boards") then
             local def, spot, index = G.placeFor(body, item)
             if body:isAttachedItem(item) and spot ~= item:getAttachedToModel() then G.takeOff(body, item) end
             if def and not body:isAttachedItem(item) then
@@ -394,7 +394,9 @@ local function choose(npc, now)
     if s.bag then
         local inside = s.bag:getInventory()
         local thing = find(function(item)
-            return not instanceof(item, "HandWeapon") and not instanceof(item, "InventoryContainer") and not body:isAttachedItem(item)
+            -- Boards, too; nails stay in the pocket, one by one that would take for ever
+            local part = s.home and K.Home.part(item)
+            return (not instanceof(item, "HandWeapon") or part == "boards") and part ~= "nails" and not instanceof(item, "InventoryContainer") and not body:isAttachedItem(item)
                 and not (item:isCanBandage() and item:getBandagePower() > 0) and inside:hasRoomFor(body, item)
         end)
         if thing then

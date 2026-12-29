@@ -106,6 +106,7 @@ local function describe(p)
         for name in pairs(p.medicine) do table.insert(out, name) end
     end
     if p.clothes then table.insert(out, "warm clothes") end
+    for part, count in pairs(p.build or {}) do table.insert(out, count .. " " .. part) end
     return table.concat(out, ", ")
 end
 
@@ -141,9 +142,15 @@ end
 -- What is in there for somebody who has nothing
 local function contents(npc, container, p)
     local f, medicine, bandages, clothes, any = K.Kitchen.nothing(), {}, 0, 0, false
-    f.food, f.water = 0, 0
+    local builds = L.stock(npc.body).home ~= nil       -- somebody with a house of its own
+    f.food, f.water, p.build = 0, 0, nil
     each(container:getItems(), function(item)
         if K.Kitchen.isPot(item) then return end
+        local part, count = K.Home.part(item)
+        if builds and part then
+            p.build = p.build or {}
+            p.build[part] = (p.build[part] or 0) + count
+        end
         K.Kitchen.count(npc.body, item, f)
         local remedy = K.Mend.remedy(item)
         if remedy then medicine[remedy], any = (medicine[remedy] or 0) + 1, true end
@@ -161,7 +168,7 @@ local function contents(npc, container, p)
     -- Cans it cannot open are of use when it has found something to do that with
     p.food, p.cans, p.water = f.food >= M.FOOD and f.food or nil, f.shut >= M.FOOD and f.shut or nil, f.water >= M.WATER and f.water or nil
     p.bandage, p.clothes, p.medicine = bandages > 0 and bandages or nil, clothes > 0 and not K.Dress.cold(npc.body) and clothes or nil, any and medicine or nil
-    return p.food or p.cans or p.water or p.bandage or p.clothes or p.medicine
+    return p.food or p.cans or p.water or p.bandage or p.clothes or p.medicine or p.build
 end
 
 local function judged(npc, p, right, line)
@@ -183,7 +190,7 @@ function M.left(npc, place, refused)
     if npc.seeking and npc.seeking.place.mark == place.mark then
         local was = npc.seeking.place
         local right = place.taken > 0 or (was.food or was.cans) and (p.food or p.cans) or was.water and p.water or was.bandage and p.bandage
-            or was.medicine and p.medicine or was.clothes and p.clothes
+            or was.medicine and p.medicine or was.clothes and p.clothes or was.build and p.build
         judged(npc, was, right, right and "as I remembered" or WRONG)
     end
     if not something then
@@ -316,6 +323,9 @@ local function use(npc, p, s, wanted)
     end
     if p.bandage and wanted.bandage then return math.min(1, p.bandage / L.WANT.bandage), s.bandage == 0, "bandages" end
     if p.clothes and wanted.clothes and s.cold then return 1, false, "warm clothes" end
+    for part in pairs(p.build or {}) do
+        if wanted[part] then return 1, false, part end
+    end
     return nil
 end
 

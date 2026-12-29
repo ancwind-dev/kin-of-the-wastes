@@ -91,3 +91,9 @@ WearClothingAnimations
 ZombRandFloat
 ZomboidGlobals
 getSandboxOptions
+
+# boarding up windows (KinWastes/Home): ISBuildAction, zombie.iso.objects.IsoBarricade
+IsoBarricade
+Metabolics
+addSound
+getTimestamp

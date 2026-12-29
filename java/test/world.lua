@@ -120,7 +120,7 @@ function getClimateManager() return { getIsThunderStorming = function() return t
     getDawn = function() return dawn or 0 end, getDusk = function() return dusk or 24 end } end,
     getPrecipitationIntensity = function() return rain or 0 end, getPrecipitationIsSnow = function() return snow == true end } end
 ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet", CAN_OPENER = "opener", SHARP_KNIFE = "knife", COOKABLE = "cookable",
-    START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass", DRIED_FOOD = "dried", VERMIN = "vermin", SEWING_NEEDLE = "sews", THREAD = "thread" }
+    START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass", DRIED_FOOD = "dried", VERMIN = "vermin", HAMMER = "hammer", SEWING_NEEDLE = "sews", THREAD = "thread" }
 WeaponCategory = { AXE = "Axe", SPEAR = "Spear", SMALL_BLADE = "SmallBlade", LONG_BLADE = "LongBlade", BLUNT = "Blunt", SMALL_BLUNT = "SmallBlunt" }
 function ofCategory(s, category) return assert(category, "no such category") == (s.skill or "Blunt") end
 BodyPartType = { ToString = function(t) return t end, Head = "Head", Torso_Upper = "Torso_Upper", Torso_Lower = "Torso_Lower" }
@@ -360,6 +360,7 @@ function instanceItem(name)
     if OPENED[kind] then return newFood(kind, OPENED[kind], { getOffAgeMax = 4 }) end
     if kind == "Egg" then return newFood(kind, 0.1, { isbDangerousUncooked = true }) end
     if kind == "Pop" then return newPop() end
+    if MATERIAL[kind] then return MATERIAL[kind]() end
     if kind == "Pot" then return newVessel(kind, 1.5, 0, nil, true, 0.8) end
     if kind == "Mug" then return newVessel(kind, 0.3, 0, nil, true, 0) end
     for _, soup in ipairs(SOUPS) do if soup:getFullResultItem() == name then return soup.make() end end
@@ -500,6 +501,7 @@ function weather()
 end
 function getScriptManager() return { getAllCraftRecipes = function() return list(KITCHEN) end, getCraftRecipe = function(_, name)
     if name == "PurifyWater" then return PURIFY end
+    if name == "OpenBox100" then return { more = { count = 10, things = { { "NailsBox", "Nails" } } } } end
     local time = assert(RECIPES[name], name)
     return { getTime = function() return time end }
 end } end
@@ -590,6 +592,7 @@ function newInventory()
         AddItem = function(_, n)
             local kind = type(n) == "string" and n:gsub("^Base%.", "") or nil
             if kind == "BaseballBat" then return bat end
+            if MATERIAL[kind] then table.insert(t, MATERIAL[kind]()) return t[#t] end
             if kind == "Bag_SheetSlingBag" then table.insert(t, newBag(kind)) return t[#t] end
             if type(n) ~= "string" then table.insert(t, n) return n end
             local d = assert(KINDS[kind], n)
@@ -711,12 +714,31 @@ local function toggle(_, c, item)
 end
 ISOpenCloseDoor, ISOpenCloseCurtain = { new = toggle }, { new = toggle }
 climbs = 0
+-- Boards over a window. In the game the side is the one the builder stands on
+function newBarricade(count, metal)
+    return { count = count, getNumPlanks = function(s) return s.count end, canAddPlank = function(s) return not metal and s.count < 4 end,
+        addPlank = function(s, who, plank) assert(plank.kind == "Plank" and s:canAddPlank(), "nails up what?") if not brittle then s.count = s.count + 1 end nailed = (nailed or 0) + 1 end }
+end
+IsoBarricade = { AddBarricadeToObject = function(w, b)
+    assert(b:getCurrentSquare() == w.near, "nails it from afar")
+    w.boards, w.barricaded = w.boards or newBarricade(0), not brittle
+    return w.boards
+end }
+Metabolics = { HeavyWork = "heavy" }
+function getTimestamp() return math.floor(now / 1000) end
+noises = 0
+function addSound(b, x, y, z, r, volume) assert(r == 20 and volume == 20, "how loud") noises = noises + 1 end
+MATERIAL = { Hammer = function() local h = newWeapon("Hammer", 0.7, { getActualWeight = 1.5 }) h.tags = { hammer = true } h.damageCheck = function(s, _, _, both) s.used = (s.used or 0) + 1 end return h end,
+    Plank = function() return newWeapon("Plank", 0.5, { getActualWeight = 3 }) end, Nails = function() return newThing("Nails", "InventoryItem", { getActualWeight = 0.05 }) end,
+    NailsBox = function() return newThing("NailsBox", "InventoryItem", { getActualWeight = 2 }) end }
 function newWindow(near)
     local w = { near = near, getSquare = function(s) return s.near end, isNorth = function() return false end,
         IsOpen = function(s) return s.open == true end, isSmashed = function(s) return s.smashed == true end,
         isGlassRemoved = function(s) return s.cleared == true end, isInvincible = function() return false end,
         isBarricaded = function(s) return s.barricaded == true end, isLocked = function(s) return s.locked == true end,
         isPermaLocked = function(s) return s.pane == true end, canOpen = function(s) return not s.pane and not s.smashed end, getObjectIndex = function() return 1 end,
+        isBarricadeAllowed = function() return true end, getBarricadeForCharacter = function(s, b) return b:getCurrentSquare() == s.near and s.boards or s.boardsOut end,
+        getBarricadeOnSameSquare = function(s) return s.boards end, getBarricadeOnOppositeSquare = function(s) return s.boardsOut end,
         HasCurtains = function(s) return s.curtain end, canClimbThrough = function() return true end, ToggleWindow = function(s) s.open = true end }
     near.window = w
     return w
@@ -726,7 +748,7 @@ player = { x = 10, y = 10, isDead = function() return false end, getZ = function
 function getSpecificPlayer() return player end
 function getPlayer() return player end
 function addZombiesInOutfit() return list({ { doSprinter = function() sprintersMade = (sprintersMade or 0) + 1 end } }) end
-bat = { class = "HandWeapon", isRanged = function() return false end, isUseSelf = function() return false end, getCondition = function() return 10 end,
+bat = { class = "HandWeapon", hasTag = function() return false end, getFullType = function() return "Base.BaseballBat" end, isRanged = function() return false end, isUseSelf = function() return false end, getCondition = function() return 10 end,
     getConditionMax = function() return 10 end, getMinDamage = function() return 1.17 end, getMaxDamage = function() return 1.17 end,
     getCriticalChance = function() return 0 end, getBaseSpeed = function() return 1 end, isEmittingLight = function() return false end, getType = function() return "BaseballBat" end, getAttachedToModel = function() return nil end, isBroken = function() return false end, getMinRange = function() return 0.61 end, getMaxRange = function() return 1.4 end, isTwoHandWeapon = function() return true end, isOfWeaponCategory = ofCategory }
 worn = 0
@@ -789,7 +811,8 @@ function newBody(x, y, z)
         end, getPathLength = function()
             local goal = current[s] and current[s].location
             return goal and math.sqrt((goal:getX() + 0.5 - s.x) ^ 2 + (goal:getY() + 0.5 - s.y) ^ 2) + (detour or 0) or 0
-        end } end, getEmitter = function() return { isPlaying = function() return false end, stopSound = function() end } end,
+        end } end, setMetabolicTarget = function(s, m) assert(m) s.works = m end, getHammerSoundMod = function() return 1 end,
+        getEmitter = function() return { playSound = function(_, name) heard = name return 1 end, isPlaying = function() return false end, stopSound = function() end } end,
         parts = { newPart("Head"), newPart("Hand_L"), newPart("Foot_R") },
         setPrimaryHandItem = function(s, i) s.hand = i end, setSecondaryHandItem = function() end,
         getPrimaryHandItem = function(s) return s.hand end, getSecondaryHandItem = function(s) return s.hand end,
@@ -1061,6 +1084,7 @@ function tick(n)
                     if item and a.anim then times[a.anim .. " " .. tostring(item.kind)] = a.maxTime end
                 end
                 a.ticks = (a.ticks or 1) - 1
+                if a.update then a:update() end
                 if a.ticks == 5 and a.animEvent then a:animEvent("attachConnect") a:animEvent("detachConnect") end
                 if a.ticks <= 0 then current[b] = nil a:perform() end
             elseif not a:isValid() then current[b] = nil

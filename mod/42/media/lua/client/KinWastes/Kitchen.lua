@@ -395,20 +395,20 @@ function C.judge(body, item, s)
             if s.food + s.shut >= 0.5 then return nil, 0, "a dented can, who knows what is in it" end
             return "food", 5, "a dented can, better than nothing"
         elseif first.water then
-            if s.water >= (s.laden and L.WANT or L.STOCK).water then return nil, 0, "water enough" end
+            if s.water >= L.limit(s, "water") then return nil, 0, "water enough" end
             return "water", 38 + first.water, string.format("%.1f l to drink, shut", first.water)
         elseif way then
-            if s.food >= (s.laden and L.WANT or L.STOCK).food then return nil, 0, "food enough" end
+            if s.food >= L.limit(s, "food") then return nil, 0, "food enough" end
             return "food", 19 + math.min(14, way.food / math.max(0.05, item:getActualWeight())),
                 string.format("shut, but I can open it, food for %.0f%%, I have %.0f%%", way.food * 100, s.food * 100)
         end
-        if s.food + s.shut >= (s.laden and L.WANT or L.STOCK).food then return nil, 0, "cans enough, and nothing to open them with" end
+        if s.food + s.shut >= L.limit(s, "food") then return nil, 0, "cans enough, and nothing to open them with" end
         return "food", 10, "shut, I shall find something to open it with"
     end
     local use = cookable(item)
     if use and (use == "pot" or s.starter) then
         -- Without a pot one bag of beans is enough
-        if s.food + s.shut + s.raw >= ((s.laden or (use == "pot" and not s.kettle)) and L.WANT or L.STOCK).food then
+        if s.food + s.shut + s.raw >= (use == "pot" and not s.kettle and L.WANT.food or L.limit(s, "food")) then
             return nil, 0, "food enough, and this has to be cooked"
         end
         return "food", 9 + math.min(5, -item:getHungChange() / math.max(0.05, item:getActualWeight())),
@@ -420,7 +420,7 @@ function C.judge(body, item, s)
     if fluid and fluid:getCapacity() >= C.WORTH and (fluid:isEmpty() or dirty(fluid)) and not s.laden then
         if not s.pot and item:hasTag(ItemTag.COOKABLE) then return "vessel", 25, "to boil water in" end
         if s.raw > 0 and not s.kettle and isKettle(item) then return "vessel", 26, "to cook soup in" end
-        if s.hold < L.STOCK.water then return "vessel", 22, string.format("to keep water in, I have room for %.1f l", s.hold) end
+        if s.hold < L.limit(s, "water") then return "vessel", 22, string.format("to keep water in, I have room for %.1f l", s.hold) end
         return nil, 0, "room enough for water"
     end
     if s.starter and s.tinder < C.TINDER and not s.laden and isTinder(item) then return "tinder", 8, "to light a fire with" end
@@ -658,6 +658,7 @@ local function craft(body, recipe, item)
     if not logic:canPerformCurrentRecipe() then return nil end
     return ISHandcraftAction.FromLogic(logic)
 end
+C.craft = craft
 
 -- Opening and tablets: the thing, the tool, a table if need be, and the recipe
 local function make(npc, now, act)
