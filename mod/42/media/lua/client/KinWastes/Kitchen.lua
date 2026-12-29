@@ -665,11 +665,14 @@ local function make(npc, now, act)
     local fluid = job.item:getFluidContainer()
     if job.step == "craft" then
         local done
-        if job.kind == "purify" then done = not fluid:isTainted()
+        local dirty = job.kind == "purify" and fluid:getSpecificFluidAmount(Fluid.TaintedWater) or 0
+        -- One tablet is for a litre (RecipeCodeOnCreate.purifyWater): the next one for the rest
+        if job.kind == "purify" then done = dirty < job.dirty
         else done = not body:getInventory():contains(job.item) or (fluid and fluid:canPlayerEmpty()) end
         if not done then return N.giveUp(npc, now, job.item, "it is as it was before") end
-        K.log(string.format("%s %s%s in %.1f s", job.kind == "purify" and "made clean the water in" or "opened", job.item:getFullType(),
-            job.tool and " with " .. job.tool:getFullType() or "", (now - job.since) / 1000), npc)
+        K.log(string.format("%s %s%s in %.1f s%s", job.kind == "purify" and "made clean the water in" or "opened", job.item:getFullType(),
+            job.tool and " with " .. job.tool:getFullType() or "", (now - job.since) / 1000,
+            dirty > 0 and string.format(", %.1f l of it are still dirty", dirty) or ""), npc)
         N.drop(npc)
         npc.needAt = nil        -- and now eat it
         return false
@@ -686,6 +689,7 @@ local function make(npc, now, act)
     end
     local action = craft(body, job.recipe or getScriptManager():getCraftRecipe("PurifyWater"), job.item)
     if not action then return N.giveUp(npc, now, job.item, "the game says it cannot be done like this") end
+    if job.kind == "purify" then job.dirty = fluid:getSpecificFluidAmount(Fluid.TaintedWater) end
     return N.begin(npc, act, "craft", action, now)
 end
 

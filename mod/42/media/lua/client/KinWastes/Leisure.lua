@@ -3,7 +3,7 @@
 --   out in the open: into the nearest house it has been in, when nobody stands about there. Not into a strange one:
 --   breaking in only to sit down is not worth an alarm, unless it is hurt or weak;
 --   short of breath: it sits down (KinWastes/Needs);
---   in a house: a look out of a window, then a rest on a chair, then the next window;
+--   in a house: first it shuts the doors behind it (KinWastes/Road), then a look out of a window, then a rest on a chair, then the next window;
 --   no house to go to: it looks around, now this way, now that.
 -- Only when KinWastes/Loot has found nothing to do or is switched off, and not when told to stay. Anything else,
 -- a zombie first of all, ends it at once.
@@ -11,6 +11,7 @@
 require "KinWastes/Journal"
 require "KinWastes/Loot"
 require "KinWastes/Needs"
+require "KinWastes/Road"
 
 local K = KinWastes
 local S = {
@@ -149,6 +150,7 @@ function S.think(npc, now, act)
         return lookAround(npc, now, act)
     end
     npc.dens, npc.denGoal = nil, nil
+    if K.Road.shutIn(npc, now, act) then return true end
     local breath = body:getStats():get(CharacterStat.ENDURANCE)
     if breath < S.BREATH and N.sit(npc, now, act, string.format("catching my breath, %.2f", breath), 0) then return true end
     if npc.sitNext then

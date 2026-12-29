@@ -28,6 +28,10 @@ local C = {
     TIGHT = 0.12,           -- closer than the weapon's shortest range plus this: no room to swing
     SHOVE_MS = 900,         -- without room this long: shove after all
     STOMP_TILES = 0.55,     -- the foot meets one on the ground from this close (the game: 0.6) ...
+    FOOT = 50,              -- with nobody else close it is the foot in so many cases of a hundred, else the weapon ...
+    FOOT_WORN = 80,         -- ... in so many when the weapon has less left than ...
+    WORN_PART = 0.4,        -- ... this part of what it can take
+    CHANGE = 2,             -- after so many blows it makes up its mind anew
     CLOSER_MS = 1500,       -- ... stepping up to its head takes no longer, or there is something between: then its body
     HURRY_MS = 700,         -- the same with others close
     SPRINT_TILES = 5,       -- on the run with one this close: sprint ...
@@ -154,6 +158,7 @@ function C.finish(npc, why, now, act)
         why, (now - f.since) / 1000, npc.swings - f.swings, KinNative.hits(npc.body) - f.hits, f.steps, f.flights,
         npc.body:getBodyDamage():getOverallBodyHealth(), KinNative.force(npc.body), (npc.learned or 0) - f.learned), npc)
     K.Tactics.learn(npc)
+    K.Loot.escaped(npc, now)
     npc.fighting = nil
     npc.quarry = nil
     npc.noFlight = nil
@@ -433,6 +438,7 @@ local function flee(npc, now, act, why)
         K.log("running away: " .. why .. ". " .. KinNative.threats(body, C.HUNT_TILES), npc)
         act.setAim(npc, false, now)
     end
+    K.Loot.track(npc)
     if climbing(npc, now) then return true end
     if not f.breaking and not f.exit and K.Mend.think(npc, now, act, true) then
         f.movedAt, f.nextRun = now, now
@@ -520,14 +526,27 @@ local function blow(npc, now, how, sure)
     return true
 end
 
--- Why to finish one on the ground with the foot, as players do, and not with the weapon; or nil. Aching arms take nothing
--- off a stomp (CombatManager.getHitDamage), and it wears out no weapon; but one has to stand right over it.
-local function foot(body, crowd)
+-- Why to finish one on the ground with the foot and not with the weapon; or nil. Aching arms take nothing off a stomp
+-- (CombatManager.getHitDamage), and it wears out no weapon; but one has to stand right over it. Where neither is clearly
+-- better it is now this, now that, as with players
+local function foot(npc, zombie, crowd)
+    local body, f = npc.body, npc.fighting
     local weapon = body:getPrimaryHandItem()
     if not weapon or not instanceof(weapon, "HandWeapon") or weapon:isBroken() then return "my hands are empty" end
     if KinNative.force(body) < C.WEAK then return string.format("my arms are weak, %.2f", KinNative.force(body)) end
     if crowd or not body:getWornItem(ItemBodyLocation.SHOES) then return nil end
-    return "nobody else is close, that spares the weapon"
+    local choice = f.choice
+    if not choice or choice.zombie ~= zombie or npc.swings - choice.swings >= C.CHANGE then
+        local worn = weapon:getCondition() < C.WORN_PART * weapon:getConditionMax()
+        local last = choice and choice.foot
+        choice = { zombie = zombie, swings = npc.swings, foot = ZombRand(100) < (worn and C.FOOT_WORN or C.FOOT) }
+        f.choice = choice
+        if not choice.foot and last ~= false then
+            f.footWhy = nil
+            K.note(npc, "with the weapon this time: nobody else is close")
+        end
+    end
+    return choice.foot and "nobody else is close, that spares the weapon" or nil
 end
 
 -- The face towards the enemy: towards the head of one on the ground, or its body when the head is out of reach
@@ -607,7 +626,7 @@ local function strike(npc, zombie, gap, now, act)
     local crowd = KinNative.standing(body, C.CROWD_TILES) >= 2
     local ready = arms == "ready" and now - npc.aimSince >= C.AIM_MS and now >= npc.nextSwing
     if zombie:isOnFloor() then
-        return finishOff(npc, zombie, f.noFoot ~= zombie and foot(body, crowd) or nil, now, ready, crowd)
+        return finishOff(npc, zombie, f.noFoot ~= zombie and foot(npc, zombie, crowd) or nil, now, ready, crowd)
     end
     if falls(npc, zombie, now) then
         f.tightSince = nil

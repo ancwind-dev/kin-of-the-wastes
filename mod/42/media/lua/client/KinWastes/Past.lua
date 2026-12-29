@@ -302,6 +302,7 @@ local function tell(npc, degrees)
         table.insert(on, item:getType())
     end
     K.log(string.format("before all this I was %s; a year out here: %s. Skills: %s", trade.told, year.told, P.best(body, 12)), npc)
+    K.log("I am " .. K.Road.describe(npc), npc)
     K.log(string.format("dressed for %.0f degrees: %s", degrees, table.concat(on, ", ")), npc)
     local bag = K.Gear.bag(body)
     local hand = body:getPrimaryHandItem()
@@ -316,7 +317,7 @@ end
 function P.make(npc, tradeId, yearId)
     local body = npc.body
     local trade, year = byId(P.TRADES, tradeId) or one(P.TRADES), byId(P.YEARS, yearId) or P.pickYear()
-    npc.past = { trade = trade.id, year = year.id }
+    npc.past = { trade = trade.id, year = year.id, life = K.Road.pickLife() }
     local weapon, degrees = one(trade.weapons), P.temperature()
     teach(body, P.skills(trade, year, weapon))
     dress(body, trade, year, degrees)

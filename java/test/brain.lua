@@ -730,7 +730,7 @@ player.x, player.y = 82, 122
 local below = square(87, 122, 0):getRoom():getRoomDef()
 below.getZ = function() return -1 end
 npc = Npc.spawn(square(82, 122, 0))
-throng = function() return 3 end
+throng = function(x) return (x < 80 or x > 85) and 3 or 0 end
 tick(5)
 assert(npc.order.kind == "hold", "not among them")
 throng, npc.lootAt = nil, nil
@@ -2897,6 +2897,239 @@ ISTimedActionQueue.add(pastime)
 K.Loot.think(npc, npc.lootNow + 100000, { busy = function() return true end, halt = function() error("broken off") end, setAim = function() end,
     settling = function() return false end, setState = function() end, start = function() end, goTo = function() return false end })
 assert(npc.lootAt, "has looked around")
+
+-- one on the ground: now the foot, now the weapon, as the dice fall; and after two blows they fall anew
+local fair = ZombRand
+local function finishing(roll, condition)
+    fresh()
+    local thrown = {}
+    ZombRand = function(a, b)
+        if a ~= 100 or b then return fair(a, b) end
+        table.insert(thrown, roll)
+        return roll
+    end
+    local club = newWeapon("Club", 1, { getCondition = condition or 10, getConditionMax = 10 })
+    npc.body.hand, npc.noLoot = club, true
+    zombie, hows = newZombie(npc.body.x + 1.1, npc.body.y), {}
+    zombie.down = true
+    now = now + 5000
+    for _ = 1, 400 do if zombie then tick(1) end end
+    ZombRand = fair
+    return #thrown
+end
+local throws = finishing(20)
+assert(zombie == nil and hows.stomp and not hows.weapon and throws == math.ceil(hows.stomp / 2), "the foot: " .. throws .. " " .. tostring(hows.stomp))
+throws = finishing(70)
+assert(zombie == nil and hows.weapon and not hows.stomp, "the weapon")
+assert(told():find("with the weapon this time: nobody else is close", 1, true), "says so")
+finishing(70, 3)
+assert(zombie == nil and hows.stomp and not hows.weapon, "a worn weapon is spared more often")
+finishing(90, 3)
+assert(zombie == nil and hows.weapon and not hows.stomp, "but not always")
+
+-- a tablet is for one litre: two for a pot of 1.5 l, and that is no mishap (seen in game, 0.0.34)
+npc = cook(2130, 2100, { newVessel("Pot", 1.5, 1.5, true, true), newTool("WaterPurificationTablets", "tablets") })
+npc.body.stats.THIRST, tablets, seen = 0.1, 0, K.Journal.problems
+tick(600)
+story = told()
+assert(tablets == 2 and K.Journal.problems == seen, "two tablets: " .. tablets)
+assert(story:find("0.5 l of it are still dirty", 1, true), "tells what is left")
+
+-- after a flight: not back along its own track, and first its breath
+fresh()
+npc.fighting = { trail = { { x = 1320, y = 1300 }, { x = 1310, y = 1300 }, { x = 1303, y = 1300 } } }
+npc.lootNow = now
+K.Loot.escaped(npc, now)
+npc.fighting = nil
+assert(K.Loot.feared(npc, square(1318, 1302, 0)) and K.Loot.feared(npc, square(1340, 1300, 0)), "not to them, and not through them")
+assert(not K.Loot.feared(npc, square(1300, 1330, 0)) and not K.Loot.feared(npc, square(1290, 1300, 0)) and not K.Loot.feared(npc, square(1302, 1301, 0)), "elsewhere it may")
+npc.lootNow = now + K.Loot.FEAR_MS + 1
+assert(not K.Loot.feared(npc, square(1318, 1302, 0)), "and not for ever")
+newHouse("R1", 1290, 1310, { "kitchen" })
+local function setsOut(breath)
+    fresh()
+    npc.body.inventory:put(newWeapon("BaseballBat", 1))
+    npc.known = { searched = {}, rooms = {}, houses = {}, been = {} }
+    K.Npc.rest(npc)
+    npc.heading, npc.gearAt, npc.ranAt = nil, nil, assert(npc.lootNow)
+    for _ = 1, 60 do
+        npc.body.stats.ENDURANCE = breath
+        tick(1)
+        if npc.heading then return true end
+    end
+    return false
+end
+assert(setsOut(1), "with its breath it goes on")
+assert(not setsOut(0.78) and told():find("I have run, breath 0.78: first I get it back", 1, true), "without it waits")
+
+-- the track of a real flight
+chased(3, true)
+assert(npc.state == "fleeing", "runs: " .. npc.state)
+npc.noLoot = true
+local ran = 0
+for _ = 1, 600 do
+    if npc.fighting then tick(1) end
+    ran = math.max(ran, math.abs(npc.body.x - 1300) + math.abs(npc.body.y - 1300))
+    if ran > 25 then zombie = nil end
+end
+local marks = 0
+for _, fear in ipairs(npc.fears or {}) do if fear.track then marks = marks + 1 end end
+assert(not npc.fighting and npc.ranAt and marks >= 1, "knows where it has come along: " .. marks .. " " .. ran)
+crowd, zombie = nil, nil
+
+-- paper for a fire is no reason to stop on the way
+row("L12", 1590, 1400, { "hall", "store" })
+local match, sheet = newItem("Lighter", "InventoryItem"), newItem("Newspaper", "Literature")
+match.uses, sheet.burns = 5, 5
+npc.body.inventory:put(match)
+local papers = newContainer(square(1593, 1402, 0), "shelves", { sheet })
+npc.body.x, npc.body.y = 1590.5, 1402.5
+npc.order = { kind = "go", x = 1598, y = 1402, z = 0, own = true, start = square(1590, 1402, 0) }
+npc.heading = { room = "none", house = "L12", x = 1598, y = 1402, from = square(1590, 1402, 0) }
+untilTrue(300, function() return npc.order.kind == "hold" end)
+assert(papers.explored and npc.body.x > 1597 and not told():find("there is Base.Newspaper", 1, true), "walks past it: " .. npc.body.x)
+untilTrue(400, function() return papers:count("Newspaper") == 0 end)
+assert(papers:count("Newspaper") == 0, "but takes it when it searches there")
+
+-- on the road: all it needs in its bag, it stops in a house, shuts itself in, and goes on by day, rested and with nobody about
+-- (a function of its own: this file has as many locals as Lua allows)
+function road()
+local R = K.Road
+local stocked = K.Loot.stock
+local function stop(id, x, y, more)
+    row(id, x, y, { "hall", "den" })
+    npc.past = { trade = "cook", year = "steady", life = more }
+    npc.noLoot, npc.lootAt, npc.body.back = nil, nil, newBag("Bag_Schoolbag")
+    npc.body.x, npc.body.y = x + 2.5, y + 2.5
+    K.Loot.stock = function(body)
+        local s = stocked(body)
+        s.food, s.water, s.bandage, s.best = 99, 99, 99, 99
+        return s
+    end
+    told()
+end
+local function sheltered(id) local h = K.Loot.houseOf(npc.body:getCurrentSquare()) return h ~= nil and h:getIDString() == id end
+assert(R.pickLife() == "wanderer", "most have no home")
+local dice2 = ZombRand
+ZombRand = function(n) return n - 1 end
+assert(R.pickLife() == "settler", "a few have")
+ZombRand = dice2
+
+hours = 34
+dawn, dusk = 6, 20
+newHouse("M2", 1670, 1400, { "hall" })
+stop("M1", 1650, 1400)
+square(1652, 1400, 0).room = square(1651, 1400, 0).room
+local leaf, cloth = newLeaf("IsoDoor", true), newLeaf("IsoCurtain", true)
+leaf.at, square(1650, 1403, 0).door = square(1650, 1403, 0), leaf
+local pane = newWindow(square(1652, 1400, 0))
+pane.curtain, cloth.at = cloth, square(1652, 1400, 0)
+untilTrue(400, function() return not leaf.open end)
+tick(4)
+assert(not leaf.open and told():find("shut the door at 1650,1403", 1, true), "shuts the door behind it: " .. npc.state)
+tick(300)
+assert(cloth.open and sheltered("M1") and npc.known.camp.id == "M1", "looks out by day, and stays")
+assert(R.describe(npc):find("stops here for another 1.0 h", 1, true), "says for how long: " .. R.describe(npc))
+-- the time is up, but it is night: it draws the curtain and waits
+hours = 46
+npc.shutAt = nil
+untilTrue(900, function() return not cloth.open end)
+assert(not cloth.open, "draws the curtain at night: " .. npc.state)
+untilTrue(2000, function() return npc.notYet end)
+assert(sheltered("M1") and npc.notYet == "dark" and told():find("it is dark out there", 1, true), "waits for the day: " .. tostring(npc.notYet))
+-- by day, but they stand about the house
+hours, throng = 58, function(x) return x < 1662 and 3 or 0 end
+untilTrue(2000, function() return npc.notYet ~= "dark" end)
+assert(sheltered("M1") and npc.notYet == "beset", "waits for them to go: " .. tostring(npc.notYet))
+throng = nil
+-- out of breath
+npc.body.stats.ENDURANCE = 0.6
+assert(R.notYet(npc, npc.lootNow) and npc.notYet == "breath", "waits for its breath: " .. tostring(npc.notYet))
+npc.body.stats.ENDURANCE = 1
+untilTrue(2500, function() return sheltered("M2") end)
+assert(sheltered("M2") and told():find("on the road again", 1, true), "and goes on: " .. npc.state)
+assert(npc.known.bearing.x > 0.9, "that is where it is heading")
+tick(400)
+assert(npc.known.camp.id == "M2", "stops there, too")
+-- and nowhere it has not been: stays, and says so once
+hours = 62
+tick(700)
+assert(sheltered("M2") and told():find("there is no house I have not been to", 1, true), "nowhere to go")
+tick(700)
+assert(select(2, told():gsub("there is no house I have not been to", "")) == 1, "said once")
+
+-- straight on rather than back, if both are as far
+hours = 82
+newHouse("M4", 1702, 1450, { "hall" })
+newHouse("M5", 1754, 1450, { "hall" })
+stop("M3", 1727, 1450)
+player.x = 1731
+npc.known = nil
+K.Loot.memory(npc).bearing = { x = 1, y = 0 }
+npc.known.camp = { id = "M3", till = 0 }
+untilTrue(200, function() return npc.heading end)
+assert(npc.heading and npc.heading.house == "M5", "straight on: " .. tostring(npc.heading and npc.heading.house))
+stop("M3", 1727, 1450)
+player.x = 1731
+K.Loot.memory(npc).bearing = { x = -1, y = 0 }
+npc.known.camp = { id = "M3", till = 0 }
+untilTrue(200, function() return npc.heading end)
+assert(npc.heading and npc.heading.house == "M4", "and the other way: " .. tostring(npc.heading and npc.heading.house))
+
+-- in the dark and dying of thirst it does not wait; surrounded it does not wait for ever
+hours = 95
+stop("M3", 1727, 1450)
+tick(4)
+npc.body.stats.THIRST = 0.6
+assert(not R.notYet(npc, npc.lootNow), "thirst does not wait for the day")
+npc.body.stats.THIRST = 0
+assert(R.notYet(npc, npc.lootNow), "without it, it waits")
+hours, throng = 82, function() return 3 end
+assert(R.notYet(npc, npc.lootNow) and R.notYet(npc, npc.lootNow + R.QUIET_MS - 1) and not R.notYet(npc, npc.lootNow + R.QUIET_MS), "but not for ever")
+throng = nil
+
+-- a door that jams, one of its own making and a garage are left alone
+stop("M6", 1770, 1500)
+local jam, own, garage = newLeaf("IsoDoor", true), newLeaf("IsoThumpable", true), newLeaf("IsoDoor", true)
+jam.jammed, garage.garage, toggles = true, 1, 0
+for i, d in ipairs({ jam, own, garage }) do d.at, square(1770, 1500 + i, 0).door = square(1770, 1500 + i, 0), d end
+tick(900)
+assert(toggles == 1 and own.open and garage.open, "tries once: " .. toggles)
+
+-- before it sleeps: door and curtain, even by day
+stop("M7", 1770, 1540)
+local leaf2, cloth2, pane2 = newLeaf("IsoDoor", true), newLeaf("IsoCurtain", true), newWindow(square(1773, 1540, 0))
+leaf2.at, square(1770, 1541, 0).door = square(1770, 1541, 0), leaf2
+pane2.curtain, cloth2.at = cloth2, square(1773, 1540, 0)
+npc.body.stats.FATIGUE = 0.9
+npc.needAt = nil
+untilTrue(900, function() return npc.need and npc.need.kind == "sleep" end)
+assert(npc.need and npc.need.kind == "sleep" and not leaf2.open and not cloth2.open, "shut in before it sleeps: " .. npc.state)
+
+-- a settler: the house where it had all it needs is home, and it comes back
+hours = 106
+newHouse("M9", 1830, 1500, { "hall" })
+stop("M8", 1810, 1500, "settler")
+tick(20)
+assert(npc.known.home and npc.known.home.id == "M8" and told():find("this house shall be my home", 1, true), "settles")
+hours = 130
+tick(900)
+assert(sheltered("M8"), "and stays")
+npc.body.x, npc.lootAt = 1832.5, nil
+untilTrue(900, function() return sheltered("M8") end)
+assert(sheltered("M8") and told():find("away. home", 1, true), "comes home: " .. npc.state)
+-- also when it did not find what it was after
+K.Loot.stock = stocked
+npc.known.houses.M8, npc.known.houses.M9, npc.homeAt = true, true, nil
+npc.body.x, npc.lootAt = 1832.5, nil
+untilTrue(1500, function() return sheltered("M8") end)
+assert(sheltered("M8"), "with empty hands, too: " .. npc.state)
+R.change(npc)
+assert(npc.past.life == "wanderer" and not npc.known.home, "the window changes it")
+K.Loot.stock = stocked
+dawn, dusk = nil, nil
+end
+road()
 
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

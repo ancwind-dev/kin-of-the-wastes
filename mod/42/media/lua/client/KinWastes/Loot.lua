@@ -33,6 +33,10 @@ local L = {
     HUNTED_TILES = 12,      -- ... and nobody after it closer than this, or behind a wall ...
     BEHIND_TILES = 5,       -- ... closer than this
     FEAR_TILES = 14,        -- so far around the place where a flight began, and the one it was going to ...
+    TRACK_STEP = 6,         -- a flight leaves a trail: those after it are somewhere on it. A point each so many tiles ...
+    TRACK_NEAR = 10,        -- ... but not those nearer than this to where it ended ...
+    TRACK_TILES = 7,        -- ... and it does not go back so close to one of them, nor past it
+    BREATH = 0.85,          -- it sets out for another house only with so much breath again
     FEAR_MS = 120000,       -- ... it does not go by itself for this long
     FRAIL = { 70, 0.5 },    -- less health than this, or less left of a blow: no journeys, no searching out of doors ...
     WELL = { 80, 0.65 },    -- ... until there is so much of both ...
@@ -53,6 +57,7 @@ local L = {
     REACH = 0.8,            -- a place to stand may be so many tiles farther for each cupboard more in reach ...
     REACH_MOST = 6,         -- ... up to so many
     SPOTTED = 5,            -- where something of use was seen in passing: may be so many tiles farther
+    STOP = 20,              -- what is worth less is no reason to stop on the way (paper for a fire)
     BATCH = 12,             -- things taken in one go
     WAY_TILES = 40,         -- a longer way than this to a cupboard is none
     WAY_MS = 300,           -- the game has found the way within this time
@@ -491,16 +496,48 @@ local function nextContainer(npc, need)
 end
 
 -- Not to that place again of its own accord, for a while
-local function shun(npc, now, x, y)
+local function shun(npc, now, x, y, track)
     local fears = npc.fears or {}
     npc.fears = {}
     for _, f in ipairs(fears) do
         if now < f.till then table.insert(npc.fears, f) end
     end
-    table.insert(npc.fears, { x = x, y = y, till = now + L.FEAR_MS })
+    table.insert(npc.fears, { x = x, y = y, till = now + L.FEAR_MS, track = track })
 end
 
 L.shun = shun
+
+-- While it runs: where it has come along
+function L.track(npc)
+    local f, x, y = npc.fighting, npc.body:getX(), npc.body:getY()
+    local trail = f.trail or {}
+    f.trail = trail
+    local last = trail[#trail]
+    if not last or math.abs(x - last.x) + math.abs(y - last.y) >= L.TRACK_STEP then table.insert(trail, { x = x, y = y }) end
+end
+
+-- The fight is over. Did it run, then those it has run from are still on its track. (Seen in game, 0.0.34: from three
+-- sprinters for 29 s, and a tenth of a second later off to a house right through them, short of breath, and to its death)
+function L.escaped(npc, now)
+    local trail = npc.fighting.trail
+    if not trail then return end
+    npc.ranAt = now
+    for _, t in ipairs(trail) do
+        local dx, dy = t.x - npc.body:getX(), t.y - npc.body:getY()
+        if dx * dx + dy * dy >= L.TRACK_NEAR * L.TRACK_NEAR then shun(npc, now, t.x, t.y, true) end
+    end
+end
+
+-- How close the straight way there comes to a place
+local function passes(body, square, x, y)
+    local ax, ay = body:getX(), body:getY()
+    local dx, dy = square:getX() - ax, square:getY() - ay
+    local long = dx * dx + dy * dy
+    local part = long > 0 and math.max(0, math.min(1, ((x - ax) * dx + (y - ay) * dy) / long)) or 0
+    dx, dy = ax + dx * part - x, ay + dy * part - y
+    return math.sqrt(dx * dx + dy * dy)
+end
+
 
 -- A flight begins here. Where it was going to is no better: in 0.0.24 it ran from there, set out for the house next to
 -- it a moment later, and died there
@@ -536,7 +573,9 @@ function feared(npc, square)
     if K.Alarm.shunned(npc, square) then return true end
     for _, f in ipairs(npc.fears or {}) do
         local dx, dy = square:getX() - f.x, square:getY() - f.y
-        if npc.lootNow < f.till and dx * dx + dy * dy < L.FEAR_TILES * L.FEAR_TILES then return true end
+        if f.track then
+            if npc.lootNow < f.till and passes(npc.body, square, f.x, f.y) < L.TRACK_TILES then return true end
+        elseif npc.lootNow < f.till and dx * dx + dy * dy < L.FEAR_TILES * L.FEAR_TILES then return true end
     end
     return false
 end
@@ -546,7 +585,7 @@ local function houseOf(square)
     return building and building:getDef() or nil
 end
 
-L.feared, L.houseOf = feared, houseOf
+L.feared, L.houseOf, L.memory = feared, houseOf, memory
 
 -- So many together are too many to go near them
 function L.crowd()
@@ -577,7 +616,8 @@ local function nextRoom(npc, house, limit)
     return best
 end
 
-local function nextHouse(npc)
+-- The nearest house with something left to search; or, with cost(square), the cheapest it has not been in at all
+local function nextHouse(npc, cost)
     local body, known, seen, best, bestGap = npc.body, memory(npc), {}, nil, nil
     local cx, cy, shunned = math.floor(body:getX()), math.floor(body:getY()), false
     for x = cx - L.HOUSE_TILES, cx + L.HOUSE_TILES, 4 do
@@ -586,12 +626,12 @@ local function nextHouse(npc)
             for z = 0, -1, -1 do
                 local house = houseOf(getCell():getGridSquare(x, y, z))
                 local id = house and house:getIDString()
-                if house and not seen[id] and not known.houses[id] then
+                if house and not seen[id] and not known.houses[id] and not (cost and known.been[id]) then
                     seen[id] = true
-                    local way = nextRoom(npc, house, bestGap)
+                    local way = nextRoom(npc, house, not cost and bestGap or nil)
                     shunned = shunned or npc.shunned
-                    local gap = way and tiles(body, way.square)
-                    if way and (way.square:getZ() == 0 or house:isBasement()) and (not best or gap < bestGap) then
+                    local gap = way and (cost and cost(way.square) or tiles(body, way.square))
+                    if way and (way.square:getZ() == 0 or not cost and house:isBasement()) and (not best or gap < bestGap) then
                         best, bestGap = way, gap
                     end
                 end
@@ -925,7 +965,7 @@ local function passing(npc, now, act)
     if not npc.heading or npc.frail or npc.entry or body:isRunning() or not safe(body) then return false end
     read(npc, now, false)
     local thing, place = bestInReach(npc)
-    if not thing then return false end
+    if not thing or thing.worth < L.STOP then return false end
     K.log(string.format("on my way: there is %s in %s at %s, stopping for it", thing.item:getFullType(), place.name, where(place.square)), npc)
     K.Npc.rest(npc)
     npc.heading = nil       -- the room it was going to is still to be searched
@@ -962,6 +1002,12 @@ local function head(npc, act, way, why)
     npc.heading = { room = way.room:getIDString(), house = house and house:getIDString() or "", x = way.square:getX(), y = way.square:getY(),
         from = npc.body:getCurrentSquare() }
     return true
+end
+
+-- For KinWastes/Road: off to a house it has not been in. Gives back where to.
+function L.travel(npc, act, cost, why)
+    local way = nextHouse(npc, cost)
+    return way and head(npc, act, way, why) and way or nil
 end
 
 function L.toggle(npc)
@@ -1031,7 +1077,7 @@ function L.think(npc, now, act)
         npc.lootAt = now + L.REST_MS
         if not npc.content then K.log("I have all I need: " .. L.describe(npc), npc) end
         npc.content = true
-        return false
+        return K.Road.onward(npc, now, act)
     end
     npc.content = nil
     if frail and not body:getCurrentSquare():getRoom() then
@@ -1073,6 +1119,7 @@ function L.think(npc, now, act)
         npc.lootAt = now + L.REST_MS
         return false
     end
+    if K.Road.notYet(npc, now) then return false end
     local way = nextHouse(npc)
     if way then return head(npc, act, way, "a house I have not been to, " .. want) end
     npc.lootAt = now + L.REST_MS
@@ -1081,5 +1128,5 @@ function L.think(npc, now, act)
             or string.format(" (no other house within %d tiles of me and %d of the player)", L.HOUSE_TILES, L.LEASH)) .. ", " .. want, npc)
     end
     npc.told = true
-    return false
+    return K.Road.homeward(npc, now, act)
 end

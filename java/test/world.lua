@@ -22,7 +22,7 @@ squares = {}
 function square(x, y, z)
     local key = x .. "," .. y .. "," .. z
     squares[key] = squares[key] or { getX = function() return x end, getY = function() return y end, getZ = function() return z end,
-        getWindow = function(s) return s.window end, getWindowTo = function(s, o) return s.window or o.window end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room and s.room.building or s.room end,
+        getWindow = function(s) return s.window end, getWindowTo = function(s, o) return s.window or o.window end, getDoorTo = function(s, o) return s.door or o.door end, getRoom = function(s) return s.room end, getBuilding = function(s) return s.room and s.room.building or s.room end,
         getObjects = function(s) return list(s.things or {}) end, getDeadBodys = function(s) return list(s.corpses or {}) end,
         getWorldObjects = function(s)
             s.floor = s.floor or {}
@@ -114,7 +114,8 @@ end
 Perks = {}
 for name in ("Fitness Strength Blunt SmallBlunt Axe Spear SmallBlade LongBlade Sneak Lightfoot Nimble Sprinting Maintenance Doctor PlantScavenging Cooking Tailoring Woodwork Aiming Reloading Trapping Tracking Butchering Farming Husbandry Mechanics MetalWelding"):gmatch("%w+") do Perks[name] = name end
 PerkFactory = { getPerkName = function(perk) return "the skill " .. perk end }
-function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end } end,
+function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end,
+    getDawn = function() return dawn or 0 end, getDusk = function() return dusk or 24 end } end,
     getPrecipitationIntensity = function() return rain or 0 end, getPrecipitationIsSnow = function() return snow == true end } end
 ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet", CAN_OPENER = "opener", SHARP_KNIFE = "knife", COOKABLE = "cookable",
     START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass", DRIED_FOOD = "dried", VERMIN = "vermin" }
@@ -240,10 +241,12 @@ ISAddItemInRecipe = { new = function(_, c, recipe, pot, item)
     end
     return a
 end }
+Fluid = { TaintedWater = "TaintedWater", Water = "Water" }
 FluidCategory = { Water = "water", Beverage = "beverage", Alcoholic = "alcohol" }
 function newDrink(kind, litres, what, poison)
     local fluid = { isEmpty = function() return litres == 0 end, getAmount = function() return litres end,
         getCapacity = function() return 1 end, canPlayerEmpty = function() return true end, set = function(_, v) litres = v end,
+        getSpecificFluidAmount = function(s, f) assert(f == "TaintedWater") return s.foul and (s.dregs or litres) or 0 end,
         isPoisonous = function(s) return poison == true or s.foul == true end, isTainted = function(s) return s.foul == true end,
         getRainCatcher = function() return 0 end,
         getPrimaryFluid = function() return { isCategory = function(_, c) return c == what end } end }
@@ -385,7 +388,12 @@ ISHandcraftAction = { FromLogic = function(logic)
     return { character = c, ticks = 20, perform = function()
         crafts = (crafts or 0) + 1
         if wasted then return end
-        if logic.recipe == PURIFY then item:getFluidContainer().foul = nil return end
+        if logic.recipe == PURIFY then
+            local f = item:getFluidContainer()
+            local left = f:getSpecificFluidAmount("TaintedWater") - 1
+            tablets, f.dregs, f.foul = (tablets or 0) + 1, left > 0.001 and left or nil, left > 0.001 or nil
+            return
+        end
         if more.keeps then item:getFluidContainer().unsealed = true return end
         c.inventory:Remove(item)
         local result = more.creates
@@ -640,6 +648,17 @@ ISClimbThroughWindow = { new = function(_, c, w) return { character = c, window 
     if stuck then return end
     c.state, c.stateTicks, c.x = "climbwindow", 20, w:getSquare():getX() + (c.x < w:getSquare():getX() and 0.5 or -0.5)
 end } end }
+IsoDoor = { getGarageDoorIndex = function(d) return d.garage or -1 end }
+function newLeaf(class, open)
+    return { class = class, open = open, IsOpen = function(s) return s.open end, isBarricaded = function(s) return s.barricaded == true end,
+        ToggleDoor = function(s) toggles = (toggles or 0) + 1 if not s.jammed then s.open = not s.open end end }
+end
+local function toggle(_, c, item)
+    local d = math.abs(c.x - item.at.getX() - 0.5) + math.abs(c.y - item.at.getY() - 0.5)
+    assert(d < 2.1, "shuts it from afar: " .. d)
+    return { character = c, item = item, perform = function() item:ToggleDoor(c) end }
+end
+ISOpenCloseDoor, ISOpenCloseCurtain = { new = toggle }, { new = toggle }
 climbs = 0
 function newWindow(near)
     local w = { near = near, getSquare = function(s) return s.near end, isNorth = function() return false end,

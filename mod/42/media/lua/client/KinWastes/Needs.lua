@@ -738,6 +738,11 @@ function N.think(npc, now, act)
         drop(npc)
         return false
     end
+    -- Doors and curtains before it lies down
+    if npc.shutting and npc.shutting.sleep then
+        if K.Road.shutIn(npc, now, act, true) then return true end
+        npc.needAt = nil
+    end
     if npc.needAt and now < npc.needAt then return false end
     local s = feel(body)
     watch(npc, s)
@@ -764,6 +769,7 @@ function N.think(npc, now, act)
         npc.denGoal = nil
         K.Npc.rest(npc)
     end
+    if job.kind == "sleep" and not order.strict and K.Road.shutIn(npc, now, act, true) then return true end
     npc.need = job
     K.log(job.state .. ": " .. job.why, npc)
     return work(npc, now, act)

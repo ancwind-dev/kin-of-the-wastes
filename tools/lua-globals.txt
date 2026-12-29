@@ -4,6 +4,7 @@
 # our own (KinNative: the Java bridge, exposed by ZombieBuddy from kinwastes.KinNative)
 ActiveMods
 KinWastes KinNative ISOpenCloseWindow KinWastesDebugWindow
+ISOpenCloseDoor ISOpenCloseCurtain IsoDoor
 
 # Lua standard library (Kahlua; it has no next())
 assert error ipairs pairs pcall print require select tostring tonumber type setmetatable
@@ -44,6 +45,7 @@ xpUpdate
 ISInventoryTransferAction
 ItemPicker
 ItemBodyLocation
+Fluid
 FluidCategory
 getScriptManager
 CharacterTrait

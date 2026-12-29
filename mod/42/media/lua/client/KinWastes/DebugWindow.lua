@@ -86,6 +86,8 @@ local BUTTONS = {
     { key = "Doorway", npc = true, click = function(w) K.Tactics.teach(w.chosen) end },
     { key = "Tired", npc = true, click = function(w) K.Needs.set(w.chosen, { FATIGUE = 0.7 }) end },
     { key = "Breathless", npc = true, click = function(w) K.Needs.set(w.chosen, { ENDURANCE = 0.3 }) end },
+    { key = "MoveOn", npc = true, click = function(w) K.Road.moveOn(w.chosen) end },
+    { key = "Life", npc = true, click = function(w) K.Road.change(w.chosen) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
     { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
     { key = "Report", click = function() K.report(); say("Reported") end },
@@ -208,6 +210,7 @@ local function details(npc)
     table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-", string.format("%d", K.Mend.supply(b))))
     table.insert(out, text("LinePast", npc.past and text("Trade_" .. npc.past.trade) or "-", npc.past and text("Year_" .. npc.past.year) or "-",
         K.Past.best(b, 8, PerkFactory.getPerkName)))
+    table.insert(out, text("LineRoad", K.Road.describe(npc)))
     table.insert(out, text("LineNeeds", K.Needs.describe(npc)))
     table.insert(out, text("LineLoot", K.Loot.describe(npc)))
     table.insert(out, text("LineKitchen", K.Kitchen.describe(npc)))
