@@ -8,11 +8,15 @@
 require "KinWastes/Journal"
 require "KinWastes/Windows"
 require "KinWastes/Tactics"
+require "KinWastes/Stealth"
 require "KinWastes/Combat"
 require "KinWastes/Mend"
+require "KinWastes/Dress"
 require "KinWastes/Gear"
 require "KinWastes/Past"
 require "KinWastes/Loot"
+require "KinWastes/Memory"
+require "KinWastes/Plan"
 require "KinWastes/Needs"
 require "KinWastes/Alarm"
 require "KinWastes/Road"
@@ -318,7 +322,7 @@ local function stepAside(npc, now)
     if npc.order.strict or (npc.asideAt and now < npc.asideAt) then return false end
     local barred = KinNative.barred(npc.body, Npc.BARRED_TILES)
     -- Those it does not want to fight (KinWastes/Tactics): away before they notice it
-    local idle = npc.letBe and now - npc.letBe.at < 1000
+    local idle = npc.letBe and now - npc.letBe.at < 1000 or K.Stealth.shy(npc, now)
     if barred == 0 and not idle then return false end
     npc.asideAt = now + Npc.ASIDE_MS
     local square = KinNative.aside(npc.body, K.Combat.LEASH, Npc.ASIDE_TILES)
@@ -591,6 +595,8 @@ local function think(npc, player, now)
         npc.nextNotice = now + Npc.NOTICE_MS
         KinNative.notice(body, Npc.NOTICE_TILES)
     end
+    K.Stealth.think(npc, now)
+    K.Memory.look(npc, now)
     -- Half through a window nothing else can be done
     if npc.bodyState:find("^climb") then return end
     K.Alarm.listen(npc, now)

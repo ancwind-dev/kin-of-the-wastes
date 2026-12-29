@@ -50,7 +50,7 @@ function getModStorage()
         reader = function(_, name) return files[name] and { readLine = function() return files[name] end, close = function() end } end }
 end
 hours = 12       -- of the world
-function getGameTime() return { getTimeOfDay = function() return hours % 24 end, getWorldAgeHours = function() return hours end, getHour = function() return 12 end, getMinutes = function() return 5 end,
+function getGameTime() return { getTimeOfDay = function() return hours % 24 end, getWorldAgeHours = function() return hours end, getHour = function() return 12 end, getMinutesPerDay = function() return 60 end, getMinutes = function() return 5 end,
     getTrueMultiplier = function() return ({ 1, 5, 20, 40 })[gameSpeed] end } end
 modLists = { default = { "ZombieBuddy", "KinOfTheWastes" }, currentGame = { "ZombieBuddy", "KinOfTheWastes" } }
 ActiveMods = { getById = function(id)
@@ -114,14 +114,16 @@ end
 Perks = {}
 for name in ("Fitness Strength Blunt SmallBlunt Axe Spear SmallBlade LongBlade Sneak Lightfoot Nimble Sprinting Maintenance Doctor PlantScavenging Cooking Tailoring Woodwork Aiming Reloading Trapping Tracking Butchering Farming Husbandry Mechanics MetalWelding"):gmatch("%w+") do Perks[name] = name end
 PerkFactory = { getPerkName = function(perk) return "the skill " .. perk end }
-function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end,
+ZomboidGlobals = { HungerIncrease = 0.0000096, HungerIncreaseWhileAsleep = 0.000001, ThirstIncrease = 0.000008, ThirstSleepingIncrease = 0.000001 }
+function getSandboxOptions() return { getStatsDecreaseMultiplier = function() return 1 end } end
+function getClimateManager() return { getIsThunderStorming = function() return thunder == true end, getTemperature = function() return hour or degrees or 20 end, getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end,
     getDawn = function() return dawn or 0 end, getDusk = function() return dusk or 24 end } end,
     getPrecipitationIntensity = function() return rain or 0 end, getPrecipitationIsSnow = function() return snow == true end } end
 ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet", CAN_OPENER = "opener", SHARP_KNIFE = "knife", COOKABLE = "cookable",
-    START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass", DRIED_FOOD = "dried", VERMIN = "vermin" }
+    START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass", DRIED_FOOD = "dried", VERMIN = "vermin", SEWING_NEEDLE = "sews", THREAD = "thread" }
 WeaponCategory = { AXE = "Axe", SPEAR = "Spear", SMALL_BLADE = "SmallBlade", LONG_BLADE = "LongBlade", BLUNT = "Blunt", SMALL_BLUNT = "SmallBlunt" }
 function ofCategory(s, category) return assert(category, "no such category") == (s.skill or "Blunt") end
-BodyPartType = { ToString = function(t) return t end }
+BodyPartType = { ToString = function(t) return t end, Head = "Head", Torso_Upper = "Torso_Upper", Torso_Lower = "Torso_Lower" }
 function list(t) return { t = t, size = function() return #t end, get = function(_, i) return t[i + 1] end } end
 itemIds = 0
 function newItem(kind, class, power, fabric, covered)
@@ -136,6 +138,7 @@ function newItem(kind, class, power, fabric, covered)
         hasSharpness = function(s) return s.dull ~= nil end, isDull = function(s) return s.dull == true end, getCurrentUses = function(s) return s.uses or 0 end,
         canStoreWater = function() return false end, getScriptItem = function(s) return { isCantEat = function() return s.shut == true end } end,
         getWorldItem = function(s) return s.lies end, isEmittingLight = function() return false end, getNbrOfCoveredParts = function() return covered end,
+        isCosmetic = function() return false end, getCoveredParts = function() return list({}) end, getRunSpeedModifier = function() return 1 end,
         getAttachmentsProvided = function(s) return s.gives end, getAttachmentReplacement = function() return nil end,
         getAttachmentType = function(s) return s.hangs end, getAttachSound = function() return nil end,
         setAttachedSlot = function() end, setAttachedSlotType = function(s, v) s.slotType = v end, getAttachedSlotType = function(s) return s.slotType end,
@@ -143,6 +146,24 @@ function newItem(kind, class, power, fabric, covered)
         setWorldItem = function(s, v) s.lies = v end, getHolesNumber = function() return 0 end, getPatchesNumber = function() return 0 end, getDirtiness = function() return 0 end,
         getBloodLevel = function() return 0 end, getBodyLocation = function() return kind == "Trousers_DefaultTEXTURE_TINT" and "base:pants_skinny" or "loc" end }
 end
+-- Something to wear. parts: numbers of BloodBodyPartType; d: { bite, scratch, warmth, run, blow, discomfort, weight, rain }
+WHOLE_ARMS, TORSO, LEGS = { 2, 3, 4, 5, 6, 7, 17 }, { 6, 7, 17 }, { 10, 11, 12, 13, 14 }
+function newGarment(kind, place, parts, d, fabric)
+    local o, all = newItem(kind, "Clothing", nil, fabric or "Leather", #parts), {}
+    for i, n in ipairs(parts) do all[i] = { index = function() return n end } end
+    o.garment, o.wet, o.torn, o.left = true, 0, {}, 10
+    for name, v in pairs({ getBodyLocation = place, getCoveredParts = list(all), getInsulation = d.warmth or 0, getWaterResistance = d.rain or 0,
+        getRunSpeedModifier = d.run or 1, getCombatSpeedModifier = d.blow or 1, getDiscomfortModifier = d.nag or 0, getActualWeight = d.weight or 1,
+        getEquippedWeight = 0.3 * (d.weight or 1), getVisionModifier = 1, getHearingModifier = 1, getConditionMax = 10, isCosmetic = d.vain == true }) do
+        o[name] = function() return v end
+    end
+    o.getWetness, o.getCondition = function(s) return s.wet end, function(s) return s.left end
+    o.getHolesNumber = function(s) local c = 0 for _ in pairs(s.torn) do c = c + 1 end return c end
+    o.getVisual = function(s) return { getHole = function(_, part) return s.torn[part:index()] and 1 or 0 end } end
+    o.getDefForPart = function(s, part, bite) return s.torn[part:index()] and 0 or (bite and d.bite or d.scratch) or 0 end
+    return o
+end
+APART = { ["jacket bulky"] = true, ["pad back"] = true, ["overalls pants"] = true, ["overalls sweater"] = true, ["poncho jacket"] = true }
 KINDS = { RippedSheets = { nil, 2 }, RippedSheetsDirty = { nil, 0.5 }, Tshirt_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 5 },
     Trousers_DefaultTEXTURE_TINT = { "Clothing", nil, "cotton", 6 }, Socks_Ankle = { "Clothing", nil, "socks", 2 },
     Shoes_TrainerTINT = { "Clothing", nil, "Leather", 2 },
@@ -178,7 +199,7 @@ function newWeapon(kind, damage, more)
 end
 function newFood(kind, still, more)
     local o = newThing(kind, "Food", { getHungChange = -still, isRotten = false, isbDangerousUncooked = false,
-        isSpice = false, getActualWeight = 0.2, getOffAgeMax = 1000000000, isFrozen = false, isCookable = false,
+        isSpice = false, getActualWeight = 0.2, getOffAgeMax = 1000000000, isFrozen = false, isCookable = false, getReduceInfectionPower = 0,
         getReplaceOnCooked = function() return nil end, getMinutesToCook = 20 })
     o.time = 0
     o.getCookingTime = function(s) return s.time end
@@ -248,7 +269,7 @@ function newDrink(kind, litres, what, poison)
         getCapacity = function() return 1 end, canPlayerEmpty = function() return true end, set = function(_, v) litres = v end,
         getSpecificFluidAmount = function(s, f) assert(f == "TaintedWater") return s.foul and (s.dregs or litres) or 0 end,
         isPoisonous = function(s) return poison == true or s.foul == true end, isTainted = function(s) return s.foul == true end,
-        getRainCatcher = function() return 0 end,
+        getRainCatcher = function() return 0 end, getProperties = function() return { getAlcohol = function() return what == "alcohol" and litres * 0.7 or 0 end } end,
         getPrimaryFluid = function() return { isCategory = function(_, c) return c == what end } end }
     return newThing(kind, "InventoryItem", { getFluidContainer = function() return fluid end, getActualWeight = litres,
         canStoreWater = true })
@@ -283,7 +304,8 @@ ItemPicker = { fillContainer = function(c, who)
     fills = (fills or 0) + 1
     for _, item in ipairs(c.secret) do c:put(item) end
 end }
-ItemBodyLocation = { BACK = "back", SHOES = "shoes" }
+ItemBodyLocation = { BACK = "back", SHOES = "shoes", PANTS = "pants", TSHIRT = "tshirt", SHIRT = "shirt", DRESS = "dress", JACKET = "jacket" }
+WearClothingAnimations = { jacket = "Jacket" }
 CharacterTrait = { DEXTROUS = "dextrous", ALL_THUMBS = "thumbs" }
 RECIPES = { RipClothing = 40, RipSheets = 40, MakeSheetSlingBag = 50 }
 -- Cans and what opens them, as the game's recipes have it
@@ -331,6 +353,7 @@ newRecipe("OpenBoxOfNails", { category = "Packing", count = 5, things = { { "Nai
 newRecipe("MakeStew", { things = { { "Carrots", "OpenBeans" } } })
 PURIFY = newRecipe("PurifyWater", { category = "Miscellaneous", light = true, tool = { "WaterPurificationTablets" }, things = { { "Pot" } } })
 OPENED = { OpenBeans = 0.24, TinnedSoupOpen = 0.3, ModdedStewOpen = 0.5, CannedSardinesOpen = 0.12, Candy = 0.02, MysteryFood = 0.2 }
+function ZombRandFloat(a, b) return (a + b) / 2 end
 function instanceItem(name)
     made = (made or 0) + 1
     local kind = name:gsub("^Base%.", "")
@@ -482,7 +505,7 @@ function getScriptManager() return { getAllCraftRecipes = function() return list
 end } end
 -- Hunger, thirst, sleep: what the game does with them
 CharacterStat = { HUNGER = "HUNGER", THIRST = "THIRST", FATIGUE = "FATIGUE", ENDURANCE = "ENDURANCE", PANIC = "PANIC", STRESS = "STRESS" }
-MoodleType = { FOOD_EATEN = "eaten", PAIN = "pain", PANIC = "panic" }
+MoodleType = { FOOD_EATEN = "eaten", PAIN = "pain", PANIC = "panic", HYPOTHERMIA = "freezing", HYPERTHERMIA = "sweating", WINDCHILL = "windy" }
 IsoFlagType = { bed = "bed" }
 DOWN = { ["sitonground-sitting"] = true, sitonfurniture = true, onbed = true }
 function newObject(at, more)
@@ -500,6 +523,7 @@ SeatingManager = { getInstance = function() return { getTilePositionCount = func
     getFacingDirection = function() return "N" end } end }
 ISEatFoodAction = { new = function(_, c, item, share) return { character = c, ticks = 30, perform = function()
     assert(c.inventory:contains(item), "eats out of the bag")
+    if item.kind == "Antibiotics" then c.inventory:Remove(item) c.fights, cured = 50, (cured or "") .. "antibiotics " return end
     assert(not item.shut and item:getHungChange() < 0, "eats a shut can")
     c.stats.HUNGER = math.max(0, c.stats.HUNGER + item:getHungChange() * share)
     assert(not item:isBurnt() and not (item:isCookable() and not item:isCooked()), "eats it raw")
@@ -579,7 +603,10 @@ end
 function newPart(kind)
     return { getType = function() return kind end, bandaged = function(s) return s.wrapped == true end, haveGlass = function(s) return s.glass == true end,
         isBandageDirty = function(s) return s.stale == true end, getBleedingTime = function(s) return s.bleeds or 0 end,
-        getDeepWoundTime = function() return 0 end, getBiteTime = function() return 0 end, getCutTime = function() return 0 end,
+        getDeepWoundTime = function(s) return s.deep and 10 or 0 end, isDeepWounded = function(s) return s.deep == true end, stitched = function(s) return s.sewn == true end,
+        isInfectedWound = function(s) return s.foul == true end, setInfectedWound = function(s, v) s.foul = v end, generateDeepWound = function(s) s.deep, s.bleeds = true, 10 end,
+        getAlcoholLevel = function(s) return s.spirit or 0 end, isNeedBurnWash = function(s) return s.burnt == true end, getPain = function(s) return s.pain or 1 end,
+        getFractureTime = function(s) return s.broken and 50 or 0 end, getSplintFactor = function(s) return s.splint and 1 or 0 end, getBiteTime = function() return 0 end, getCutTime = function(s) return s.cut and 10 or 0 end,
         getScratchTime = function(s) return s.scratch or 0 end, setCut = function(s) s.bleeds, s.wrapped = 10, false end,
         getBandageNeededDamageLevel = function(s) return s.wrapped and 0 or (s.bleeds or 0) / 10 + (s.scratch and 1 or 0) end }
 end
@@ -592,6 +619,30 @@ end } end }
 ISRemoveGlass = { new = function(_, c, _, part, bare) return { character = c, ticks = 40, perform = function()
     assert(not part.wrapped, "nobody gets at it under a bandage")
     part.glass, pulledBare = nil, bare
+end } end }
+-- What can go wrong with them is what the game's own menu keeps a player from
+local function cures(ticks, f) return { new = function(_, c, ...) local a, b, d, e = ... return { character = c, ticks = ticks, perform = function()
+    cured = (cured or "") .. f(c.inventory, a, b, d, e, c) .. " "
+end } end } end
+ISDisinfect = cures(60, function(pockets, _, item, part)
+    assert(pockets:contains(item) and not part.wrapped, "disinfects with what is in the bag, or through the bandage")
+    part.spirit = 4 return "disinfect"
+end)
+ISStitch = cures(60, function(pockets, _, item, part, on)
+    assert(on and pockets:contains(item) and part.deep and not part.glass and not part.wrapped, "sews what cannot be sewn")
+    assert(item.kind == "SutureNeedle" or item.kind == "Thread" and pockets:count("Needle") > 0, "sews without a needle")
+    pockets:Remove(item) part.deep, part.bleeds, part.sewn = nil, nil, true return "stitch"
+end)
+ISCleanBurn = cures(60, function(pockets, _, item, part)
+    assert(pockets:contains(item) and not part.wrapped and item:getBandagePower() >= 2, "washes with what?")
+    pockets:Remove(item) part.burnt = nil return "wash"
+end)
+ISSplint = cures(60, function(pockets, _, rag, stick, part, on)
+    assert(on and pockets:contains(stick) and (stick.kind == "Splint" or rag.kind == "RippedSheets" and pockets:contains(rag)), "splints with what?")
+    pockets:Remove(stick) if rag then pockets:Remove(rag) end part.splint = true return "splint"
+end)
+ISTakePillAction = { new = function(_, c, item) return { character = c, ticks = 60, perform = function()
+    assert(c.inventory:contains(item), "takes what is in the bag") c.dulled, cured = 5400, (cured or "") .. "pill "
 end } end }
 ISPickupBrokenGlass = { new = function(_, c, glass) return { character = c, ticks = 100, perform = function()
     if fumbles then return end
@@ -698,10 +749,11 @@ function newBody(x, y, z)
         getMoodles = function(s) return { getMoodleLevel = function(_, k) return s.moods[k] or 0 end } end,
         isAsleep = function(s) return s.asleep == true end, setAsleep = function(s, v) s.asleep = v end, forceAwake = function(s) s.forced = true end,
         setBed = function() end, setBedType = function() end, setAsleepTime = function() end, setLastHourSleeped = function() end,
-        setForceWakeUpTime = function(s, v) s.wakes = v end, getSleepingTabletEffect = function() return 0 end, getHoursSurvived = function() return 5 end,
+        setForceWakeUpTime = function(s, v) s.wakes = v end, getSleepingTabletEffect = function() return 0 end, getPainEffect = function(s) return s.dulled or 0 end, getReduceInfectionPower = function(s) return s.fights or 0 end,
+        setSneaking = function(s, v) s.sneaks = v end, isSneaking = function(s) return s.sneaks == true end, getHoursSurvived = function() return 5 end,
         shouldBeTurning = function() return false end, isRunning = function(s) return s.running == true end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
         getWornItem = function(s, place) return place == "shoes" and s.shoes or place == "shoes" and not barefoot and { getCondition = function() return tatters and 0 or 5 end, getConditionMax = function() return 24 end,
-            getType = function() return "Shoes" end } or nil end,
+            getType = function() return "Shoes" end, getRunSpeedModifier = function() return 1 end } or nil end,
         hasTrait = function() return false end, isWearingAwkwardGloves = function() return false end,
         getMaxWeight = function() return 12 end, getVehicle = function() return nil end,
         hung = {}, setAttachedItem = function(s, spot, item) s.hung[item] = spot end, removeAttachedItem = function(s, item) s.hung[item] = nil end,
@@ -712,10 +764,18 @@ function newBody(x, y, z)
             return { size = function() return #worn end, getItemByIndex = function(_, i) return worn[i + 1] end }
         end, getInventoryWeight = function(s) return s.load or 5 end,
         clothing = {}, setWornItem = function(s, place, item)
-            worn = worn + 1 s.clothing[item] = true
+            worn = worn + 1
+            for other in pairs(s.clothing) do
+                if other ~= item and other.garment and s:getBodyLocationGroup():isExclusive(place, other:getBodyLocation()) then s.clothing[other] = nil end
+                if other ~= item and other.garment and place == other:getBodyLocation() then s.clothing[other] = nil end
+            end
+            if place == "shoes" and s.shoes then s.clothing[s.shoes] = nil end
+            s.clothing[item] = true
             if place == "back" then s.back = item end
             if place == "shoes" then s.shoes = item end
         end,
+        getBodyLocationGroup = function() return { isMultiItem = function() return false end,
+            isExclusive = function(_, a, b) return APART[a .. " " .. b] == true or APART[b .. " " .. a] == true end } end,
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
         isFemale = function(s) return s.female == true end, getHumanVisual = function(s) return { setBeardModel = function(_, name) s.beard = name end } end,

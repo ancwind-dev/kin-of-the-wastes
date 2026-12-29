@@ -56,7 +56,9 @@ local C = {
     HEELS_TILES = 5,        -- ... which matters once it is so close
     LIMP = 0.8,             -- less than this left of a healthy sprint: a sprinter is faster (measured: 3.5 tiles a second against 4.2)
     WEAK = 0.3,             -- less than this left of a blow (tired, aching arms) ...
-    WEAK_MANY = 2,          -- ... and so many are too many: a shove at one leaves the other its bite
+    WEAK_MANY = 2,          -- ... and so many are too many: a shove at one leaves the other its bite ...
+    WEAK_PART = 0.7,        -- ... if that is so much of what it can take. (Seen in game, 0.0.36: fled from two with a sore
+                            -- hand, though good for more than three, and killed both when they caught up)
     AROUND_TILES = 7,       -- once one is after it or in sight, all this close count, behind walls and windows too: a house does not hold them long
     FEW = 2,                -- so many that are still after it are no reason to run on ...
     LEAD_MS = 3000,         -- ... after so long a run ...
@@ -251,7 +253,7 @@ end
 -- Why to run, or nil. quick: how many of them sprint; limit: how many it can take (KinWastes/Tactics)
 local function danger(health, standing, bleeding, around, force, quick, limit)
     local extra, fast = quick * K.Tactics.QUICK, (quick > 0 and string.format(", %d of them fast", quick) or "") .. string.format("; I can take %.1f", limit)
-    if standing > 0 and force < C.WEAK and standing + extra >= C.WEAK_MANY then
+    if standing > 0 and force < C.WEAK and standing + extra >= math.max(C.WEAK_MANY, limit * C.WEAK_PART) then
         return string.format("%d of them and little strength left, %.2f", standing, force)
     end
     if around > 0 and around + extra >= limit then return string.format("%d of them around me%s", around, fast) end
@@ -439,6 +441,7 @@ local function flee(npc, now, act, why)
         act.setAim(npc, false, now)
     end
     K.Loot.track(npc)
+    K.Stealth.slam(npc, now)
     if climbing(npc, now) then return true end
     if not f.breaking and not f.exit and K.Mend.think(npc, now, act, true) then
         f.movedAt, f.nextRun = now, now

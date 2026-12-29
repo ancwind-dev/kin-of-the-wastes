@@ -80,6 +80,9 @@ local BUTTONS = {
     { key = "FightIsOn", npc = true, click = function(w) Npc.toggleFight(w.chosen) end },
     { key = "LootIsOn", npc = true, click = function(w) K.Loot.toggle(w.chosen) end },
     { key = "Wound", npc = true, click = function(w) K.wound(w.chosen) end },
+    { key = "Maul", npc = true, click = function(w) K.Mend.maul(w.chosen) end },
+    { key = "Medicine", npc = true, click = function(w) K.Mend.give(w.chosen) end },
+    { key = "Clothes", npc = true, click = function(w) K.Dress.give(w.chosen) end },
     { key = "Hungry", npc = true, click = function(w) K.Needs.set(w.chosen, { HUNGER = 0.3, THIRST = 0.3 }) end },
     { key = "Kitchen", npc = true, click = function(w) K.Kitchen.give(w.chosen) end },
     { key = "Soup", npc = true, click = function(w) K.Kitchen.giveSoup(w.chosen) end },
@@ -88,6 +91,10 @@ local BUTTONS = {
     { key = "Breathless", npc = true, click = function(w) K.Needs.set(w.chosen, { ENDURANCE = 0.3 }) end },
     { key = "MoveOn", npc = true, click = function(w) K.Road.moveOn(w.chosen) end },
     { key = "Life", npc = true, click = function(w) K.Road.change(w.chosen) end },
+    { key = "Plan", npc = true, click = function(w) K.Plan.tell(w.chosen) end },
+    { key = "NewPlan", npc = true, click = function(w) K.Plan.anew(w.chosen) end },
+    { key = "Memory", npc = true, click = function(w) K.Memory.tell(w.chosen) end },
+    { key = "Older", npc = true, click = function(w) K.Memory.older(w.chosen, 24) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
     { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
     { key = "Report", click = function() K.report(); say("Reported") end },
@@ -135,7 +142,7 @@ function Window:arrange()
     end
     self.hintY = y + self.line + 8 + 4
     self.top = self.hintY + self.line + 4
-    self.middle = self.line * 13
+    self.middle = self.line * 16
     self.people:setY(self.top)
     self.people:setHeight(self.middle)
     local logY = self.top + self.middle + PAD
@@ -208,9 +215,14 @@ local function details(npc)
     table.insert(out, text("LineBody", string.format("%.1f, %.1f, %d", b:getX(), b:getY(), math.floor(b:getZ())),
         tostring(b:getCurrentActionContextStateName()), npc.action and tostring(npc.action.Type) or "-"))
     table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-", string.format("%d", K.Mend.supply(b))))
+    table.insert(out, text("LineMend", K.Mend.describe(npc)))
+    table.insert(out, text("LineDress", K.Dress.describe(npc)))
+    table.insert(out, text("LineStealth", K.Stealth.describe(npc)))
     table.insert(out, text("LinePast", npc.past and text("Trade_" .. npc.past.trade) or "-", npc.past and text("Year_" .. npc.past.year) or "-",
         K.Past.best(b, 8, PerkFactory.getPerkName)))
     table.insert(out, text("LineRoad", K.Road.describe(npc)))
+    table.insert(out, text("LinePlan", K.Plan.describe(npc)))
+    table.insert(out, text("LineMemory", K.Memory.describe(npc)))
     table.insert(out, text("LineNeeds", K.Needs.describe(npc)))
     table.insert(out, text("LineLoot", K.Loot.describe(npc)))
     table.insert(out, text("LineKitchen", K.Kitchen.describe(npc)))

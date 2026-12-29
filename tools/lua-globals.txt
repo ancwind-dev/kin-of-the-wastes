@@ -82,3 +82,12 @@ ISBBQAddFuel
 getCampingFuelMax
 IsoBarbecue
 getSprite
+ISDisinfect
+ISStitch
+ISSplint
+ISCleanBurn
+ISTakePillAction
+WearClothingAnimations
+ZombRandFloat
+ZomboidGlobals
+getSandboxOptions

@@ -65,7 +65,7 @@ end
 ----- setting out -----
 
 -- What keeps it from leaving for another house now, and a word for that kind of reason
-local function hindrance(npc, now)
+local function hindrance(npc, now, home)
     local body, house = npc.body, inside(npc)
     local breath = body:getStats():get(CharacterStat.ENDURANCE)
     -- Those it ran from may still come, and the first steps would be taken out of breath: that first
@@ -80,6 +80,8 @@ local function hindrance(npc, now)
         return nil
     end
     if dark() then return "it is dark out there: on when it is day", "dark" end
+    local why, kind = K.Plan.hindrance(npc, now, home)
+    if why then return why, kind end
     if KinNative.crowd(body, body:getX(), body:getY(), R.QUIET_TILES) < L.crowd() then
         npc.besetAt = nil
         return nil
@@ -89,9 +91,9 @@ local function hindrance(npc, now)
     return "too many stand about the house: I wait until they are gone", "beset"
 end
 
--- True when it had better stay where it is for now
-function R.notYet(npc, now)
-    local why, kind = hindrance(npc, now)
+-- True when it had better stay where it is for now. home: it is about to go home
+function R.notYet(npc, now, home)
+    local why, kind = hindrance(npc, now, home)
     if why then
         npc.lootAt = now + R.WAIT_MS
         if npc.notYet ~= kind then K.log(why, npc) end
@@ -111,12 +113,20 @@ local function stage(npc)
     end
 end
 
+-- Has it a home, and must it turn back now to be there before dark?
+function R.homeTime(npc)
+    local home, house = settler(npc) and L.memory(npc).home, inside(npc)
+    if not home or house and house:getIDString() == home.id then return false end
+    local dx, dy = home.x - npc.body:getX(), home.y - npc.body:getY()
+    return K.Plan.light() < K.Plan.trip(npc, math.sqrt(dx * dx + dy * dy)) + 2 * K.Plan.MARGIN
+end
+
 -- Home, if it has one and is not there
 function R.homeward(npc, now, act)
     local home, house = settler(npc) and L.memory(npc).home, inside(npc)
     if not home or (house and house:getIDString() == home.id) or (npc.homeAt and now < npc.homeAt) then return false end
     local square = getCell():getGridSquare(home.x, home.y, home.z)
-    if npc.frail or npc.pot or not square or not L.leashed(square) or L.feared(npc, square) or R.notYet(npc, now) then return false end
+    if npc.frail or npc.pot or not square or not L.leashed(square) or L.feared(npc, square) or R.notYet(npc, now, true) then return false end
     npc.homeAt = now + R.HOME_MS
     return act.goTo(npc, square, "home", true)
 end
@@ -148,6 +158,7 @@ function R.onward(npc, now, act)
     if way then
         local dx, dy = way.square:getX() - x, way.square:getY() - y
         local far = math.max(1, math.sqrt(dx * dx + dy * dy))
+        K.Plan.setOut(npc, L.stock(body), "on", far)
         known.bearing = { x = dx / far, y = dy / far }
         return true
     end

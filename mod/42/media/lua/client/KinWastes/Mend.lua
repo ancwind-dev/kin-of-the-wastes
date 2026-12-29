@@ -4,6 +4,10 @@
 --   with the best clean thing at hand; if there is none and it bleeds, clothes are torn up (first those not worn, then
 --   the smallest); with a dirty rag when nothing else is left; and before it bleeds to death, the trousers;
 --   a bandage that got dirty is changed when there is a clean one;
+--   with nobody about and time for it, the rest of what a player can do: a deep wound is sewn up, a burn washed, a broken
+--   bone splinted, a wound that festers disinfected; pills against pain and antibiotics are taken. What for: the aches of
+--   the arms take their strength (not even painkillers give that back, but stitches, splints and bandages do), pain keeps
+--   from sleep, and disinfecting hurts so much itself that arms are only done under a roof;
 --   glass in a wound is taken out first, or it bleeds for ever: with tweezers, else with the fingers, as a player does it;
 --   and off the broken glass on the floor before that, when the shoes are gone. Whoever is without shoes does not walk
 --   over it either: what lies on the way is picked up, as a player can do. Better shoes: KinWastes/Gear.
@@ -13,12 +17,19 @@ require "TimedActions/ISBaseTimedAction"
 require "TimedActions/ISApplyBandage"
 require "TimedActions/ISRemoveGlass"
 require "TimedActions/ISPickupBrokenGlass"
+require "TimedActions/ISDisinfect"
+require "TimedActions/ISStitch"
+require "TimedActions/ISSplint"
+require "TimedActions/ISCleanBurn"
+require "TimedActions/ISTakePillAction"
+require "TimedActions/ISEatFoodAction"
 
 local K = KinWastes
 local M = {
     LOOK_MS = 1000,         -- so often the body is looked over
     START_TILES = 6,        -- nobody standing closer than this ...
-    HUNTED_TILES = 10,      -- ... and nobody closer than this after it: begin
+    HUNTED_TILES = 10,      -- ... and nobody closer than this after it: begin ...
+    SLOW_TILES = 7,         -- ... or than this, when it bleeds and none of them sprints (seen in game, 0.0.36: bled to death ahead of four slow ones)
     STOP_TILES = 4,         -- somebody closer than this: leave off
     RETRY_MS = 3000,        -- after a try that failed
     MAX_FAILS = 3,          -- in a row: then PAUSE_MS without another try
@@ -30,6 +41,13 @@ local M = {
     AHEAD_TILES = 0.9,      -- without shoes: glass on the way is seen in time
     SWEEPS = 3,             -- tries to pick up the same glass
     SHEET_RAGS = 10,        -- as the recipe RipSheets
+    CALM_TILES = 12,        -- treatment that can wait: nobody on its feet closer than this ...
+    CALM_HUNTED = 18,       -- ... and nobody closer than this after it
+    FIRST_STOP = 40,        -- bleeding with less health than this: the bandage before everything else
+    PAIN = 2,               -- a painkiller from this level of the moodle on: it keeps from sleep
+    ALCOHOL = 0.4,          -- strong enough to disinfect with (ISHealthPanel, HDisinfect) ...
+    DOSE = 0.15,            -- ... and so many litres each time
+    WASH_POWER = 2,         -- a burn is washed with a bandage at least this good (HCleanBurn), and one is kept
     CLEAN = 10,             -- dirt and blood, in percent, that clothes to tear up may have
     KIT = 3,                -- at most this many rags to begin with
     RAG = "Base.RippedSheets",
@@ -222,6 +240,135 @@ local function wounds(body)
     return open, bleeding, stale, glass
 end
 
+----- treatment -----
+
+-- What a thing is good for besides bandaging, or nil
+function M.remedy(item)
+    local kind = item:getType()
+    if kind == "Pills" then return "painkiller" end
+    if kind == "SutureNeedle" then return "suture" end
+    if kind == "Splint" then return "splint" end
+    if instanceof(item, "Food") then
+        return item:getReduceInfectionPower() > 0 and item:getHungChange() >= 0 and "antibiotics" or nil
+    end
+    if item:hasTag(ItemTag.REMOVE_GLASS) or kind == "Tweezers" or kind == "SutureNeedleHolder" then return "tweezers" end
+    if item:hasTag(ItemTag.SEWING_NEEDLE) then return "needle" end
+    if item:hasTag(ItemTag.THREAD) then return "thread" end
+    local fluid = item:getFluidContainer()
+    if fluid then
+        local much = fluid:getAmount()
+        return much > M.DOSE and fluid:getProperties():getAlcohol() / much + 0.001 >= M.ALCOHOL and "alcohol" or nil
+    end
+    return instanceof(item, "DrainableComboItem") and item:getAlcoholPower() == 4 and "alcohol" or nil
+end
+
+local STICKS = { Plank = true, TreeBranch2 = true, WoodenStick2 = true, TreeBranch = true, WoodenStick = true }
+function M.isStick(item)
+    return STICKS[item:getType()] == true
+end
+
+-- All of that in the pockets and in the bag, one of each kind; what is at hand comes first
+local function kit(body)
+    local out, bag = {}, K.Gear.bag(body)
+    local function look(item)
+        local kind = M.remedy(item) or (M.isStick(item) and not body:isAttachedItem(item) and item ~= body:getPrimaryHandItem() and "stick") or nil
+        if kind and not out[kind] then out[kind] = item end
+        if item:getType() == "RippedSheets" and not out.rag then out.rag = item end
+    end
+    each(body:getInventory():getItems(), look)
+    if bag then each(bag:getInventory():getItems(), look) end
+    return out
+end
+
+local UNSPLINTED = { [BodyPartType.Head] = true, [BodyPartType.Torso_Upper] = true, [BodyPartType.Torso_Lower] = true }
+local function broken(part)
+    return part:getFractureTime() > 0 and part:getSplintFactor() == 0 and not part:stitched() and not UNSPLINTED[part:getType()]
+end
+
+-- The parts whose pain weakens a blow (CombatManager.getDamage)
+local function isArm(part)
+    local where = tostring(BodyPartType.ToString(part:getType()))
+    return where:find("^Hand_") ~= nil or where:find("^ForeArm_") ~= nil or where:find("^UpperArm_") ~= nil
+end
+
+-- What ails it and cannot be helped with what it has: { alcohol = true, ... }, or nil
+function M.lacks(body)
+    local have, out = kit(body), nil
+    local function miss(kind)
+        out = out or {}
+        out[kind] = true
+    end
+    each(body:getBodyDamage():getBodyParts(), function(part)
+        if part:isInfectedWound() and not have.alcohol and not have.antibiotics then
+            miss("alcohol")
+            miss("antibiotics")
+        end
+        if part:isDeepWounded() and not have.suture and not (have.needle and have.thread) then
+            miss("suture")
+            miss(have.needle and "thread" or "needle")
+        end
+        if broken(part) and not have.splint and not have.stick then
+            miss("splint")
+            miss("stick")
+        end
+    end)
+    if body:getMoodles():getMoodleLevel(MoodleType.PAIN) >= M.PAIN and not have.painkiller then miss("painkiller") end
+    return out
+end
+
+-- What would do most good now, for one wound; nil when that is all. It takes the bandage off for it only when there is
+-- another one to put on.
+local function forPart(part, have, clean, spare, roof)
+    local covered = part:bandaged()
+    if covered and not clean then return nil end
+    local foul, deep = part:isInfectedWound(), part:isDeepWounded() and not part:haveGlass()
+    local job
+    if have.alcohol and part:getAlcoholLevel() <= 0 and (roof or not isArm(part))
+            and (foul or not covered and (deep or part:getBiteTime() > 0 or part:getCutTime() > 0)) then
+        job = { kind = "disinfect", item = have.alcohol }
+    elseif deep and (have.suture or have.needle and have.thread) then
+        job = { kind = "stitch", item = have.suture or have.thread, also = not have.suture and have.needle or nil }
+    elseif part:isNeedBurnWash() and spare then
+        job = { kind = "wash", item = spare }
+    elseif broken(part) and (have.splint or have.stick and have.rag) then
+        job = { kind = "splint", item = have.splint or have.stick, also = not have.splint and have.rag or nil }
+    end
+    if not job then return nil end
+    if covered then return { kind = "unwrap", part = part, why = job.kind } end
+    job.part = part
+    return job
+end
+
+local function care(npc, clean)
+    local body = npc.body
+    if npc.order.hurry or KinNative.standing(body, M.CALM_TILES) > 0 or KinNative.hunters(body, M.CALM_HUNTED, false) > 0 then return nil end
+    local here = body:getCurrentSquare()
+    local roof = here ~= nil and here:getRoom() ~= nil
+    -- Not in the middle of the street, on its way somewhere: there
+    if npc.order.kind == "go" and not roof then return nil end
+    local have, best, bestPain = kit(body), nil, 0
+    local spare = clean and clean:getBandagePower() >= M.WASH_POWER and M.supply(body) > 1 and clean or nil
+    each(body:getBodyDamage():getBodyParts(), function(part)
+        local job = forPart(part, have, clean, spare, roof)
+        if job and (not best or part:getPain() > bestPain) then best, bestPain = job, part:getPain() end
+    end)
+    if not best then
+        local foul = false
+        each(body:getBodyDamage():getBodyParts(), function(part) foul = foul or part:isInfectedWound() end)
+        if foul and have.antibiotics and body:getReduceInfectionPower() <= 0 then
+            best = { kind = "antibiotics", item = have.antibiotics }
+        elseif have.painkiller and body:getPainEffect() <= 0 and body:getMoodles():getMoodleLevel(MoodleType.PAIN) >= M.PAIN then
+            best = { kind = "painkiller", item = have.painkiller }
+        end
+    end
+    if not best then return nil end
+    -- First out of the bag with it
+    for _, item in ipairs({ best.item or false, best.also or false }) do
+        if item and not body:getInventory():contains(item) then return { kind = "fetch", item = item } end
+    end
+    return best
+end
+
 -- What to do next, or nil. urgent: only what bleeds
 local function plan(npc, urgent)
     local body = npc.body
@@ -229,10 +376,18 @@ local function plan(npc, urgent)
     if glass and not urgent then
         -- Under a bandage nobody gets at it
         if glass:bandaged() then return { kind = "unwrap", part = glass, glass = true } end
+        if not tweezers(body) then
+            local tool = kit(body).tweezers
+            if tool then return { kind = "fetch", item = tool } end
+        end
         return { kind = "glass", part = glass, bare = not tweezers(body) }
     end
-    if not part and (urgent or not stale) then return nil end
     local clean, dirty = bandages(body)
+    if not urgent and not (bleeding and body:getBodyDamage():getOverallBodyHealth() < M.FIRST_STOP) then
+        local job = care(npc, clean)
+        if job then return job end
+    end
+    if not part and (urgent or not stale) then return nil end
     if part and clean and (bleeding or not urgent) then return { kind = "bandage", part = part, item = clean } end
     if part and bleeding then
         local item = clothes(body)
@@ -255,21 +410,50 @@ local function name(m)
     if m.kind == "tear" then return "tearing up " .. m.item:getFullType() end
     if m.kind == "glass" then return "pulling the glass out of " .. where .. (m.bare and " with my fingers" or " with tweezers") end
     if m.glass then return "the bandage off, there is glass in it: " .. where end
-    if m.kind == "unwrap" then return "taking the dirty bandage off: " .. where end
+    if m.kind == "unwrap" then return m.why and "the bandage off, there is more to do (" .. m.why .. "): " .. where or "taking the dirty bandage off: " .. where end
+    if m.kind == "fetch" then return "out of the bag with it: " .. m.item:getFullType() end
+    if m.kind == "disinfect" then return string.format("disinfecting %s with %s%s", where, m.item:getFullType(), m.part:isInfectedWound() and ", it festers" or "") end
+    if m.kind == "stitch" then return "sewing up " .. where .. " with " .. m.item:getFullType() end
+    if m.kind == "wash" then return "washing the burn: " .. where end
+    if m.kind == "splint" then return "splinting " .. where .. " with " .. m.item:getFullType() end
+    if m.kind == "painkiller" then return "taking a painkiller" end
+    if m.kind == "antibiotics" then return "taking antibiotics" end
     return "bandaging " .. where .. " with " .. m.item:getFullType()
 end
 
 local function done(npc, m)
     if m.kind == "tear" then return not npc.body:getInventory():contains(m.item) end
     if m.kind == "glass" then return not m.part:haveGlass() end
+    if m.kind == "fetch" then return npc.body:getInventory():contains(m.item) end
+    if m.kind == "disinfect" then return m.part:getAlcoholLevel() > 0 end
+    if m.kind == "stitch" then return m.part:stitched() end
+    if m.kind == "wash" then return not m.part:isNeedBurnWash() end
+    if m.kind == "splint" then return m.part:getSplintFactor() > 0 end
+    if m.kind == "painkiller" then return npc.body:getPainEffect() > 0 end
+    if m.kind == "antibiotics" then return npc.body:getReduceInfectionPower() > 0 end
     return m.part:bandaged() == (m.kind == "bandage")
 end
 
 local function safe(body, begun, flying)
     if begun then return KinNative.standing(body, M.STOP_TILES) == 0 and KinNative.hunters(body, M.STOP_TILES + 1, false) == 0 end
-    return KinNative.standing(body, flying and M.START_TILES or M.STOP_TILES) == 0
-        and KinNative.hunters(body, M.HUNTED_TILES, false) == 0
+    if KinNative.standing(body, flying and M.START_TILES or M.STOP_TILES) > 0 then return false end
+    if KinNative.hunters(body, M.HUNTED_TILES, false) == 0 then return true end
+    return body:getBodyDamage():getNumPartsBleeding() > 0 and KinNative.sprinters(body, M.HUNTED_TILES) == 0
+        and KinNative.hunters(body, M.SLOW_TILES, false) == 0
 end
+
+-- The game's own actions
+local ACTIONS = {
+    tear = function(body, m) return Rip:new(body, m.item) end,
+    glass = function(body, m) return ISRemoveGlass:new(body, body, m.part, m.bare) end,
+    fetch = function(body, m) return K.Gear.Take:new(body, m.item, K.Gear.bag(body):getInventory(), body:getInventory()) end,
+    disinfect = function(body, m) return ISDisinfect:new(body, body, m.item, m.part) end,
+    stitch = function(body, m) return ISStitch:new(body, body, m.item, m.part, true) end,
+    wash = function(body, m) return ISCleanBurn:new(body, body, m.item, m.part) end,
+    splint = function(body, m) return ISSplint:new(body, body, m.also, m.item, m.part, true) end,
+    painkiller = function(body, m) return ISTakePillAction:new(body, m.item) end,
+    antibiotics = function(body, m) return ISEatFoodAction:new(body, m.item, 1) end,
+}
 
 -- Losing blood, and there is something to stop it with
 function M.urgent(body)
@@ -278,6 +462,48 @@ function M.urgent(body)
     if not bleeding then return false end
     local clean, dirty = bandages(body)
     return clean ~= nil or dirty ~= nil or clothes(body, true) ~= nil
+end
+
+-- For the debug window
+function M.describe(npc)
+    local body, said, ails = npc.body, {}, {}
+    local have = kit(body)
+    for _, kind in ipairs({ "alcohol", "painkiller", "antibiotics", "suture", "needle", "thread", "tweezers", "splint" }) do
+        if have[kind] then table.insert(said, kind) end
+    end
+    each(body:getBodyDamage():getBodyParts(), function(part)
+        local what = {}
+        if part:isDeepWounded() then table.insert(what, "deep") end
+        if part:stitched() then table.insert(what, "sewn") end
+        if part:haveGlass() then table.insert(what, "glass") end
+        if part:isInfectedWound() then table.insert(what, "festers") end
+        if part:getFractureTime() > 0 then table.insert(what, part:getSplintFactor() > 0 and "splinted" or "broken") end
+        if part:isNeedBurnWash() then table.insert(what, "burnt") end
+        if #what > 0 then table.insert(ails, tostring(BodyPartType.ToString(part:getType())) .. " " .. table.concat(what, "+")) end
+    end)
+    return string.format("has %s; ails: %s; pain %d%s, arms %.2f", #said > 0 and table.concat(said, ", ") or "no medicine",
+        #ails > 0 and table.concat(ails, ", ") or "nothing", body:getMoodles():getMoodleLevel(MoodleType.PAIN),
+        body:getPainEffect() > 0 and " (painkiller works)" or "", KinNative.force(body))
+end
+
+-- Out of the debug window: something to treat, and something to treat it with
+function M.give(npc)
+    if npc.dead then return end
+    for _, name in ipairs({ "AlcoholWipes", "Pills", "Antibiotics", "SutureNeedle", "Tweezers", "Splint", "Bandage", "Bandage" }) do
+        npc.body:getInventory():AddItem("Base." .. name)
+    end
+    npc.mendAt = nil
+    K.log("given by the player: a first aid kit", npc)
+end
+
+function M.maul(npc)
+    if npc.dead then return end
+    local parts = npc.body:getBodyDamage():getBodyParts()
+    local part = parts:get(ZombRand(parts:size()))
+    part:generateDeepWound()
+    part:setInfectedWound(true)
+    npc.mendAt = nil
+    K.log("a deep wound that festers, by the player: " .. tostring(BodyPartType.ToString(part:getType())), npc)
 end
 
 function M.equip(body)
@@ -400,9 +626,7 @@ function M.think(npc, now, act, flying)
         K.note(npc, "on my feet: " .. (shoes and string.format("%s %d/%d", shoes:getType(), shoes:getCondition(), shoes:getConditionMax()) or "nothing"))
     end
     m.since = now
-    m.action = m.kind == "tear" and Rip:new(body, m.item)
-        or m.kind == "glass" and ISRemoveGlass:new(body, body, m.part, m.bare)
-        or ISApplyBandage:new(body, body, m.item, m.part, m.kind == "bandage")
+    m.action = ACTIONS[m.kind] and ACTIONS[m.kind](body, m) or ISApplyBandage:new(body, body, m.item, m.part, m.kind == "bandage")
     npc.mending = m
     act.start(npc, m.action)
     return true

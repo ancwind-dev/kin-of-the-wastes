@@ -207,13 +207,16 @@ local function property(object, name)
     return properties and properties:get(name) or nil
 end
 
+-- Clean water: nil for none, or what it is worse by than a tap, in tiles
+function N.tapWorth(object)
+    if instanceof(object, "IsoWorldInventoryObject") or instanceof(object, "IsoClothingWasher")
+            or instanceof(object, "IsoClothingDryer") then return nil end
+    if not object:hasWater() or object:isTaintedWater() or object:getFluidAmount() < N.TAP_LITRES then return nil end
+    return property(object, "CustomName") == "Toilet" and 20 or 0
+end
+
 local function findTap(npc, now)
-    return search(npc, now, N.HOUSE_TILES, function(object)
-        if instanceof(object, "IsoWorldInventoryObject") or instanceof(object, "IsoClothingWasher")
-                or instanceof(object, "IsoClothingDryer") then return nil end
-        if not object:hasWater() or object:isTaintedWater() or object:getFluidAmount() < N.TAP_LITRES then return nil end
-        return property(object, "CustomName") == "Toilet" and 20 or 0
-    end)
+    return search(npc, now, N.HOUSE_TILES, N.tapWorth)
 end
 
 -- Somebody of ours has it already
@@ -258,8 +261,9 @@ local function findShelter(npc, tried, only)
                 each(house:getRooms(), function(room)
                     local square = room:getIsoRoom() and room:getZ() == 0 and room:getFreeSquare()
                     if not square or not square:getRoom() or not L.leashed(square) then return end
-                    local gap = L.tiles(body, square)
-                    if (best and gap >= bestGap) or L.feared(npc, square)
+                    local worse, ban = K.Memory.peril(npc, square)
+                    local gap = L.tiles(body, square) + worse
+                    if (best and gap >= bestGap) or ban or L.feared(npc, square)
                             or KinNative.crowd(body, square:getX(), square:getY(), L.CROWD_TILES) >= L.crowd() then return end
                     best, bestGap = { square = square, id = id }, gap
                 end)
@@ -364,6 +368,11 @@ end
 
 local function plan(npc, now, s)
     local thirsty, hungry, C = level(N.THIRST, s.thirst), level(N.HUNGER, s.hunger), K.Kitchen
+    -- About to go out for longer (KinWastes/Plan): not only when it has to
+    if npc.packing then
+        if s.thirst >= K.Plan.THIRST then thirsty = math.max(1, thirsty) end
+        if s.hunger >= K.Plan.HUNGER then hungry = math.max(1, hungry) end
+    end
     if thirsty == 0 then tell(npc, "thirst", nil) end
     if hungry == 0 then tell(npc, "hunger", nil) end
     if not sleepy(s) then tell(npc, "sleep", nil) end
@@ -757,6 +766,7 @@ function N.think(npc, now, act)
     if not safe and not urgent then return false end
     local job = plan(npc, now, s)
     if not job or not (safe or quick(body, job)) then return false end
+    if job.tap then K.Memory.found(npc, job.tap) end
     npc.heading = nil
     L.drop(npc)
     if job.kind == "shelter" then

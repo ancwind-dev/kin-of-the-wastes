@@ -17,9 +17,12 @@ require "KinWastes/Journal"
 require "KinWastes/Mend"
 require "TimedActions/ISBaseTimedAction"
 require "KinWastes/Gear"
+require "KinWastes/Dress"
 
 local K = KinWastes
 local L = {
+    -- Remedies (KinWastes/Mend): so many of each it takes along when it sees them, but goes nowhere for them unless it is ill
+    MEDICINE = { alcohol = 2, painkiller = 1, antibiotics = 1, suture = 2, needle = 1, thread = 1, tweezers = 1, splint = 1 },
     WANT = { bandage = 5, food = 1.0, water = 1.0 },   -- bandages; food by the hunger it stills (1 is all of it); litres
     STOCK = { bandage = 8, food = 3.0, water = 2.0 },   -- having that, it goes on until it has this ...
     LOAD = 0.75,            -- ... but not when it carries more than this part of what it can
@@ -29,7 +32,8 @@ local L = {
     CROWD = 3,              -- where it sees so many zombies ...
     CROWD_FAST = 2,         -- (so many where at least half of all zombies sprint: they look alike until they run)
     CROWD_TILES = 6,        -- ... this close to a place it does not go by itself
-    NEAR_TILES = 8,         -- nobody on its feet closer than this ...
+    NEAR_TILES = 7,         -- nobody on its feet closer than this ... (as Npc.FIGHT_TILES: with 8 one in between was no
+                            -- fight and no peace either, and it stood there; seen in game, 0.0.36)
     HUNTED_TILES = 12,      -- ... and nobody after it closer than this, or behind a wall ...
     BEHIND_TILES = 5,       -- ... closer than this
     FEAR_TILES = 14,        -- so far around the place where a flight began, and the one it was going to ...
@@ -70,6 +74,9 @@ K.Loot = L
 -- What a player expects to find in there
 local HINTS = { medicine = "bandage", fridge = "food", freezer = "food", counter = "food", overhead = "food",
     shelves = "food", dresser = "bandage", wardrobe = "bag", locker = "bag", crate = "weapon", metal_shelves = "weapon", toolcabinet = "weapon" }
+
+-- ... and where clothes are, when it is cold
+local CLOTHES = { dresser = true, wardrobe = true, locker = true, clothingrack = true, clothingdryer = true, clothingdryerbasic = true }
 
 ----- what a thing is worth -----
 
@@ -138,10 +145,15 @@ L.litres, L.drinkable, L.edible = litres, drinkable, edible
 function L.stock(body)
     local s = K.Kitchen.nothing()
     s.bandage, s.food, s.water, s.weapons, s.best, s.bag = 0, 0, 0, {}, 0, K.Gear.bag(body)
+    s.medicine, s.ails = {}, K.Mend.lacks(body)
     s.rags = 0      -- what the clothes in the pockets would give
+    local stowed = false
     local function count(item)
+        local remedy = K.Mend.remedy(item)
+        if remedy then s.medicine[remedy] = (s.medicine[remedy] or 0) + 1 end
         K.Kitchen.count(body, item, s)
-        if K.Mend.tearable(item) and not body:isEquippedClothing(item) and (s.bag or not K.Gear.SLINGS[item:getFullType()]) then
+        -- What is in the bag is not for tearing up: the warm things are there
+        if not stowed and K.Mend.tearable(item) and not body:isEquippedClothing(item) and (s.bag or not K.Gear.SLINGS[item:getFullType()]) then
             s.rags = s.rags + K.Mend.yield(item)
         end
         if instanceof(item, "HandWeapon") then
@@ -153,15 +165,21 @@ function L.stock(body)
             if edible(item) then s.food = s.food - item:getHungChange() end
         else
             if K.Gear.SLINGS[item:getFullType()] then s.sling = true end
-            if K.Gear.isShoes(item) and K.Gear.goodShoes(item) then s.shoes = true end
+            if K.Gear.betterShoes(body, item) then s.shoes = true end
             local fluid = litres(item)
             if fluid and drinkable(fluid) then s.water = s.water + fluid:getAmount() end
         end
     end
     each(body:getInventory():getItems(), count)
+    stowed = true
     if s.bag then each(s.bag:getInventory():getItems(), count) end
+    stowed = false
     s.bandage = K.Mend.supply(body)
-    s.shoes = s.shoes or not K.Mend.soleless(body)
+    if not s.shoes and not K.Mend.soleless(body) then
+        s.shoes = true
+        s.slippers = K.Dress.slowShoes(body:getWornItem(ItemBodyLocation.SHOES))
+    end
+    s.cold = K.Dress.cold(body)
     s.laden = body:getInventoryWeight() > L.LOAD * body:getMaxWeight()
     s.count, s.extra = count, {}
     return s
@@ -188,6 +206,15 @@ local function judge(body, item, s)
         if enough(s, "bandage") then return nil, 0, "bandages enough" end
         return "bandage", 100 + item:getBandagePower(), string.format("I have %d bandages", s.bandage)
     end
+    local remedy = K.Mend.remedy(item) or s.ails and s.ails.stick and K.Mend.isStick(item) and "stick" or nil
+    if remedy then
+        local have, pressing = s.medicine[remedy] or 0, s.ails and s.ails[remedy]
+        -- A needle and thread are what one takes without a real one
+        if have >= (L.MEDICINE[remedy] or 1) or (remedy == "needle" or remedy == "thread") and (s.medicine.suture or 0) > 0 then
+            return nil, 0, "medicine enough: " .. remedy
+        end
+        return "medicine", pressing and 110 or 75, string.format("%s, I have %d%s", remedy, have, pressing and " and need it" or "")
+    end
     local use, much, reason = K.Kitchen.judge(body, item, s)
     if use ~= false then return use, much, reason end
     if instanceof(item, "HandWeapon") then
@@ -207,14 +234,19 @@ local function judge(body, item, s)
     if not s.bag and not s.sling and s.bandage > 0 and K.Gear.SLINGS[item:getFullType()] then return "sling", 70, "I can make a bag of it" end
     if K.Gear.isBelt(body, item) then return "belt", 50, "to hang things on" end
     if K.Gear.isShoes(item) then
+        if s.slippers and K.Gear.betterShoes(body, item) then return "shoes", 60, "to run in" end
         if s.shoes then return nil, 0, "my shoes will do" end
         if not K.Gear.goodShoes(item) then return nil, 0, "no better than mine" end
         return "shoes", 85, "mine are done for"
     end
-    if K.Mend.tearable(item) then
-        if s.bandage + s.rags >= L.WANT.bandage then return nil, 0, "bandages enough" end
-        return "cloth", 90, string.format("to tear up, I have %d bandages", s.bandage)
+    local cloth = K.Mend.tearable(item)
+    if cloth and s.bandage + s.rags < L.WANT.bandage then return "cloth", 90, string.format("to tear up, I have %d bandages", s.bandage) end
+    if instanceof(item, "Clothing") then
+        local gain, why = K.Dress.worth(body, item)
+        if gain then return "clothes", (s.cold and 45 or 25) + math.min(30, gain), why end
+        return nil, 0, why
     end
+    if cloth then return nil, 0, "bandages enough" end
     if instanceof(item, "InventoryContainer") then
         if item:canBeEquipped() ~= ItemBodyLocation.BACK then return nil, 0, "not for the back" end
         if s.bag then return nil, 0, "I have a bag" end
@@ -237,6 +269,8 @@ local function judge(body, item, s)
     return nil, 0, "of no use to me"
 end
 
+L.judge = judge
+
 local function lacking(s)
     local out = {}
     if s.bandage < L.WANT.bandage then table.insert(out, "bandage") end
@@ -245,6 +279,8 @@ local function lacking(s)
     if s.water < L.WANT.water then table.insert(out, "water") end
     if not s.bag then table.insert(out, "bag") end
     if not s.shoes then table.insert(out, "shoes") end
+    if s.ails then table.insert(out, "medicine") end
+    if s.cold then table.insert(out, "clothes") end
     return out
 end
 
@@ -260,7 +296,7 @@ local function goals(s)
 end
 
 -- What it does not need at once goes into the bag; the rest has to be at hand (Mend looks only into the pockets)
-local STOWED = { food = true, water = true, vessel = true, tinder = true, tool = true }
+local STOWED = { food = true, water = true, vessel = true, tinder = true, tool = true, medicine = true }
 local function destination(body, item, kind, s)
     local inventory, weight = body:getInventory(), item:getActualWeight()
     local function fits(place)
@@ -338,7 +374,7 @@ local function leashed(square)
     return tiles(player, square) <= L.LEASH
 end
 
--- What the NPC knows of the world; for now only where it has been. Texts and numbers only: it is saved, and the objects
+-- What the NPC knows of the world: where it has been, and what it keeps in mind (KinWastes/Memory). Texts and numbers only: it is saved, and the objects
 -- of the game are other ones each time the place is loaded.
 local function memory(npc)
     npc.known = npc.known or { searched = {}, rooms = {}, houses = {}, been = {} }
@@ -420,7 +456,7 @@ local function inSight(body, f)
     end
 end
 
-L.tiles, L.leashed, L.standAt, L.reaches, L.inSight = tiles, leashed, standAt, reaches, inSight
+L.tiles, L.leashed, L.standAt, L.reaches, L.inSight, L.containersOn, L.markOf = tiles, leashed, standAt, reaches, inSight, containersOn, markOf
 
 -- The best thing to pick up from the floor
 local function nextOnFloor(npc)
@@ -485,6 +521,8 @@ local function nextContainer(npc, need)
         count = count + 1
         local corpse = instanceof(container:getParent(), "IsoDeadBody")
         local hint = corpse and "shoes" or HINTS[container:getType()]
+        if container:getType() == "medicine" and wanted.medicine then hint = "medicine" end
+        if wanted.clothes and (corpse or CLOTHES[container:getType()]) then hint = "clothes" end
         local seen = npc.spotted and npc.spotted[mark]
         local cost = tiles(body, square) - (seen and L.SPOTTED or 0) - (hint and wanted[hint] and L.HINT or 0)
         if best and cost >= best.cost or claimed(npc, container) then return end
@@ -550,6 +588,15 @@ function L.fear(npc, now)
     end
 end
 
+-- What it cannot wait for any longer, or nil
+local function desperate(body)
+    local must
+    for name, most in pairs(L.DESPERATE) do
+        if body:getStats():get(CharacterStat[name]) >= most then must = string.lower(name) end
+    end
+    return must
+end
+
 -- Why it is in no state to go anywhere, or nil. Remembered until it is clearly better: npc.frail
 function L.frail(npc)
     local health, force = npc.body:getBodyDamage():getOverallBodyHealth(), KinNative.force(npc.body)
@@ -559,11 +606,7 @@ function L.frail(npc)
     if why and not npc.frail then K.log("in no state to go far or to search out here: " .. why .. ". Under a roof first, and rest", npc) end
     if npc.frail and not why then K.log(string.format("well enough again: health %.0f, arms %.2f", health, force), npc) end
     npc.frail = why
-    local stats = npc.body:getStats()
-    local must
-    for name, most in pairs(L.DESPERATE) do
-        if stats:get(CharacterStat[name]) >= most then must = string.lower(name) end
-    end
+    local must = desperate(npc.body)
     if why and must and npc.mustTold ~= must then K.log("in no state to go, " .. why .. ", but I have to: " .. must, npc) end
     npc.mustTold = why and must or nil
     return not must and why or nil
@@ -585,7 +628,7 @@ local function houseOf(square)
     return building and building:getDef() or nil
 end
 
-L.feared, L.houseOf, L.memory = feared, houseOf, memory
+L.feared, L.houseOf, L.memory, L.lacking, L.desperate = feared, houseOf, memory, lacking, desperate
 
 -- So many together are too many to go near them
 function L.crowd()
@@ -607,8 +650,10 @@ local function nextRoom(npc, house, limit)
             npc.shunned = K.Alarm.shunned(npc, square) and "where the alarm went off" or "where I had to run from"
             return
         end
-        if KinNative.crowd(npc.body, square:getX(), square:getY(), L.CROWD_TILES) >= L.crowd() then
+        local count = KinNative.crowd(npc.body, square:getX(), square:getY(), L.CROWD_TILES)
+        if count >= L.crowd() then
             npc.shunned = "where zombies stand about"
+            K.Memory.crowd(npc, square:getX(), square:getY(), count)
             return
         end
         best, bestGap = { room = room, square = square }, gap
@@ -616,10 +661,12 @@ local function nextRoom(npc, house, limit)
     return best
 end
 
--- The nearest house with something left to search; or, with cost(square), the cheapest it has not been in at all
-local function nextHouse(npc, cost)
+-- The nearest house with something left to search; or, with cost(square), the cheapest it has not been in at all. And how
+-- far that is, with what it remembers of crowds there. sign(house): how much nearer it seems for what it is, and that
+local function nextHouse(npc, cost, sign)
     local body, known, seen, best, bestGap = npc.body, memory(npc), {}, nil, nil
     local cx, cy, shunned = math.floor(body:getX()), math.floor(body:getY()), false
+    local must = desperate(body)
     for x = cx - L.HOUSE_TILES, cx + L.HOUSE_TILES, 4 do
         for y = cy - L.HOUSE_TILES, cy + L.HOUSE_TILES, 4 do
             -- A cellar can be a house of its own
@@ -628,9 +675,16 @@ local function nextHouse(npc, cost)
                 local id = house and house:getIDString()
                 if house and not seen[id] and not known.houses[id] and not (cost and known.been[id]) then
                     seen[id] = true
-                    local way = nextRoom(npc, house, not cost and bestGap or nil)
+                    local bonus, name = 0, nil
+                    if sign then bonus, name = sign(house) end
+                    local way = nextRoom(npc, house, not cost and bestGap and bestGap + bonus or nil)
                     shunned = shunned or npc.shunned
                     local gap = way and (cost and cost(way.square) or tiles(body, way.square))
+                    if way then
+                        local worse, ban = K.Memory.peril(npc, way.square)
+                        gap, way.sign = gap + worse - bonus, name
+                        if ban and not must then way, shunned = nil, "where I have seen a crowd" end
+                    end
                     if way and (way.square:getZ() == 0 or not cost and house:isBasement()) and (not best or gap < bestGap) then
                         best, bestGap = way, gap
                     end
@@ -639,8 +693,10 @@ local function nextHouse(npc, cost)
         end
     end
     npc.shunned = shunned
-    return best
+    return best, bestGap
 end
+
+L.nextHouse = nextHouse
 
 ----- doing it -----
 
@@ -677,6 +733,7 @@ local function lookAhead(npc, now, act)
         KinNative.threats(body, L.FEAR_TILES)), npc)
     shun(npc, now, x, y)
     shun(npc, now, goal.x, goal.y)
+    K.Memory.crowd(npc, x, y, count)
     local from = npc.heading and npc.heading.from or order.start
     local back = order.back
     K.Npc.rest(npc)
@@ -698,6 +755,7 @@ end
 
 local function forget(npc, job, why)
     memory(npc).searched[job.mark] = true
+    K.Memory.unreachable(npc, job.mark)
     K.log("leaving " .. job.name .. " at " .. where(job.square) .. ": " .. why, npc)
     npc.loot = nil
 end
@@ -708,6 +766,8 @@ local function begin(npc, act, step, action)
     act.start(npc, action)
     return true
 end
+
+local HEAVY, FAILED = "too heavy for me now", "I could not take it"
 
 -- The best thing in there, where it would go, and what is said about the rest. s: with what it is about to take from there
 local function pick(npc, place, s, taking)
@@ -720,9 +780,9 @@ local function pick(npc, place, s, taking)
         count = count + 1
         local kind, worth, why = judge(body, item, s)
         if kind and K.Kitchen.isPot(item) then kind, why = nil, "somebody is cooking here" end
-        if kind and place.failed[item] then kind, why = nil, "I could not take it" end
+        if kind and place.failed[item] then kind, why = nil, FAILED end
         local to = kind and destination(body, item, kind, s)
-        if kind and not to then kind, why = nil, "too heavy for me now" end
+        if kind and not to then kind, why = nil, HEAVY end
         if kind then
             if not best or worth > best.worth then best = { item = item, kind = kind, worth = worth, why = why, to = to } end
         else
@@ -734,12 +794,16 @@ end
 
 -- Done with that place: nothing in it (any more) that is of use
 local function finish(npc, place, left, count)
+    -- It would have wanted that: no reason to come back at once
+    local refused = false
+    for _, line in ipairs(left) do refused = refused or line:find(HEAVY, 1, true) ~= nil or line:find(FAILED, 1, true) ~= nil end
     local more = #left - L.LISTED
     while #left > L.LISTED do table.remove(left) end
     K.log(string.format("searched %s at %s: took %d, left %d%s%s", place.name, where(place.square), place.taken, count,
         #left > 0 and ": " .. table.concat(left, ", ") or "", more > 0 and " and " .. more .. " more" or ""), npc)
     memory(npc).searched[place.mark] = true
     npc.spotted[place.mark] = nil
+    K.Memory.left(npc, place, refused)
 end
 
 -- The eyes: into one cupboard after the other, all there is in reach. What is of no use is done with, the rest is kept in
@@ -793,7 +857,7 @@ local function bestInReach(npc)
 end
 
 -- After these the rest is judged anew, with the thing in its place
-local SORTED = { weapon = true, bag = true, belt = true, shoes = true, sling = true, tool = true }
+local SORTED = { weapon = true, bag = true, belt = true, shoes = true, sling = true, tool = true, clothes = true }
 
 -- All it wants from there and would put in the same place, in the order of worth
 local function batch(npc, place, first)
@@ -974,7 +1038,7 @@ local function passing(npc, now, act)
 end
 
 -- The journey it sent itself on is over: did it get there?
-local function arrived(npc)
+local function arrived(npc, now)
     local goal, known = npc.heading, memory(npc)
     npc.heading = nil
     if not goal then return end
@@ -982,6 +1046,9 @@ local function arrived(npc)
         K.note(npc, "I had to run from there, maybe later")
         return
     end
+    local there = npc.body:getCurrentSquare()
+    if there and (houseOf(there) and houseOf(there):getIDString() or "") == goal.house then K.Plan.arrived(npc) end
+    if goal.recall then return K.Memory.arrived(npc, now, goal) end
     local here = npc.body:getCurrentSquare()
     local room, house = here and here:getRoom(), houseOf(here)
     -- A room it did get into counts as searched only when nothing is left in it
@@ -1027,6 +1094,13 @@ function L.describe(npc)
         s.food * 100, s.water, s.best, s.bag and "a bag" or "no bag", K.Gear.describe(npc.body), npc.body:getInventoryWeight(), npc.body:getMaxWeight(), want)
 end
 
+-- Now that it lacks something it did not care for: what it has gone through is worth another look
+local function recall(npc, test)
+    local searched, again = memory(npc).searched, {}
+    for mark in pairs(searched) do if test(mark) then table.insert(again, mark) end end
+    for _, mark in ipairs(again) do searched[mark] = nil end
+end
+
 -- True while it is busy with that. act comes from Npc.lua.
 function L.think(npc, now, act)
     local body, order = npc.body, npc.order
@@ -1048,7 +1122,9 @@ function L.think(npc, now, act)
         npc.gaze = nil      -- a look cut short does not count
         return false
     end
-    if npc.heading then arrived(npc) end
+    if npc.heading then
+        arrived(npc, now)
+    end
     -- After a fight, a flight or a bandage it may be somewhere else: choose anew from here
     -- (while it only looks the hands are free: then what it was at tells)
     if npc.loot and (npc.loot.action and npc.action ~= npc.loot.action or npc.loot.state and npc.state ~= npc.loot.state) then
@@ -1067,14 +1143,20 @@ function L.think(npc, now, act)
     -- Those on the dead were none of its business as long as its own were good
     if s.shoes then npc.soleless = nil elseif not npc.soleless then
         npc.soleless = true
-        local searched, again = memory(npc).searched, {}
-        for mark in pairs(searched) do if mark:find("^corpse") then table.insert(again, mark) end end
-        for _, mark in ipairs(again) do searched[mark] = nil end
+        recall(npc, function(mark) return mark:find("^corpse") end)
         K.log("my shoes are done for: I need others, off the dead if need be", npc)
     end
+    -- Nor were warm things in summer
+    if not s.cold then npc.chilled = nil elseif not npc.chilled then
+        npc.chilled = true
+        recall(npc, function(mark) return mark:find("^corpse") or CLOTHES[mark:match("^%S+ (%S+)") or ""] end)
+        K.log("I am cold: " .. K.Dress.describe(npc) .. ". I need clothes, out of the wardrobes or off the dead", npc)
+    end
     local need, want = goals(s)
+    K.Plan.think(npc, s, need)
     if #need == 0 then
         npc.lootAt = now + L.REST_MS
+        K.Plan.back(npc, s, need)
         if not npc.content then K.log("I have all I need: " .. L.describe(npc), npc) end
         npc.content = true
         return K.Road.onward(npc, now, act)
@@ -1101,6 +1183,10 @@ function L.think(npc, now, act)
     if house then
         if room then known.been[house:getIDString()] = true end
         local way = nextRoom(npc, house)
+        K.Memory.over(npc, way ~= nil)
+        -- What it left here itself is no journey, and needs no reason to set out
+        local best, cost = K.Memory.best(npc, s, need, true)
+        if best and (not way or cost < tiles(body, way.square)) then return K.Memory.go(npc, act, best) end
         if way then return head(npc, act, way, "nothing more here, the next room: " .. tostring(way.room:getName())
             .. (way.room:getZ() < 0 and " in the cellar" or "")) end
         if not npc.shunned and not known.houses[house:getIDString()] then
@@ -1108,6 +1194,8 @@ function L.think(npc, now, act)
             K.log("this house is searched", npc)
         end
     end
+    if not house then K.Memory.over(npc, false) end
+    K.Plan.back(npc, s, need)
     if frail then
         npc.lootAt = now + L.REST_MS
         if npc.stayTold ~= frail then K.note(npc, "the next house has to wait: " .. frail) end
@@ -1120,8 +1208,13 @@ function L.think(npc, now, act)
         return false
     end
     if K.Road.notYet(npc, now) then return false end
-    local way = nextHouse(npc)
-    if way then return head(npc, act, way, "a house I have not been to, " .. want) end
+    if K.Road.homeTime(npc) and K.Road.homeward(npc, now, act) then return true end
+    local go = K.Plan.choose(npc, s, need)
+    if go then
+        K.Plan.setOut(npc, s, go.kind, go.tiles)
+        if go.best then return K.Memory.go(npc, act, go.best) end
+        return head(npc, act, go.way, (go.way.sign and "there is a sign, " .. go.way.sign .. ", " or "a house I have not been to, ") .. want)
+    end
     npc.lootAt = now + L.REST_MS
     if not npc.told then
         K.log("nothing left to search around here" .. (npc.shunned and " but " .. npc.shunned

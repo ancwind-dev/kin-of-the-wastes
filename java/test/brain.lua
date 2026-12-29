@@ -247,7 +247,7 @@ for _ = 1, 300 do
     tick(1)
     if npc.body.aim then tired = tired + 1 end
 end
-assert(math.abs(npc.body.x - home) < 0.3, "does not climb over to it: " .. npc.body.x - home)
+assert(npc.body.x < home - 5, "does not climb over to it, and does not stand there either: " .. npc.body.x - home)
 assert(tired > 10 and tired < 200, "waits for it, but not all the time: " .. tired)
 zombie = nil
 tick(200)
@@ -521,7 +521,11 @@ assert(npc.state == "going to search" and npc.loot.container == corpse, "the cor
 -- somebody comes: leaves off, and goes on afterwards
 zombie = newZombie(npc.body.x + 7.7, npc.body.y)
 tick(3)
-assert(npc.loot == nil and npc.state == "holding", "not with a zombie about: " .. npc.state)
+-- (standing idle for one that knows nothing of it, too far for a fight, was the mark of 0.0.36)
+assert(npc.loot and npc.body.sneaks, "goes on for one that has not noticed it, but crouched: " .. npc.state)
+zombie.after, zombie.speed = npc.body, 0
+tick(3)
+assert(npc.loot == nil and npc.state ~= "going to search", "not with one after it: " .. npc.state)
 zombie.x = npc.body.x + 20
 tick(4)
 assert(npc.loot, "begins again")
@@ -535,7 +539,7 @@ assert(npc.body.hand == axe and pockets:contains(first), "the better weapon in h
 assert(K.Mend.supply(npc.body) == 5 and cabinet:count("RippedSheets") == 2, "takes no more bandages than it wants: " .. K.Mend.supply(npc.body))
 assert(counter:count("Crisps") == 0 and counter:count("WaterBottle") == 0, "food and water")
 assert(counter:count("Apple") == 1 and counter:count("Steak") == 1 and counter:count("Flour") == 1 and counter:count("Bleach") == 1
-    and counter:count("Whiskey") == 1, "nothing rotten, raw or poisonous")
+    and counter:count("Whiskey") == 0, "nothing rotten, raw or poisonous; whiskey is for wounds")
 assert(counter:count("TinnedBeans") == 0, "a can may be of use later")
 assert(not shut2.explored and fills == 4, "looks into each once, but not into a locked one: " .. fills)
 assert(npc.told and npc.state == "holding" and npc.body.said == 0, "then it rests: " .. npc.state)
@@ -1540,8 +1544,10 @@ do
                     local fluid = item:getFluidContainer()
                     fluid.Empty = function() fluid:set(0) end
                     fluid.addFluid = function(_, what, much) assert(what == "Water") fluid:set(much) end
-                elseif KINDS[kind] or kind:find("^%u%l+_") or kind:find("^Shoulder") or kind == "Trousers" or kind == "Boilersuit" or kind == "HolsterSimple" then
-                    item = newThing(kind, "Clothing", { getBodyLocation = kind, getCanHaveHoles = true, getConditionMax = 24 })
+                elseif KINDS[kind] or kind:find("^%u%l+_") or kind:find("^Shoulder") or kind:find("^%a+_") or kind == "Dungarees" or kind == "LongJohns" or kind:find("^Ice") or kind == "Trousers" or kind == "Boilersuit" or kind == "HolsterSimple" then
+                    local place = (kind:find("^Trousers") or kind:find("^Shorts") or kind == "Dungarees") and "pants" or kind:find("^Jacket") and "jacket"
+                        or kind:find("Mask") and "mask" or kind:find("^Hat_") and "hat" or kind
+                    item = newThing(kind, "Clothing", { getBodyLocation = place, getCanHaveHoles = true, getConditionMax = 24 })
                     item.left = 24
                     item.getCondition = function() return item.left end
                     item.getCondLossPerHole = function() return kind:find("^Shoes") and 12 or 4 end
@@ -1553,7 +1559,7 @@ do
                         end
                     end
                     local bare = kind:find("^Belt") or kind:find("^Holster")
-                    item.getCoveredParts = function() return list(bare and {} or { "torso" }) end
+                    item.getCoveredParts = function() return list(bare and {} or { { index = function() return 6 end } }) end
                 else
                     item = newThing(kind, "InventoryItem", {})
                 end
@@ -1589,6 +1595,38 @@ do
             end
         end
     end
+    -- no two alike, as the season is, and nothing in the pockets that did not fit
+    local function crowd_(year, warm)
+        local looks, count, pieces = {}, 0, {}
+        for _ = 1, 80 do
+            local _, b = make(nil, year, warm)
+            local names, places = {}, {}
+            for item in pairs(b.clothing) do
+                if instanceof(item, "Clothing") then
+                    local place = item:getBodyLocation()
+                    assert(not places[place], "two in one place: " .. item:getType())
+                    places[place] = true
+                    table.insert(names, item:getType())
+                    pieces[item:getType()] = (pieces[item:getType()] or 0) + 1
+                end
+            end
+            assert(places.pants or b.clothing and (pieces.Boilersuit or pieces.Boilersuit_BlueRed), "nobody goes without trousers")
+            for i = 0, b.inventory:getItems():size() - 1 do
+                local item = b.inventory:getItems():get(i)
+                assert(not instanceof(item, "Clothing") or item:getType() == "RippedSheets" or item:getType():find("^Necklace") or b.clothing[item], "left in the pockets: " .. item:getType())
+            end
+            table.sort(names)
+            local look = table.concat(names, " ")
+            if not looks[look] then looks[look], count = true, count + 1 end
+        end
+        local function of(pattern) local c = 0 for name, n in pairs(pieces) do if name:find(pattern) then c = c + n end end return c end
+        return count, of
+    end
+    local count, of = crowd_("hard", 28)
+    assert(count > 70 and of("^Shorts") > 5 and of("Padded") <= 6 and of("^Scarf") == 0 and of("^Jumper") == 0, "summer: " .. count .. " " .. of("^Shorts") .. " " .. of("Padded"))
+    assert(of("^Vambrace") + of("^Greave") + of("Pad_") + of("pad_") + of("Helmet") > 40, "armed against teeth")
+    count, of = crowd_("bare", -8)
+    assert(count > 70 and of("^LongJohns") > 60 and of("^Jacket") == 80 and of("^Shorts") == 0 and of("^Vambrace") == 0, "winter, without armour: " .. count .. " " .. of("^Jacket") .. " " .. of("^LongJohns") .. " " .. of("^Vambrace"))
     local story = told()
     assert(story:find("before all this I was a nurse; a year out here: hardened. Skills: ", 1, true) and story:find("dressed for -10 degrees: ", 1, true)
         and story:find("in my hands: ", 1, true), "the journal tells it")
@@ -3130,6 +3168,1253 @@ K.Loot.stock = stocked
 dawn, dusk = nil, nil
 end
 road()
+
+-- treatment and not being noticed (0.0.37)
+function care()
+local M, H = K.Mend, K.Stealth
+local function wipes() return newThing("AlcoholWipes", "DrainableComboItem", { getAlcoholPower = 4 }) end
+local function sewing(kind, tag) return newTool(kind, tag) end
+local function ill(what, ...)
+    fresh()
+    npc.order = { kind = "hold", strict = true }
+    npc.noLoot, cured, npc.body.dulled, npc.body.fights = true, "", nil, nil
+    local part = npc.body.parts[3]
+    for k, v in pairs(what) do part[k] = v end
+    for _, item in ipairs({ ... }) do npc.body.inventory:put(item) end
+    told()
+    return part
+end
+local function rag() return newItem("RippedSheets", nil, 2) end
+
+-- a deep wound: disinfected, sewn, bandaged; then there is nothing more to do
+local part = ill({ deep = true, bleeds = 10 }, wipes(), newItem("SutureNeedle"), rag(), rag())
+tick(500)
+assert(cured == "disinfect stitch " and part.sewn, "the whole of it: " .. cured .. npc.state)
+assert(told():find("sewing up Foot_R with Base.SutureNeedle", 1, true), "tells")
+-- under a bandage: off with it first; needle and thread do, out of the bag, too
+part = ill({ deep = true, wrapped = true }, sewing("Needle", "sews"), rag(), rag())
+npc.body.back = newBag("Bag_Schoolbag")
+npc.body.back:getInventory():put(sewing("Thread", "thread"))
+tick(600)
+assert(cured == "stitch " and told():find("out of the bag with it: Base.Thread", 1, true), "with needle and thread: " .. cured)
+-- nothing to put on afterwards: the bandage stays
+part = ill({ deep = true, wrapped = true }, newItem("SutureNeedle"))
+tick(300)
+assert(cured == "" and part.wrapped, "not without another bandage: " .. cured)
+-- bleeding to death: the bandage first
+part = ill({ deep = true, bleeds = 10 }, newItem("SutureNeedle"), rag(), rag(), rag())
+health = 30
+for _ = 1, 200 do if not npc.mending then tick(1) end end
+assert(npc.mending and npc.mending.kind == "bandage", "first things first")
+health = 100
+-- somebody about, not close enough to matter for a bandage: that has to wait
+part = ill({ deep = true, wrapped = true }, newItem("SutureNeedle"), rag(), rag())
+zombie = newZombie(npc.body.x + 10, npc.body.y)
+tick(300)
+assert(cured == "" and part.wrapped, "no sewing with one in sight: " .. cured)
+zombie = nil
+tick(500)
+assert(cured == "stitch ", "but afterwards: " .. cured)
+part = ill({ deep = true, wrapped = true }, newItem("SutureNeedle"), rag(), rag())
+npc.order = { kind = "go", x = 1316, y = 1300, z = 0 }
+tick(60)
+assert(cured == "" and part.wrapped and npc.body.x > 1302, "nor in the middle of the street: " .. cured)
+-- what festers; an arm only under a roof, it hurts too much
+part = ill({ foul = true, scratch = 1, wrapped = true }, wipes(), rag(), rag())
+tick(500)
+assert(cured == "disinfect " and part.wrapped, "a wound that festers: " .. cured)
+ill({}, wipes(), rag(), rag())
+part = npc.body.parts[2]
+part.foul, part.scratch, part.wrapped = true, 1, true
+tick(400)
+assert(cured == "" and part.wrapped, "not the arm out here: " .. cured)
+local arm, things = npc.body.parts[2], npc.body.inventory
+row("C1", 1850, 1400, { "hall" })
+npc.body.parts[2], npc.body.inventory, npc.noLoot, npc.order = arm, things, true, { kind = "hold", strict = true }
+tick(500)
+assert(cured == "disinfect " and part.wrapped, "under a roof: " .. cured)
+-- the same without alcohol, with pills; once is enough
+part = ill({ foul = true, scratch = 1, wrapped = true }, newFood("Antibiotics", 0, { getReduceInfectionPower = 50 }), newFood("Antibiotics", 0, { getReduceInfectionPower = 50 }))
+tick(500)
+assert(cured == "antibiotics ", "antibiotics, once: " .. cured)
+-- pain: a pill, one; none for a little
+ill({}, newItem("Pills"))
+npc.body.moods.pain = 1
+tick(200)
+assert(cured == "", "bears a little: " .. cured)
+npc.body.moods.pain = 3
+tick(500)
+assert(cured == "pill ", "one pill: " .. cured)
+-- bones and burns
+part = ill({ broken = true }, newWeapon("Plank", 0.5), rag())
+tick(300)
+assert(cured == "splint " and part.splint, "a splint of a plank: " .. cured)
+part = ill({}, newItem("Splint"))
+npc.body.parts[1].broken = true
+tick(200)
+assert(cured == "", "nobody splints a head: " .. cured)
+part = ill({ burnt = true }, rag())
+tick(200)
+assert(cured == "", "the last bandage is no cloth to wash with: " .. cured)
+part = ill({ burnt = true }, rag(), rag())
+tick(300)
+assert(cured == "wash ", "washes a burn: " .. cured)
+assert(M.describe(npc):find("no medicine", 1, true), M.describe(npc))
+
+-- what it takes along
+fresh()
+local body = npc.body
+local s = K.Loot.stock(body)
+local function wants(item) local kind, worth = K.Loot.judge(body, item, s) return kind, worth end
+for _, item in ipairs({ wipes(), newDrink("Disinfectant", 1, "alcohol", true), newItem("Pills"), newFood("Antibiotics", 0, { getReduceInfectionPower = 50 }), newItem("SutureNeedle"), newItem("Tweezers") }) do
+    assert(wants(item) == "medicine", "takes " .. item.kind)
+end
+assert(wants(newDrink("Disinfectant", 0.1, "alcohol", true)) == nil, "not an empty bottle")
+assert(wants(newWeapon("Plank", 0.1)) ~= "medicine", "a plank is no medicine")
+body.inventory:put(newItem("Pills"))
+body.inventory:put(newItem("SutureNeedle"))
+s = K.Loot.stock(body)
+assert(wants(newItem("Pills")) == nil and wants(sewing("Needle", "sews")) == nil and wants(newItem("SutureNeedle")) == "medicine", "and not all of them")
+-- ill, it looks for them
+body.parts[3].broken, body.parts[1].foul = true, true
+s = K.Loot.stock(body)
+local _, urgent = wants(wipes())
+assert(wants(newWeapon("Plank", 0.1)) == "medicine" and urgent == 110 and K.Loot.describe(npc):find("medicine", 1, true), "needs it: " .. K.Loot.describe(npc))
+for _, kind in ipairs({ "AlcoholWipes", "Pills", "Antibiotics", "SutureNeedle", "Tweezers", "Splint", "Bandage" }) do KINDS[kind] = KINDS[kind] or { "InventoryItem" } end
+M.give(npc)
+M.maul(npc)
+assert(npc.body.inventory:count("AlcoholWipes") == 1 and npc.body.parts[1].deep, "the buttons")
+
+-- the log of 0.0.36: bleeding, and only slow ones after it, eight tiles away
+local function flight(sprints, away)
+    local p = cut({ glass = false })
+    many(5, sprints, away)
+    zombie.speed = 0
+    tick(10)
+    assert(npc.fighting and npc.fighting.fleeing, "runs: " .. npc.state)
+    local x = npc.body.x
+    for _ = 1, 100 do zombie.x = npc.body.x + away if not npc.mending then tick(1) end end
+    return npc.mending ~= nil
+end
+assert(flight(false, 8), "slow ones leave time for a bandage")
+assert(not flight(true, 8), "fast ones do not")
+assert(not flight(false, 6.5), "nor slow ones that are close")
+-- weak arms: two are too many for some, but not for one that can take on more than three
+local function weak(limit)
+    fresh()
+    local real = K.Tactics.limit
+    K.Tactics.limit = function() return limit, "test" end
+    force = 0.2
+    many(2, false, 5)
+    tick(4)
+    K.Tactics.limit = real
+    local flees = npc.state == "fleeing"
+    force = nil
+    return flees
+end
+assert(weak(2.5) and not weak(3.2), "by what it can take")
+
+-- crouched past those that have not noticed it
+local function creeping(away, year, trade, more)
+    fresh(year, trade)
+    npc.order = { kind = "go", x = 1310, y = 1300, z = 0 }
+    many(1, false, away, false)
+    zombie.speed = 0
+    for k, v in pairs(more or {}) do npc.body.stats[k] = v end
+    tick(4)
+    return npc.body.sneaks == true
+end
+assert(creeping(10) and told():find("crouching: 1 about", 1, true), "from afar")
+assert(not creeping(10, "bare") and creeping(12, "hard") and not creeping(12) and creeping(12, "steady", "burglar"), "by what it knows")
+assert(not creeping(10, "steady", "cook", { ENDURANCE = 0.2 }), "not out of breath")
+assert(creeping(10), "again")
+for _ = 1, 60 do zombie.x = npc.body.x + 12.5 tick(1) end
+assert(npc.body.sneaks, "a little farther still counts")
+zombie.after = npc.body
+tick(4)
+assert(not npc.body.sneaks and told():find("noticed", 1, true), "up when it is noticed")
+assert(creeping(10), "again")
+zombie = nil
+tick(10)
+assert(npc.body.sneaks, "not up at once")
+tick(50)
+assert(not npc.body.sneaks, "nobody left: up")
+-- those it wants to leave alone are left crouched, and none it runs from
+fresh()
+Npc.rest(npc)
+npc.noLoot, npc.heading, company = true, nil, 3
+many(1, false, 5, false)
+zombie.speed = 0
+tick(8)
+assert(npc.state == "moving away" and npc.body.sneaks, "away on tiptoe: " .. npc.state)
+company = nil
+fresh()
+many(5, false, 5)
+tick(6)
+assert(npc.state == "fleeing" and not npc.body.sneaks, "runs upright")
+
+-- the door behind it, on the run
+local function through(more)
+    fresh()
+    npc.noLoot = true
+    local leaf = newLeaf("IsoDoor", true)
+    for k, v in pairs(more or {}) do leaf[k] = v end
+    leaf.getZ = nil
+    square(1298, 1300, 0).door = leaf
+    player.x, player.y = 1330, 1300
+    if leaf.friend then player.x = 1300 end
+    many(5, false, leaf.near or 6)
+    zombie.speed = leaf.near and 0.2 or 0
+    tick(60)
+    square(1298, 1300, 0).door = nil
+    return leaf
+end
+local leaf = through()
+assert(not leaf.open and told():find("shut the door behind me", 1, true), "shuts it: " .. npc.state .. npc.body.x)
+assert(through({ friend = true }).open, "not before the player's nose")
+assert(through({ garage = 1 }).open, "no garage doors")
+assert(through({ near = 2 }).open, "not with one at its heels")
+assert(H.describe(npc):find("creeps from 11 tiles on", 1, true), H.describe(npc))
+end
+care()
+
+-- what it wears
+function clothes()
+local D = K.Dress
+-- Only what is new in the journal
+local whole, upto = told, 0
+local function told()
+    local all = whole()
+    local new = all:sub(upto + 1)
+    upto = #all
+    return new
+end
+local PADDED = { bite = 10, scratch = 20, warmth = 1, run = 0.89, blow = 0.96, weight = 3 }
+local LEATHER = { bite = 20, scratch = 40, warmth = 0.4, run = 0.95, blow = 0.97, weight = 2 }
+local JUMPER = { scratch = 5, warmth = 0.6, weight = 1 }
+local shirt, jeans
+-- With a T-shirt and jeans on, far from everything, and enough bandages
+local spot = 5000
+local function stand(warm, trade, bag)
+    fresh("steady", trade)
+    spot = spot + 200
+    K.npcs, live, player.x, player.y = {}, {}, spot, 5000
+    npc = spawnFree(square(spot, 5000, 0))
+    npc.past, npc.body.hand = { year = "steady", trade = trade or "cook" }, bat
+    degrees, hour, rain = warm, nil, nil
+    shirt = newGarment("Tshirt", "tshirt", { 4, 5, 6, 7, 17 }, { warmth = 0.2 })
+    jeans = newGarment("Jeans", "pants", LEGS, { bite = 10, scratch = 20, warmth = 0.7, run = 0.98 })
+    npc.body.clothing, npc.body.inventory = {}, newInventory()
+    for _, item in ipairs({ shirt, jeans }) do
+        npc.body.inventory:put(item)
+        npc.body.clothing[item] = true
+    end
+    if bag then npc.body.back = newBag("Bag_Schoolbag") npc.body.clothing[npc.body.back] = true end
+    for _ = 1, 8 do npc.body.inventory:put(newItem("RippedSheets", nil, 2)) end
+    npc.dress, npc.dressAt, npc.gearAt = nil, nil, nil
+    told()
+end
+local function give(kind, place, parts, d, fabric)
+    local item = newGarment(kind, place, parts, d, fabric)
+    npc.body.inventory:put(item)
+    return item
+end
+local function on(item) return npc.body.clothing[item] == true end
+local function inBag(item) return npc.body.back:getInventory():contains(item) end
+local function floored(item)
+    for _, o in ipairs(square(math.floor(npc.body.x), math.floor(npc.body.y), 0).floor or {}) do if o:getItem() == item then return true end end
+    return false
+end
+local function later() tick((D.STATE_MS + D.LOOK_MS) / 50 + 200) end
+
+-- for the cold: on they go, one after the other, and it says why
+stand(-5)
+assert(D.cold(npc.body), "freezes in a T-shirt")
+local padded, jumper = give("Padded", "bulky", WHOLE_ARMS, PADDED), give("Jumper", "sweater", WHOLE_ARMS, JUMPER)
+tick(300)
+local story = told()
+assert(on(padded) and on(jumper) and on(shirt) and on(jeans), "all of it: " .. story)
+assert(story:find("put on Base.Padded: warmer for -5 degrees, ", 1, true), story:sub(-700))
+assert(D.describe(npc):find("-5 degrees, warmth ", 1, true) and D.describe(npc):find("speed -13%", 1, true), D.describe(npc))
+-- and off again in the heat; without a bag they stay behind, what is decent stays on
+degrees = 30
+later()
+story = told()
+assert(not on(padded) and not on(jumper) and on(shirt) and on(jeans), "takes off what is too warm: " .. story)
+assert(floored(padded) and floored(jumper) and story:find("took off Base.Padded: cooler for 30 degrees", 1, true), story:sub(-700))
+-- with a bag they come along, and out again in the next cold
+stand(4, nil, true)
+jumper = give("Jumper", "sweater", WHOLE_ARMS, JUMPER)
+tick(200)
+assert(on(jumper), "warm")
+degrees = 32
+later()
+assert(not on(jumper) and inBag(jumper) and told():find("into the bag: Base.Jumper", 1, true), "kept for a cold night")
+later()
+assert(inBag(jumper), "stays there")
+degrees = 4
+later()
+story = told()
+assert(on(jumper) and story:find("out of the bag: Base.Jumper, warmer", 1, true), "and there it is: " .. story)
+-- half a degree more or less, and nothing changes
+local before = worn
+for i = 1, 6 do hour = i % 2 == 0 and 9 or 1 later() end
+assert(worn == before and not told():find("took off", 1, true), "no dressing up and down")
+-- the hour counts as well as the day
+hour, degrees = 4, 24
+npc.dress = nil
+assert(near(D.weather(npc.body), 14), "in between")
+npc.body.moods = { freezing = 1, windy = 1 }
+assert(near(D.weather(npc.body), 6), "it feels colder")
+npc.body.moods = { sweating = 1 }
+assert(near(D.weather(npc.body), 14), "warm from running is no reason")
+npc.body.moods = { sweating = 2 }
+assert(near(D.weather(npc.body), 22), "but this is too hot")
+
+-- against teeth, in mild weather, too; armour on the legs is not worth the speed
+stand(20)
+local guard = give("VambraceMagazine", "fore", { 2 }, { bite = 80, scratch = 90, warmth = 0.35, blow = 0.97, nag = 0.1, weight = 0.6 })
+local thigh = give("ThighMagazine", "thigh", { 11 }, { bite = 80, scratch = 90, warmth = 0.35, run = 0.9, nag = 0.1, weight = 0.6 })
+local leather = give("Leather", "jacket", WHOLE_ARMS, LEATHER)
+tick(400)
+story = told()
+assert(on(guard) and on(leather) and not on(thigh), "arms, not legs: " .. story)
+assert(story:find("put on Base.Leather: safer from teeth, ", 1, true), story:sub(-700))
+-- not a second jacket, unless it is better: then the old one stays behind
+local worse = newGarment("Rag", "jacket", WHOLE_ARMS, { bite = 5, scratch = 10, warmth = 0.3 })
+local gain, why = D.worth(npc.body, worse)
+assert(not gain and why:find("no better than what I wear", 1, true), tostring(why))
+local good = give("LeatherNew", "jacket", WHOLE_ARMS, { bite = 35, scratch = 60, warmth = 0.4, run = 0.95, blow = 0.97, weight = 2 })
+tick(200)
+assert(on(good) and not on(leather) and floored(leather) and told():find("put on Base.LeatherNew instead of Base.Leather: ", 1, true), "the better one")
+-- a hole there, and it helps nobody
+good.torn = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true }
+npc.dress = nil
+assert(D.worth(npc.body, leather), "the whole one is better than the torn one")
+-- wet wool warms less
+stand(5)
+jumper = newGarment("Jumper", "sweater", WHOLE_ARMS, JUMPER)
+local dry = D.worth(npc.body, jumper)
+npc.dress, jumper.wet = nil, 100
+local wet = D.worth(npc.body, jumper)
+assert(dry and (not wet or wet < dry - 3), "dry ones are better")
+jumper.wet, jumper.left, npc.dress = 0, 1, nil
+assert((D.worth(npc.body, jumper) or 0) < dry - 2, "and whole ones")
+jumper.left, jumper.torn, npc.dress = 10, { [2] = true, [3] = true, [4] = true }, nil
+assert((D.worth(npc.body, jumper) or 0) < dry - 3, "through a hole the cold gets in")
+-- a warmer one instead: the old one is not carried along, and it knows at once what it wears now
+stand(-5, nil, true)
+local thin = give("Thin", "sweater", WHOLE_ARMS, { warmth = 0.55 })
+npc.body.clothing[thin] = true
+D.describe(npc)
+local thick = give("Thick", "sweater", WHOLE_ARMS, { warmth = 1.1 })
+tick(30)
+assert(on(thick) and floored(thin) and not inBag(thin), "leaves the old one: " .. told():sub(-500))
+assert(npc.dress and npc.dress.worn[1].item ~= thin and npc.dress.worn[2].item ~= thin and (npc.dress.worn[3] or {}).item ~= thin, "knows what it wears")
+
+-- a firefighter bears more than a burglar
+local HEAVY = { bite = 50, scratch = 70, warmth = 0.85, run = 0.87, blow = 0.9, nag = 0.1, weight = 4 }
+for trade, wears in pairs({ firefighter = true, burglar = false }) do
+    stand(17, trade)
+    local coat = give("Fireman", "jacket", WHOLE_ARMS, HEAVY)
+    tick(200)
+    assert(on(coat) == wears, trade .. ": " .. told())
+end
+
+-- never without trousers; no costumes; nothing for show; not in place of the bag
+stand(20, nil, true)
+assert(not D.worth(npc.body, newGarment("Plate", "overalls", { 6, 7 }, { bite = 100, scratch = 100 })), "keeps its trousers on")
+assert(not D.worth(npc.body, newGarment("Dress", "dress", TORSO, { bite = 100, scratch = 100 })), "no dresses")
+assert(not D.worth(npc.body, newGarment("Ring", "ring", TORSO, { bite = 100, scratch = 100, vain = true })), "nothing for show")
+gain, why = D.worth(npc.body, newGarment("Pads", "pad", TORSO, { bite = 100, scratch = 100 }))
+assert(not gain and why:find("my bag", 1, true), "the bag stays")
+npc.body.clothing[npc.body.back], npc.body.back = nil, nil
+npc.dress = nil
+assert(D.worth(npc.body, newGarment("Pads", "pad", TORSO, { bite = 100, scratch = 100 })), "without one it would")
+assert(not D.fits(npc.body, newGarment("Pants", "pants", LEGS, {})) and D.fits(npc.body, newGarment("Cap", "hat", { 8 }, {})), "what fits")
+
+-- a poncho for the rain, and back into the bag; not for snow
+stand(18, nil, true)
+local poncho = newGarment("Poncho", "poncho", { 4, 5, 6, 7, 8, 10, 11, 12, 17 }, { scratch = 10, warmth = 0.15, run = 0.9, rain = 1 })
+npc.body.back:getInventory():put(poncho)
+tick(200)
+assert(inBag(poncho), "no rain")
+rain, snow = 0.8, true
+later()
+assert(inBag(poncho), "it snows")
+snow = nil
+later()
+assert(on(poncho) and told():find("against the rain", 1, true), "it rains")
+rain = nil
+later()
+assert(not on(poncho) and inBag(poncho), "over")
+
+-- cotton that comes off is torn up when bandages are lacking
+stand(4)
+while npc.body.inventory:count("RippedSheets") > 1 do npc.body.inventory:Remove(npc.body.inventory:getItems():get(npc.body.inventory:getItems():size() - 1)) end
+local old = give("Old", "sweater", WHOLE_ARMS, { warmth = 0.3 }, "cotton")
+npc.body.clothing[old] = true
+give("Jumper", "sweater", WHOLE_ARMS, JUMPER)
+tick(600)
+story = told()
+assert(story:find("put on Base.Jumper instead of Base.Old", 1, true) and story:find("tore up Base.Old", 1, true), story:sub(-700))
+
+-- shoes to run in
+stand(20)
+local slippers, boots = newGarment("Slippers", "shoes", { 15, 16 }, { run = 0.7 }), newGarment("Boots", "shoes", { 15, 16 }, { run = 0.95 })
+npc.body.shoes, npc.body.clothing[slippers] = slippers, true
+npc.body.inventory:put(slippers)
+npc.body.inventory:put(boots)
+tick(200)
+assert(on(boots) and not on(slippers) and floored(slippers) and told():find("to run in", 1, true), "no slippers")
+npc.body.inventory:put(newGarment("Boots2", "shoes", { 15, 16 }, { run = 1 }))
+tick(100)
+assert(on(boots), "good ones stay")
+
+-- it takes along from a wardrobe what it wants to wear: one jacket, not three; and looks for it when it is cold
+stand(2)
+local one, two, three = newGarment("JacketA", "jacket", WHOLE_ARMS, LEATHER), newGarment("JacketB", "jacket", WHOLE_ARMS, { bite = 20, scratch = 40, warmth = 0.7, run = 0.95, blow = 0.97 }),
+    newGarment("JacketC", "jacket", WHOLE_ARMS, LEATHER)
+local robe = newContainer(square(spot + 2, 5000, 0), "wardrobe", { one, two, three })
+assert(K.Loot.describe(npc):find("lacking.*clothes"), K.Loot.describe(npc))
+tick(900)
+story = told()
+assert(on(two) and robe:contains(one) and robe:contains(three), "the best one: " .. story)
+assert(story:find("there may be clothes in it", 1, true) and story:find("took Base.JacketB from wardrobe: warmer for 2 degrees", 1, true)
+    and story:find("Base.JacketA (no better than what I wear", 1, true), story:sub(-700))
+
+-- the wardrobe it has gone through in the warmth comes to mind again when it is cold
+stand(19)
+one = newGarment("Sweater", "sweater", WHOLE_ARMS, { warmth = 0.6, run = 0.97 })
+robe = newContainer(square(spot + 2, 5000, 0), "wardrobe", { one })
+tick(400)
+assert(robe:contains(one) and told():find("searched wardrobe", 1, true), "too warm for it")
+degrees = -2
+later()
+tick(300)
+story = told()
+assert(on(one) and story:find("I am cold: ", 1, true), story:sub(-700))
+
+-- the debug window: a heap at its feet; and what any wardrobe holds has a name
+stand(10)
+instanceItem = function(full) return newGarment(full:sub(6), "x", TORSO, {}) end
+D.give(npc)
+assert(#square(spot, 5000, 0).floor == 8, "a heap")
+degrees, hour, rain = nil, nil, nil, nil
+end
+clothes()
+
+-- what it remembers (KinWastes/Memory): left behind, water, crowds; and how it errs
+function mind()
+local M, X = K.Memory, 6000
+local whole, upto = told, 0
+local function told()
+    local all = whole()
+    local new = all:sub(upto + 1)
+    upto = #all
+    return new
+end
+local function has(story, line) assert(story:find(line, 1, true), line .. " is missing in: " .. story:sub(-900)) end
+local function hasnt(story, line) assert(not story:find(line, 1, true), line .. " should not be in: " .. story:sub(-900)) end
+-- A new one in the last house of a row; it lacks nothing but what the test says
+local stocked, rests = K.Loot.stock, K.Leisure.think
+K.Leisure.think = function() return false end      -- no chairs here
+local lack
+local function begin(names, more)
+    X = X + 300
+    hours = 1000
+    throng = nil
+    row("K" .. X, X, 6000, names or { "kitchen" })
+    npc.body.back = newBag("Bag_Schoolbag")
+    npc.body.x, npc.body.y = X + 2.5, 6002.5
+    npc.past = { year = "steady", trade = "cook", life = "settler" }
+    lack = { food = 9 }
+    K.Loot.stock = function(body)
+        local s = stocked(body)
+        s.water, s.bandage, s.best, s.shoes, s.cold, s.slippers, s.ails = 99, 99, 99, true, nil, nil, nil
+        for k, v in pairs(lack) do s[k] = v end
+        return s
+    end
+    told()
+end
+local function placeOf(kind)
+    for _, p in ipairs(npc.known and npc.known.places or {}) do if p[kind] then return p end end
+    return nil
+end
+local function again() npc.lootAt, npc.needAt, npc.need, npc.body.state, npc.rising = nil, nil, nil, nil, nil end
+
+-- food enough: the bread stays, but not forgotten; hungry, it comes back for it, though the house is searched
+begin()
+local bread, shelf = newFood("Bread", 0.6), nil
+shelf = newContainer(square(X + 4, 6000, 0), "counter", { bread })
+lack = { food = 9, water = 0 }
+untilTrue(600, function() return placeOf("food") end)
+local p = placeOf("food")
+assert(p and math.abs(p.food - 0.6) < 0.01 and p.x == X + 4 and p.at == 1000 and p.house == "K" .. X, "keeps the bread in mind")
+has(told(), "keeping in mind: food for 60% in counter at " .. X + 4 .. ",6000")
+tick(200)
+assert(shelf:contains(bread), "and leaves it")
+hours, lack = 1012, { food = 0 }
+again()
+untilTrue(600, function() return npc.body.back:getInventory():contains(bread) end)
+tick(60)
+local story = told()
+assert(npc.body.back:getInventory():contains(bread), "comes back for it: " .. story:sub(-900))
+has(story, "I remember food for 60% at " .. X + 4 .. ",6000, seen 12 h ago")
+has(story, "as I remembered: food for 60%")
+tick(20)
+assert(not placeOf("food"), "nothing left there, nothing to remember")
+
+-- somebody was faster: it says so, forgets it and trusts itself less
+begin()
+bread = newFood("Bread", 0.6)
+shelf = newContainer(square(X + 4, 6000, 0), "counter", { bread })
+untilTrue(600, function() npc.lootAt = nil lack = { food = 9, water = 0 } return placeOf("food") end)
+assert(placeOf("food"))
+shelf:Remove(bread)
+hours, lack = 1010, { food = 0 }
+again()
+untilTrue(600, function() return not placeOf("food") end)
+story = told()
+has(story, "not as I remember it, somebody was here or I mix it up: food for 60%, seen 10 h ago. I trust my memory 80%")
+assert(math.abs(npc.known.trust - 0.8) < 0.001 and not npc.seeking)
+tick(300)
+hasnt(told(), "I remember")
+
+-- too heavy: it does not run back at once for what it could not take
+begin()
+local rock = newFood("Bread", 0.6)
+shelf = newContainer(square(X + 4, 6000, 0), "counter", { rock })
+lack = { food = 0 }
+npc.body.back:getInventory().full, npc.body.inventory.full = true, true
+tick(500)
+p = placeOf("food")
+assert(p and p.visited == 1000, "it wanted that and could not")
+hasnt(told(), "I remember")
+npc.body.back:getInventory().full, npc.body.inventory.full = nil, nil
+hours = 1002
+again() tick(100)
+assert(shelf:contains(rock), "not yet")
+hours = 1003.5
+again() untilTrue(400, function() return not shelf:contains(rock) end)
+assert(not shelf:contains(rock), "later it tries again: " .. told():sub(-500))
+
+-- after a day it knows only the room, after four days only the house: it looks through all of it again
+for _, days in ipairs({ 2, 5 }) do
+    begin({ "kitchen", "hall" })
+    bread = newFood("Bread", 0.6)
+    shelf = newContainer(square(X + 4, 6000, 0), "counter", { bread })
+    local other = newContainer(square(X, 6004, 0), "counter", { newItem("Rock") })
+    local third = newContainer(square(X + 9, 6000, 0), "counter", { newItem("Rock") })
+    lack = { food = 9, water = 0 }
+    untilTrue(1500, function() return placeOf("food") and npc.known.houses["K" .. X] end)
+    assert(npc.known.houses["K" .. X], "all searched")
+    -- the bread is gone, so it has to go through all it may have been in
+    shelf:Remove(bread)
+    npc.body.x, npc.body.y = X + 7.5, 6002.5
+    npc.loot, npc.gaze, npc.spotted, npc.heading = nil, nil, nil, nil
+    K.Npc.rest(npc)
+    hours, lack = 1000 + 24 * days, { food = 0 }
+    told()
+    again()
+    untilTrue(1500, function() return not placeOf("food") end)
+    tick(300)
+    story = told()
+    has(story, days == 2 and "somewhere in that room, seen 2 days ago" or "somewhere in that house, seen 5 days ago")
+    has(story, "searched counter at " .. X .. ",6004")
+    local all = story:find("searched counter at " .. X + 9 .. ",6000", 1, true) ~= nil
+    assert(all == (days == 5), days .. " days: the other room, too? " .. story:sub(-900))
+    has(story, "not as I remember it")
+    assert(story:find("searched counter at " .. X + 4 .. ",6000", 1, true) and story:find("not as I remember it", 1, true) > (story:find("searched counter at " .. X + 4 .. ",6000", 1, true)), "not before it has looked into that one")
+end
+-- and one day it is forgotten
+begin()
+shelf = newContainer(square(X + 4, 6000, 0), "counter", { newFood("Bread", 0.6) })
+lack = { food = 9, water = 0 }
+untilTrue(600, function() return placeOf("food") end)
+hours, lack = 1000 + 24 * 10, { food = 0 }
+again() tick(200)
+assert(not placeOf("food"), "forgotten after ten days")
+hasnt(told(), "I remember")
+
+-- a known place against an unknown house: worth a longer way, but not any
+begin()
+local s = K.Loot.stock(npc.body)
+s.food, s.opener, s.hold, s.dirty = 0, nil, 0, 0
+local function put(dx, more)
+    npc.known = nil
+    local r = { mark = "x", x = X + 2 + dx, y = 6002, z = 0, at = hours }
+    for k, v in pairs(more) do r[k] = v end
+    K.Loot.memory(npc).places = { r }
+    npc.lootNow = 0
+    return r
+end
+local need = { "food" }
+player.x = X + 12
+local r = put(20, { food = 1 })
+local best, cost = M.best(npc, s, need)
+assert(best and best.place == r and near(cost, 0) , "twenty tiles for nothing: " .. tostring(cost))
+npc.body.stats.HUNGER = 0.3
+assert(near(select(2, M.best(npc, s, need)), -40), "hungry, it counts for more")
+npc.body.stats.HUNGER = 0
+r.food = 0.5
+assert(near(select(2, M.best(npc, s, need)), 7.5), "little is worth less")
+r.food, r.at = 1, hours - 120
+assert(near(select(2, M.best(npc, s, need)), 20 / 0.65 - 20), "an old memory is worth less: " .. select(2, M.best(npc, s, need)))
+r.at, npc.known.trust = hours, 0.5
+assert(near(select(2, M.best(npc, s, need)), 20), "and so is one it does not trust")
+npc.known.trust = nil
+assert(not M.best(npc, s, { "water" }) and not M.best(npc, s, need, true), "not what it needs; not in this house")
+r.visited = hours - 1
+assert(not M.best(npc, s, need), "just been there")
+r.visited = nil
+K.Loot.shun(npc, 0, r.x, r.y)
+assert(not M.best(npc, s, need), "it has run from there")
+npc.fears = nil
+M.crowd(npc, r.x + 5, r.y, 5)
+assert(not M.best(npc, s, need), "it has seen them there")
+hours = hours + 2
+assert(M.best(npc, s, need), "they may be gone by now")
+hours = hours - 2
+r = put(60, { food = 1 })
+assert(not M.best(npc, s, need), "beyond the leash")
+-- cans count only with something to open them, medicine only when it is ill with that, warm things only when it is cold
+r = put(10, { cans = 1 })
+assert(not M.best(npc, s, need), "no opener")
+s.opener = true
+assert(M.best(npc, s, need), "with an opener")
+r = put(10, { medicine = { antibiotics = 1 } })
+s.ails = { alcohol = true }
+assert(not M.best(npc, s, { "medicine" }), "not against that")
+s.ails = { antibiotics = true }
+assert(M.best(npc, s, { "medicine" }).what == "antibiotics", "against that")
+r = put(10, { clothes = 1 })
+assert(not M.best(npc, s, { "clothes" }), "warm enough")
+s.cold = true
+assert(M.best(npc, s, { "clothes" }), "cold")
+r = put(10, { tap = true })
+assert(not M.best(npc, s, { "water" }), "neither thirsty nor a bottle")
+s.hold, s.water, s.dirty = 1, 0.2, 0
+assert(M.best(npc, s, { "water" }), "a bottle to fill")
+s.dirty = 0.7
+assert(not M.best(npc, s, { "water" }), "it is full of dirty water")
+npc.body.stats.THIRST = 0.3
+assert(M.best(npc, s, { "water" }), "thirsty")
+npc.body.stats.THIRST = 0
+
+-- crowds: what it saw it does not walk into for an hour, then rather not, and in two days it is forgotten
+put(0, { food = 1 })
+npc.known.places = {}
+M.crowd(npc, X + 30, 6002, 5)
+M.crowd(npc, X + 33, 6002, 7)
+assert(#npc.known.places == 1 and npc.known.places[1].crowd == 7 and npc.known.places[1].x == X + 33, "the same crowd")
+local spot = square(X + 33, 6002, 0)
+local worse, ban = M.peril(npc, spot)
+assert(ban and near(worse, 40), "not there")
+hours = hours + 12
+worse, ban = M.peril(npc, spot)
+assert(not ban and near(worse, 20), "half as sure: " .. worse)
+assert(near(M.peril(npc, square(X + 45, 6002, 0)), 10), "and less farther away")
+assert(M.peril(npc, square(X + 60, 6002, 0)) == 0, "none far away")
+hours = hours + 37
+assert(M.peril(npc, spot) == 0, "forgotten")
+for i = 1, 60 do
+    hours = hours + 0.01
+    M.crowd(npc, X + 100 * i, 0, 3)
+end
+assert(#npc.known.places == M.CROWDS, "not more than a few of them: " .. #npc.known.places)
+assert(npc.known.places[M.CROWDS].x == X + 6000, "the last ones")
+
+-- it sees them by itself, and later that they are gone
+begin()
+npc.known = nil
+throng = function(x, y) return x > X + 6 and x < X + 14 and 4 or 0 end
+npc.body.x = X + 2.5
+KinNative.crowd, crowdWas = function(b, x, y, radius) return radius == M.SEEN_TILES and throng and 4 or throng and throng(x, y) or 0 end, KinNative.crowd
+npc.rememberAt = nil
+M.look(npc, 0)
+p = placeOf("crowd")
+assert(p and p.crowd == 4 and p.x > X + 6 and p.x < X + 14, "sees where they stand")
+has(told(), "keeping in mind: 4 of them at")
+throng = nil
+npc.body.x = p.x - 6
+M.look(npc, 100000)
+local wall = K.Loot.houseOf(square(math.floor(p.x), 6002, 0))
+npc.body.x, npc.body.y = p.x + 3, 6010
+M.look(npc, 200000)
+assert(not placeOf("crowd"), "they are gone")
+has(told(), "the 4 of them I saw here a moment ago are gone")
+-- out of a room it cannot know what is behind the wall
+npc.body.x, npc.body.y = X + 2.5, 6002.5
+M.crowd(npc, X + 7, 6002, 4)
+M.look(npc, 300000)
+assert(placeOf("crowd"), "behind the wall they may still be")
+KinNative.crowd = crowdWas
+
+-- the house where it saw them has to wait, the other one is farther
+begin()
+newHouse("KB" .. X, X + 15, 6000, { "hall" })
+newHouse("KC" .. X, X - 24, 6000, { "hall" })
+player.x = X
+lack = { food = 0 }
+npc.known = nil
+M.crowd(npc, X + 17, 6002, 4)
+untilTrue(600, function() return npc.heading end)
+assert(npc.heading and npc.heading.house == "KC" .. X, "not to them: " .. tostring(npc.heading and npc.heading.house))
+-- dying of hunger it cannot be choosy
+begin()
+newHouse("KB" .. X, X + 15, 6000, { "hall" })
+player.x = X
+lack = { food = 0 }
+npc.known = nil
+M.crowd(npc, X + 17, 6002, 4)
+tick(300)
+assert(not npc.heading, "waits")
+has(told(), "nothing left to search around here but where I have seen a crowd")
+npc.body.stats.HUNGER = 0.5
+again() untilTrue(300, function() return npc.heading end)
+assert(npc.heading and npc.heading.house == "KB" .. X, "has to")
+
+-- water: the tap of the other house comes to mind when it is thirsty
+begin()
+newHouse("KT" .. X, X + 15, 6000, { "kitchen" })
+player.x = X + 8
+npc.known = nil
+local sink = newObject(square(X + 17, 6000, 0), { hasWater = function(o) return not o.gone end })
+npc.body.x = X + 17.5
+M.look(npc, 400000)
+p = placeOf("tap")
+assert(p and p.x == X + 17 and p.house == "KT" .. X, "sees the tap")
+has(told(), "keeping in mind: clean water at " .. X + 17 .. ",6000")
+npc.body.x = X + 2.5
+npc.known.houses["KT" .. X], npc.known.rooms["KT" .. X .. "kitchen"] = true, true
+hours, lack, taps = 1005, { food = 9, water = 0 }, 0
+npc.body.stats.THIRST = 0.3
+again()
+untilTrue(1500, function() return npc.body.stats.THIRST < 0.1 end)
+story = told()
+assert(npc.body.stats.THIRST < 0.1 and taps > 0, "drinks there: " .. story:sub(-900))
+has(story, "I remember clean water at " .. X + 17 .. ",6000, seen 5 h ago")
+has(story, "as I remembered: clean water")
+-- and when it has run dry
+sink.gone = true
+npc.body.x = X + 2.5
+npc.body.stats.THIRST, hours = 0.3, 1010
+again()
+untilTrue(1500, function() return not placeOf("tap") end)
+story = told()
+assert(not placeOf("tap"), "forgets it: " .. story:sub(-900))
+has(story, "no water here any more: clean water")
+
+-- it is saved with everything else: the test writes it down and reads it again
+begin()
+bread = newFood("Bread", 0.6)
+shelf = newContainer(square(X + 4, 6000, 0), "counter", { bread, newThing("AlcoholWipes", "DrainableComboItem", { getAlcoholPower = 4 }) })
+lack = { food = 9, water = 0, medicine = { alcohol = 9 } }
+untilTrue(600, function() return placeOf("food") end)
+M.crowd(npc, X + 80, 6002, 4)
+npc.known.trust = 0.7
+K.Save.stored = {}
+upto = 0     -- a new journal
+reload()
+tick(3)
+npc = K.npcs[1]
+p = placeOf("food")
+assert(p and near(p.food, 0.6) and p.medicine.alcohol == 1 and placeOf("crowd") and npc.known.trust == 0.7, "still in mind after loading")
+
+-- the debug window
+story = M.describe(npc)
+has(story, "things in 1 places, water in 0, crowds in 1; trusts itself 70%")
+M.tell(npc)
+story = told()
+has(story, "food for 60%, alcohol in counter at " .. X + 4 .. ",6000,0")
+p.visited = hours
+M.older(npc, 24)
+assert(near(p.at, hours - 24) and near(p.visited, hours - 24), "older")
+
+-- not more than it can keep: the oldest goes
+local function opened(c) ItemPicker.fillContainer(c, npc.body) c:setExplored(true) return c end
+begin()
+npc.known = nil
+for i = 1, M.MOST + 3 do
+    hours = hours + 1
+    M.left(npc, { mark = "m" .. i, name = "crate", square = square(X + 1, 6001, 0), taken = 0, container = opened(newContainer(square(X + 60, 6050 + i, 0), "crate", { newFood("Bread", 0.6) })) }, false)
+end
+assert(#npc.known.places == M.MOST and npc.known.places[1].mark == "m4", "the oldest are gone: " .. #npc.known.places)
+-- a coat it has just found no better than its own is no help against the cold
+local coat = opened(newContainer(square(X + 60, 6040, 0), "crate", { newGarment("Coat", "jacket", TORSO, { warmth = 0.7 }) }))
+local coldWas = K.Dress.cold
+for _, cold in ipairs({ true, false }) do
+    K.Dress.cold = function() return cold end
+    M.left(npc, { mark = "coat", name = "crate", square = square(X + 1, 6001, 0), taken = 0, container = coat }, false)
+    assert((placeOf("clothes") == nil) == cold, "a coat for the winter")
+end
+K.Dress.cold = coldWas
+
+-- did not get there: twice, then it gives that up. Driven off, it does not judge
+npc.known = nil
+r = { mark = "far", x = X + 20, y = 6002, z = 0, at = hours, food = 1, house = "elsewhere" }
+K.Loot.memory(npc).places = { r }
+r.visited = hours
+local goal = { recall = r, how = "exact", x = X + 20, y = 6002, z = 0, house = "", room = "" }
+M.arrived(npc, 0, goal)
+assert(placeOf("food") and not r.visited, "another try")
+npc.seeking = { place = r, how = "exact" }
+M.over(npc, false)
+assert(placeOf("food") and not npc.seeking and not npc.known.trust, "it was not there, so it does not know")
+M.arrived(npc, 0, goal)
+assert(not placeOf("food"), "no more")
+-- in the house where it must be somewhere: that house counts as not searched
+r = { mark = "old", x = X + 2, y = 6002, z = 0, at = hours, food = 1, house = "K" .. X, room = "K" .. X .. "kitchen" }
+npc.known.places, npc.known.houses["K" .. X], npc.known.rooms["K" .. X .. "kitchen"] = { r }, true, true
+npc.body.x, npc.body.y = X + 2.5, 6002.5
+M.arrived(npc, 0, { recall = r, how = "house", x = X + 2, y = 6002, z = 0, house = "K" .. X, room = "" })
+assert(not npc.known.houses["K" .. X] and not npc.known.rooms["K" .. X .. "kitchen"] and npc.seeking, "all of it again")
+npc.seeking = nil
+
+-- a cupboard nobody can stand next to
+begin()
+npc.known = nil
+shelf = newContainer(square(X, 6000, 0), "counter", { newFood("Bread", 0.6) })
+K.Loot.memory(npc).places = { { mark = K.Loot.markOf(shelf, square(X, 6000, 0)), x = X, y = 6000, z = 0, at = hours, food = 0.6, house = "K" .. X, visited = hours } }
+for x = X - 1, X + 1 do for y = 5999, 6001 do square(x, y, 0).taken = true end end
+lack = { food = 0 }
+again() tick(200)
+has(told(), "nobody can stand next to it")
+assert(not placeOf("food"), "out of mind")
+
+-- in its own house, weak and at night it still takes what it left there
+begin()
+bread = newFood("Bread", 0.6)
+shelf = newContainer(square(X + 4, 6000, 0), "counter", { bread })
+lack = { food = 9, water = 0 }
+untilTrue(600, function() return placeOf("food") end)
+lack = { food = 0 }
+local frailWas = K.Loot.frail
+K.Loot.frail = function() return "weak" end
+again()
+untilTrue(400, function() return not shelf:contains(bread) end)
+K.Loot.frail = frailWas
+assert(not shelf:contains(bread), "that is no journey")
+
+-- a house next door against a doubtful memory; and nobody goes back for a mere stock
+for _, case in ipairs({ { 1, 0, "known" }, { 0.4, 0, "new" }, { 1, 2, nil } }) do
+    begin()
+    newHouse("KN" .. X, X - 24, 6000, { "hall" })
+    newHouse("KR" .. X, X + 20, 6000, { "hall" })
+    K.Loot.memory(npc).houses["KN" .. X] = case[2] == 2 or nil
+    player.x = X
+    npc.known.houses["KR" .. X], npc.known.rooms["KR" .. X .. "hall"] = true, true
+    npc.known.places, npc.known.trust = { { mark = "x", x = X + 22, y = 6002, z = 0, at = hours, food = 1, house = "KR" .. X, room = "KR" .. X .. "hall" } }, case[1]
+    lack = { food = case[2] }
+    npc.known.rooms["K" .. X .. "kitchen"] = true
+    again()
+    untilTrue(200, function() return npc.heading end)
+    local to = npc.heading and (npc.heading.recall and "known" or "new") or nil
+    assert(to == case[3], "trust " .. case[1] .. ", food " .. case[2] .. ": " .. tostring(to))
+end
+
+-- a crowd of half a day ago makes the nearer house the worse one; a shelter among them is none
+begin()
+newHouse("KB" .. X, X + 15, 6000, { "hall" })
+newHouse("KC" .. X, X - 20, 6000, { "hall" })
+player.x = X
+npc.known = nil
+M.crowd(npc, X + 17, 6002, 4)
+npc.lootNow = 0
+npc.body.x = X + 11
+assert(K.Needs.findShelter(npc, { ["K" .. X] = true }).id == "KC" .. X, "not among them")
+npc.body.x = X + 2.5
+hours, lack = hours + 12, { food = 0 }
+again()
+untilTrue(300, function() return npc.heading end)
+assert(npc.heading and npc.heading.house == "KC" .. X, "rather not there: " .. tostring(npc.heading and npc.heading.house))
+-- on the way: who stands there is kept in mind
+npc.rememberAt, npc.known.places = 1e15, {}
+throng = function(x) return x < X - 2 and 4 or 0 end
+untilTrue(200, function() return not npc.heading end)
+assert(placeOf("crowd"), "keeps those on its way in mind")
+throng = nil
+
+-- it looks about without being told; one tap a room, the last one seen
+begin()
+npc.known, npc.lookedFrom, npc.rememberAt = nil, nil, nil
+npc.noLoot = true
+sink = newObject(square(X + 4, 6004, 0), { hasWater = function(o) return not o.gone end })
+newObject(square(X, 6000, 0), { hasWater = function() return true end, tainted = true })
+tick(100)
+p = placeOf("tap")
+assert(p and p.x == X + 4, "sees the tap, and not the foul one")
+sink.gone, npc.lookedFrom, npc.rememberAt = true, nil, nil
+newObject(square(X + 1, 6004, 0), { hasWater = function() return true end })
+tick(100)
+assert(#npc.known.places == 1 and placeOf("tap").x == X + 1, "the one that runs")
+
+K.Loot.stock, K.Leisure.think, hours, throng = stocked, rests, nil, nil
+end
+mind()
+
+-- a plan for the day (KinWastes/Plan): what for, where to, when; and what came of it
+function days()
+local Q, M, X = K.Plan, K.Memory, 60000
+local whole, upto = told, 0
+local function told()
+    local all = whole()
+    if #all < upto then upto = 0 end
+    local new = all:sub(upto + 1)
+    upto = #all
+    return new
+end
+local function has(story, line) assert(story:find(line, 1, true), line .. " is missing in: " .. story:sub(-1200)) end
+local function hasnt(story, line) assert(not story:find(line, 1, true), line .. " should not be in: " .. story:sub(-1200)) end
+local stocked, rests = K.Loot.stock, K.Leisure.think
+local lack
+-- By day from 6 to 20 o'clock, in a house that is searched; it lacks nothing but what the test says
+local function begin(clock, year, life)
+    X = X + 300
+    hours, dawn, dusk, throng, rain, thunder = 2400 + clock, 6, 20, nil, nil, nil
+    row("P" .. X, X, 6000)
+    npc.body.back = newBag("Bag_Schoolbag")
+    npc.body.x, npc.body.y = X + 2.5, 6002.5
+    npc.past = { year = year or "hard", trade = "cook", life = life or "wanderer" }
+    K.Leisure.think = function() return false end
+    K.Loot.memory(npc).houses["P" .. X], npc.known.rooms["P" .. X .. "kitchen"] = true, true
+    lack = {}
+    K.Loot.stock = function(body)
+        local s = stocked(body)
+        s.food, s.water, s.bandage, s.best, s.shoes, s.cold, s.slippers, s.ails, s.laden = 9, 9, 99, 99, true, nil, nil, nil, false
+        for k, v in pairs(lack) do s[k] = v end
+        return s
+    end
+    told()
+end
+local function again() npc.lootAt, npc.needAt, npc.gearAt, npc.body.hand = nil, nil, 1e15, bat end
+local function plan() return npc.known.plan end
+local function remember(dx, more, house)
+    local p = { mark = "p" .. dx, x = X + dx, y = 6002, z = 0, at = hours, house = house }
+    for k, v in pairs(more) do p[k] = v end
+    npc.known.places = npc.known.places or {}
+    table.insert(npc.known.places, p)
+    return p
+end
+
+-- the numbers: what a day costs, and how long a way takes
+begin(8)
+local food, water = Q.days({ food = 0.6, water = 1 })
+assert(food > 0.9 and food < 1.2 and water > 0.9 and water < 1.1, "a day: " .. food .. " " .. water)
+assert(near(Q.trip(npc, 48, true), 0.6) and near(Q.trip(npc, 48), 0.2), "how long: " .. Q.trip(npc, 48, true))
+npc.past.year = "bare"
+assert(near(Q.trip(npc, 48, true), 0.36), "somebody without practice thinks it is quicker")
+assert(near(Q.light(), 12) and not Q.evening())
+hours = 2400 + 19.5
+assert(near(Q.light(), 0.5) and Q.evening())
+hours = 2400 + 23
+assert(Q.light() == 0)
+
+-- in the morning: what runs out first, where to, and what else
+begin(8)
+newHouse("PA" .. X, X + 15, 6000, { "hall" })
+newHouse("PB" .. X, X - 20, 6000, { "bedroom", "grocery" })
+player.x = X
+lack = { food = 0.2, water = 0.9 }
+again() tick(3)
+local story = told()
+assert(Q.purpose(npc) == "food", "food runs out first: " .. tostring(plan() and plan().purpose))
+has(story, "my plan for today: food. I have food for 0.3 days. First: a place with a sign, grocery")
+has(story, "It gets dark at 20:00")
+untilTrue(200, function() return npc.heading end)
+assert(npc.heading.house == "PB" .. X, "to the shop, though it is farther: " .. npc.heading.house)
+has(story, "If that comes to nothing: a house I have not been to, ")
+has(story, "there is a sign, grocery, still lacking food")
+assert(plan().trips == 1 and plan().trip.kind == "sign", "on its way")
+-- nothing there: it says so, and expects less of shops
+hours = hours + 1.2
+untilTrue(1500, function() return not plan().trip or plan().trips > 1 end)
+story = told()
+has(story, "nothing there for me: food; of such places I expect 70% now")
+has(story, "that took 1.2 h, I had counted")
+assert(near(npc.known.hope, 0.7) and plan().vain == 1 and npc.known.count > 1.1, "learns: " .. tostring(npc.known.count))
+-- the plan stays until the next dawn, then there is another one; the days are kept
+hours = 2424 + 5
+npc.heading = nil K.Npc.rest(npc)
+local gaveUp = plan().vain
+again() tick(3)
+assert(plan().closed, "the night")
+has(told(), "the day is over. It was: food.")
+assert(#npc.known.days == 1 and npc.known.days[1].purpose == "food" and npc.known.days[1].vain == gaveUp + 1)
+hours = 2424 + 7
+lack = { food = 0.9, water = 0.1 }
+npc.heading = nil K.Npc.rest(npc)
+again() tick(3)
+assert(plan().purpose == "water" and not plan().closed, "a new day")
+has(told(), "my plan for today: water. I have water for 0.1 days")
+
+-- the place it remembers, and a house if that comes to nothing
+begin(8)
+newHouse("PA" .. X, X + 15, 6000, { "hall" })
+newHouse("PB" .. X, X - 20, 6000, { "hall" })
+npc.known.houses["PB" .. X], npc.known.rooms["PB" .. X .. "hall"] = true, true
+player.x = X
+remember(-18, { food = 1 }, "PB" .. X)
+lack = { food = 0.2 }
+again() tick(3)
+story = told()
+has(story, "First: food where I remember it, ")
+has(story, "If that comes to nothing: a house I have not been to, ")
+untilTrue(200, function() return npc.heading end)
+assert(npc.heading.recall and plan().trip.kind == "known", "to what it knows")
+
+-- for something else than the day is for, it needs a better reason
+begin(8)
+newHouse("PA" .. X, X + 15, 6000, { "hall" })
+newHouse("PB" .. X, X - 20, 6000, { "hall" })
+npc.known.houses["PB" .. X] = true
+player.x = X
+remember(-16, { water = 1 }, "PB" .. X)
+lack = { food = 0, water = 0.9 }
+npc.lootNow = 0
+Q.think(npc, K.Loot.stock(npc.body), { "food", "water" })
+local go = Q.choose(npc, K.Loot.stock(npc.body), { "food", "water" })
+assert(plan().purpose == "food" and go.kind == "known", "water on the way is all right, " .. go.kind)
+npc.known.trust = 0.6
+assert(Q.choose(npc, K.Loot.stock(npc.body), { "food", "water" }).kind == "house", "but not that far")
+
+-- too late: it stays; thirst does not wait; outside it goes on
+begin(19)
+newHouse("PA" .. X, X + 15, 6000, { "hall" })
+player.x = X
+lack = { food = 0.2 }
+again() tick(200)
+assert(not npc.heading and npc.notYet == "late", "too late: " .. tostring(npc.notYet))
+story = told()
+has(story, "it gets dark in 1.0 h, and that would take 0.5: not today any more")
+npc.body.stats.THIRST = 0.55
+again() untilTrue(100, function() return npc.heading end)
+assert(npc.heading, "it has to")
+
+-- before it goes: something to eat and drink, once
+begin(8)
+newHouse("PA" .. X, X + 15, 6000, { "hall" })
+player.x = X
+lack = { bandage = 0 }
+local loaf, flask = newFood("Bread", 0.6), newDrink("WaterBottle", 0.8, "water")
+npc.body.inventory:put(loaf) npc.body.inventory:put(flask)
+npc.body.stats.HUNGER, npc.body.stats.THIRST = 0.1, 0.09
+again()
+untilTrue(40, function() return npc.notYet == "packing" end)
+assert(npc.notYet == "packing" and not npc.heading, "first it eats: " .. tostring(npc.notYet))
+untilTrue(1500, function() return npc.heading end)
+assert(npc.heading and npc.body.stats.HUNGER < Q.HUNGER and npc.body.stats.THIRST < Q.THIRST, "then it goes: " .. npc.body.stats.HUNGER .. " " .. npc.body.stats.THIRST)
+has(told(), "before I go I eat and drink something")
+assert(plan().packed and not npc.packing, "once a day")
+-- and it does not wait for ever
+npc.known.plan.packed, npc.body.stats.HUNGER = nil, 0.1
+assert(select(2, Q.hindrance(npc, 0)) == "packing" and select(2, Q.hindrance(npc, Q.PACK_MS - 1)) == "packing" and not Q.hindrance(npc, Q.PACK_MS), "no longer than that")
+-- without food there is nothing to wait for
+npc.known.plan.packed, npc.packing, lack = nil, nil, { food = 0, water = 0 }
+assert(not Q.hindrance(npc, 0), "nothing to eat")
+
+-- a storm: it waits some hours when it can afford that
+begin(8)
+lack = { food = 1, water = 1, bandage = 0 }
+again() tick(3)
+rain = 0.7
+assert(select(2, Q.hindrance(npc, 0)) == "storm", "waits")
+hours = hours + 3.1
+assert(not Q.hindrance(npc, 0), "not all day")
+begin(8)
+lack = { food = 1, water = 0.1, bandage = 0 }
+again() tick(3)
+thunder = true
+assert(not Q.hindrance(npc, 0), "no water: it has to go")
+lack = { food = 1, water = 1, bandage = 0 }
+assert(select(2, Q.hindrance(npc, 0)) == "storm", "thunder")
+thunder = nil
+assert(not Q.hindrance(npc, 0), "over")
+
+-- three times for nothing: something else
+begin(8)
+lack = { food = 0.2, water = 0.9 }
+again() tick(3)
+assert(plan().purpose == "food")
+for i = 1, 3 do
+    assert(plan().purpose == "food", "still")
+    Q.setOut(npc, K.Loot.stock(npc.body), "house", 20)
+    Q.arrived(npc)
+    Q.back(npc, K.Loot.stock(npc.body), { "food", "water" })
+end
+assert(plan().purpose == "water" and plan().given.food and plan().vain == 3, "gives it up: " .. plan().purpose)
+has(told(), "3 ways for nothing, I give that up for today: food. Now: water, I have water for 0.9 days")
+-- something found counts from the beginning again; not got there is no reason to think ill of shops
+Q.setOut(npc, K.Loot.stock(npc.body), "sign", 20)
+Q.back(npc, K.Loot.stock(npc.body), { "food", "water" })
+has(told(), "I did not get there")
+assert(plan().missed == 1 and not npc.known.hope, "that says nothing about shops")
+Q.setOut(npc, K.Loot.stock(npc.body), "sign", 20)
+Q.arrived(npc)
+lack.water = 0.98
+Q.back(npc, K.Loot.stock(npc.body), { "food", "water" })
+assert(plan().missed == 0 and near(npc.known.hope, 1.15), "worth it")
+-- whoever has slept on the way learns nothing about time
+local count = npc.known.count
+Q.setOut(npc, K.Loot.stock(npc.body), "house", 20)
+Q.arrived(npc)
+hours = hours + 7
+Q.back(npc, K.Loot.stock(npc.body), { "food", "water" })
+assert(npc.known.count == count, "that was no way")
+
+-- enough of it, hurt, well again, and thirst that cannot wait
+begin(8)
+lack = { food = 0.2, water = 2 }
+again() tick(3)
+lack = { bandage = 0 }
+again() tick(3)
+assert(plan().purpose == "bandage")
+has(told(), "enough of that for now, food. Now: bandage, I have 0 bandages")
+npc.frail = "health 40"
+Q.think(npc, K.Loot.stock(npc.body), { "bandage" })
+assert(plan().purpose == "rest" and not Q.purpose(npc))
+npc.frail = nil
+Q.think(npc, K.Loot.stock(npc.body), { "bandage" })
+assert(plan().purpose == "bandage")
+npc.known.plan.purpose, lack = "food", { food = 0.6, water = 0 }
+npc.body.stats.THIRST = 0.4
+Q.think(npc, K.Loot.stock(npc.body), { "food", "water" })
+assert(plan().purpose == "water", "that cannot wait")
+npc.body.stats.THIRST = 0
+-- all it needs: the road, or home
+lack = {}
+Q.think(npc, K.Loot.stock(npc.body), {})
+assert(plan().purpose == "on")
+begin(8, "hard", "settler")
+again() tick(3)
+assert(plan().purpose == "home", "a settler stays")
+
+-- somebody with a home turns back in time
+npc.known.home = { id = "P" .. X, x = X + 2, y = 6002, z = 0 }
+assert(not K.Road.homeTime(npc), "it is at home")
+newHouse("PA" .. X, X + 20, 6000, { "hall" })
+newHouse("PC" .. X, X + 32, 6000, { "hall" })
+player.x = X + 15
+npc.body.x = X + 22.5
+npc.known.houses["PA" .. X], npc.known.rooms["PA" .. X .. "hall"] = true, true
+assert(not K.Road.homeTime(npc), "early in the day")
+hours = 2400 + 18.95
+assert(K.Road.homeTime(npc), "time to go home")
+lack = { food = 0.2 }
+npc.homeAt = nil
+again()
+untilTrue(200, function() return npc.order.own end)
+assert(npc.order.own and npc.order.x < X + 5, "home, not into the next house: " .. tostring(npc.order.x))
+
+-- outside with the night coming: into any house
+begin(19.5)
+K.Leisure.think = rests
+newHouse("PA" .. X, X + 15, 6000, { "hall" })
+npc.known.houses["PA" .. X] = true
+npc.body.x, npc.body.y, player.x = X + 11, 6012, X + 8
+npc.denAt, npc.dens = nil, nil
+npc.known.houses["P" .. X] = true
+again()
+untilTrue(300, function() return npc.order.own end)
+assert(npc.order.own, "under a roof")
+has(told(), "it gets dark, and I am out here: into that house")
+
+-- it is saved, and the debug window shows it
+begin(8)
+lack = { food = 0.2 }
+again() tick(3)
+npc.known.count, npc.known.hope, npc.known.days = 1.5, 0.5, { { at = 1, purpose = "water", trips = 2, vain = 1, food = 0.5, water = 1, health = 90 } }
+K.Save.stored = {}
+reload() tick(3)
+npc = K.npcs[1]
+assert(plan() and plan().purpose == "food" and npc.known.count == 1.5 and #npc.known.days == 1, "after loading")
+has(Q.describe(npc), "food; 0 ways, 0 for nothing; dark in 12.0 h; counts 150% of the time, expects 50% of shops")
+Q.tell(npc)
+has(told(), "day 1 of those I remember: water; 2 ways, 1 for nothing; in the evening food 50%, water 1.0 l, health 90")
+Q.anew(npc)
+assert(not plan())
+untilTrue(200, plan)
+assert(plan(), "a new one")
+npc.gear, npc.loot = nil, nil
+for i = 1, 12 do npc.known.plan, hours = nil, 2400 + 24 * i + 8 again() tick(3) hours = hours + 13 again() tick(3) end
+assert(#npc.known.days == Q.DAYS, "not all the days: " .. #npc.known.days)
+
+-- the shop behind a nearer house is seen, too; for clothes it goes to other shops than for food
+begin(8)
+newHouse("PA" .. X, X - 16, 6000, { "hall" })
+newHouse("PB" .. X, X + 18, 6000, { "grocery" })
+newHouse("PC" .. X, X - 28, 6000, { "clothingstore" })
+player.x = X
+lack = { food = 0.2 }
+npc.lootNow = 0
+Q.think(npc, K.Loot.stock(npc.body), { "food" })
+go = Q.choose(npc, K.Loot.stock(npc.body), { "food" })
+assert(go.kind == "sign" and go.way.sign == "grocery", "the shop farther off: " .. go.kind)
+lack = { cold = true }
+Q.think(npc, K.Loot.stock(npc.body), { "clothes" })
+go = Q.choose(npc, K.Loot.stock(npc.body), { "clothes" })
+assert(go.kind == "sign" and go.way.sign == "clothingstore", "for clothes: " .. go.kind)
+npc.known.hope = 0.2
+assert(Q.choose(npc, K.Loot.stock(npc.body), { "clothes" }).kind == "house", "it expects little of shops")
+
+-- the thirsty one needs water sooner than its bottle says
+lack = { food = 0.4, water = 0.7 }
+assert(near(Q.light(), 12))
+npc.known.plan = nil
+Q.think(npc, K.Loot.stock(npc.body), { "food", "water" })
+assert(plan().purpose == "food")
+npc.known.plan, npc.body.stats.THIRST = nil, 0.3
+Q.think(npc, K.Loot.stock(npc.body), { "food", "water" })
+assert(plan().purpose == "water", "thirsty: " .. plan().purpose)
+-- dying of it, it does not give up; nor is anything new begun in the evening
+npc.body.stats.THIRST = 0.55
+plan().missed = 2
+Q.setOut(npc, K.Loot.stock(npc.body), "house", 20)
+Q.back(npc, K.Loot.stock(npc.body), { "food", "water" })
+assert(plan().purpose == "water" and plan().missed == 3, "goes on looking")
+npc.body.stats.THIRST, plan().missed = 0, 2
+Q.setOut(npc, K.Loot.stock(npc.body), "house", 20)
+hours, story = 2400 + 21, told()
+Q.think(npc, K.Loot.stock(npc.body), { "food", "water" })
+story = told()
+assert(plan().closed and plan().purpose == "water", "the day was for water")
+hasnt(story, "I give that up")
+
+-- moving on is only the way, and it is over when it is there with all it needs
+begin(8)
+again() tick(3)
+assert(plan().purpose == "on")
+newHouse("PB" .. X, X + 20, 6000, { "hall" })
+player.x = X + 10
+npc.known.camp = { id = "P" .. X, till = 0 }
+again()
+untilTrue(100, function() return npc.heading end)
+local trip = plan().trip
+assert(trip and trip.kind == "on" and trip.est < 0.15, "on the road: " .. tostring(trip and trip.est))
+untilTrue(600, function() return not npc.heading end)
+again() tick(5)
+assert(not plan().trip and plan().vain == 0, "it is there")
+
+-- home it goes in the evening, too, and without a meal first
+begin(19, nil, "settler")
+npc.known.home = { id = "elsewhere", x = X + 12, y = 6002, z = 0 }
+newHouse("PH" .. X, X + 10, 6000, { "hall" })
+npc.known.home.id = "PH" .. X
+npc.known.houses["PH" .. X] = true
+player.x = X
+npc.lootNow, npc.homeAt = 0, nil
+Q.think(npc, K.Loot.stock(npc.body), {})
+npc.body.stats.HUNGER = 0.1
+assert(select(2, Q.hindrance(npc, 0)) == "late" and not Q.hindrance(npc, 0, true), "nothing keeps it from going home")
+npc.body.stats.HUNGER = 0
+again()
+untilTrue(100, function() return npc.order.own end)
+assert(npc.order.own and npc.order.x == X + 12, "home before dark")
+
+K.Loot.stock, K.Leisure.think, hours, dawn, dusk, rain, thunder, throng = stocked, rests, nil, nil, nil, nil, nil, nil
+end
+days()
 
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

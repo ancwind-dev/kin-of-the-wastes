@@ -174,7 +174,7 @@ end
 
 -- Bandages burn well, too, but they are for something else
 local function isTinder(item)
-    return not item:isCanBandage() and not K.Mend.tearable(item) and not instanceof(item, "HandWeapon")
+    return not item:isCanBandage() and not K.Mend.remedy(item) and not K.Mend.tearable(item) and not instanceof(item, "HandWeapon")
         and ISCampingMenu.isValidTinder(item) == true and ISCampingMenu.getFuelDurationForItem(item) > 0
 end
 
@@ -202,7 +202,7 @@ end
 
 -- What keeps a fire going. Not planks and branches: they are weapons, and it would carry them about for ever
 local function isFuel(item)
-    return not item:isCanBandage() and not K.Mend.tearable(item) and not instanceof(item, "HandWeapon") and not instanceof(item, "Clothing")
+    return not item:isCanBandage() and not K.Mend.remedy(item) and not K.Mend.tearable(item) and not instanceof(item, "HandWeapon") and not instanceof(item, "Clothing")
         and not instanceof(item, "InventoryContainer") and ISCampingMenu.isValidFuel(item) == true and minutesOf(item) >= 1
 end
 

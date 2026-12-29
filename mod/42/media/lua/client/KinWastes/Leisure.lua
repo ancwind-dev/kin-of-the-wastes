@@ -1,7 +1,7 @@
 -- Time to itself: nobody about, nothing to look for, no need. Until 0.0.18 an NPC then stood where it was. Now it does
 -- what a player does while waiting:
 --   out in the open: into the nearest house it has been in, when nobody stands about there. Not into a strange one:
---   breaking in only to sit down is not worth an alarm, unless it is hurt or weak;
+--   breaking in only to sit down is not worth an alarm, unless it is hurt or weak or it gets dark;
 --   short of breath: it sits down (KinWastes/Needs);
 --   in a house: first it shuts the doors behind it (KinWastes/Road), then a look out of a window, then a rest on a chair, then the next window;
 --   no house to go to: it looks around, now this way, now that.
@@ -138,14 +138,16 @@ function S.think(npc, now, act)
             npc.denGoal = nil
             npc.lootNow = now
             local den = npc.known and N.findShelter(npc, npc.dens, npc.known.been)
-            -- Hurt and weak it is not choosy: any house with nobody about
-            if not den and npc.frail then den = N.findShelter(npc, npc.dens) end
+            -- Hurt and weak, or with the night coming, it is not choosy: any house with nobody about
+            local evening = K.Plan.evening()
+            if not den and (npc.frail or evening) then den = N.findShelter(npc, npc.dens) end
             if den then
                 npc.dens[den.id], npc.denGoal = true, den.id
                 if npc.frail then return act.goTo(npc, den.square, "in no state to stay out here, " .. npc.frail .. ": into that house", true) end
+                if evening then return act.goTo(npc, den.square, "it gets dark, and I am out here: into that house", true) end
                 return act.goTo(npc, den.square, "nothing to do, and I do not like to stand about out here: into that house", true)
             end
-            npc.dens, npc.denAt = nil, now + (npc.frail and S.FRAIL_MS or S.SHELTER_MS)
+            npc.dens, npc.denAt = nil, now + ((npc.frail or evening) and S.FRAIL_MS or S.SHELTER_MS)
         end
         return lookAround(npc, now, act)
     end

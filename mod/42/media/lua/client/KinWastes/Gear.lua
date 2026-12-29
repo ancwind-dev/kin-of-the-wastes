@@ -2,6 +2,7 @@
 -- does with the inventory open:
 --   the best weapon in hand, a bag on the back, a belt round the waist, other shoes when its own are done for;
 --   without a bag it knots one from a sheet (the game's recipe MakeSheetSlingBag), if it has a bandage at all;
+--   it puts on what is warmer or safer than what it wears, and takes off what is too warm (KinWastes/Dress);
 --   without bandages it tears up sheets and cotton clothes;
 --   the spare weapon goes where a player's hotbar has it: on the belt or on the back;
 --   food, drink and the rest go into the bag. Bandages stay at hand: Mend looks for them in the pockets only.
@@ -10,6 +11,7 @@
 
 require "KinWastes/Journal"
 require "KinWastes/Mend"
+require "KinWastes/Dress"
 require "TimedActions/ISBaseTimedAction"
 require "TimedActions/ISInventoryTransferAction"
 require "Hotbar/ISHotbarAttachDefinition"
@@ -103,6 +105,13 @@ function G.goodShoes(item)
     return item:getCondition() >= G.SHOES * item:getConditionMax()
 end
 
+-- Shall these go on its feet: for want of others, or because it has slippers on and these are for running
+function G.betterShoes(body, item)
+    if not G.isShoes(item) or not G.goodShoes(item) then return false end
+    if K.Mend.soleless(body) then return true end
+    return K.Dress.slowShoes(body:getWornItem(ItemBodyLocation.SHOES)) and not K.Dress.slowShoes(item)
+end
+
 local function slotOf(item)
     for _, def in ipairs(ISHotbarAttachDefinition) do
         if def.type == item:getAttachedSlotType() then return def end
@@ -176,7 +185,7 @@ function Don:start()
         if self.item:getEquipSound() then self.sound = self.character:playSound(self.item:getEquipSound()) end
     elseif self.place then
         self:setActionAnim("WearClothing")
-        self:setAnimVariable("WearClothingLocation", "")
+        self:setAnimVariable("WearClothingLocation", WearClothingAnimations and WearClothingAnimations[self.place] or "")
         self.sound = self.character:playSound("RummageInInventory")
     else
         self:setActionAnim("EquipItem")
@@ -202,13 +211,14 @@ end
 function Don:perform()
     local body, item = self.character, self.item
     if self.place then
-        local old = G.isShoes(item) and body:getWornItem(self.place)
+        local before, list = {}, body:getWornItems()
+        for i = 0, list:size() - 1 do table.insert(before, list:getItemByIndex(i)) end
         body:setWornItem(self.place, item)
-        -- Nobody carries his ruined shoes about
-        if old and old ~= item then
-            body:getInventory():Remove(old)
-            body:getCurrentSquare():AddWorldInventoryItem(old, 0.5, 0.5, 0)
+        -- What does not go with it has come off (IsoGameCharacter.setWornItem). Nobody carries his old shoes about
+        for _, old in ipairs(before) do
+            if old ~= item and instanceof(old, "Clothing") and not body:isEquippedClothing(old) then K.Dress.leave(body, old, item) end
         end
+        K.Dress.changed(body)
     else
         if self.from or body:isAttachedItem(item) then G.takeOff(body, item) end
         body:setPrimaryHandItem(nil)
@@ -228,6 +238,26 @@ function Don:new(body, item, place)
     if not place then o.stopOnWalk, o.stopOnAim, o.ignoreHandsWounds = false, false, true end
     if from then o.animSpeed = G.DRAW_TIME / o:adjustMaxTime(G.DRAW_TIME) end
     return o
+end
+
+G.Don = Don
+
+-- ISUnequipAction for clothes
+local Doff = action("KinWastesDoff")
+
+function Doff:start()
+    self:setActionAnim("WearClothing")
+    self:setAnimVariable("WearClothingLocation", WearClothingAnimations and WearClothingAnimations[self.item:getBodyLocation()] or "")
+    self.sound = self.character:playSound("RummageInInventory")
+    self.character:reportEvent("EventWearClothing")
+end
+
+function Doff:perform()
+    self:quiet()
+    self.character:removeWornItem(self.item)
+    K.Dress.leave(self.character, self.item)
+    K.Dress.changed(self.character)
+    ISBaseTimedAction.perform(self)
 end
 
 -- ISAttachItemHotbar without a hotbar
@@ -288,6 +318,7 @@ local function clumsy(npc, item, now)
     local c = npc.clumsy and npc.clumsy[item]
     return c ~= nil and c.n >= G.TRIES and now < c.till
 end
+G.clumsy = clumsy
 
 -- { item, action, why, done = is it so now?, told = the line for the journal }
 local function choose(npc, now)
@@ -329,10 +360,18 @@ local function choose(npc, now)
         return { item = belt, action = Don:new(body, belt, belt:getBodyLocation()), done = wears(belt),
             told = "put on " .. belt:getFullType() .. ", now I can hang things on it" }
     end
-    local shoes = K.Mend.soleless(body) and find(function(item) return G.isShoes(item) and G.goodShoes(item) end)
+    local shoes = find(function(item) return G.betterShoes(body, item) end)
     if shoes then
         return { item = shoes, action = Don:new(body, shoes, shoes:getBodyLocation()), done = wears(shoes),
-            told = "put on " .. shoes:getFullType() .. ", the old ones were done for" }
+            told = "put on " .. shoes:getFullType() .. (K.Mend.soleless(body) and ", the old ones were done for" or ", to run in") }
+    end
+    local what, piece, told = K.Dress.next(npc, loose, now)
+    if what == "on" then
+        return { item = piece, action = Don:new(body, piece, piece:getBodyLocation()), done = wears(piece), told = told }
+    elseif what == "off" then
+        return { item = piece, action = newAction(Doff, body, piece, G.HANDS_TIME), done = function() return not body:isEquippedClothing(piece) end, told = told }
+    elseif what == "fetch" then
+        return { item = piece, action = Take:new(body, piece, s.bag:getInventory(), pockets), done = function() return pockets:contains(piece) end, told = told }
     end
     if s.bandage < K.Loot.WANT.bandage then
         local cloth = find(K.Mend.tearable)
