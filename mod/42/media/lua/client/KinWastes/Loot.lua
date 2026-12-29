@@ -113,6 +113,7 @@ local function edible(item)
     if item:isBurnt() then return false, "burnt" end
     if item:isbDangerousUncooked() and not item:isCooked() then return false, "raw" end
     if item:isSpice() then return false, "a spice" end
+    if K.Kitchen.unfinished(item) then return false, "not cooked yet" end
     return true
 end
 

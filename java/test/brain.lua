@@ -1913,10 +1913,17 @@ local function paper() return newTool("Magazine", "paper", { burns = 8 }) end
 local rag = newItem("RippedSheets", nil, 2)
 rag.burns = 50
 npc = cook(2160, 2100, { pot, matches, rag, paper(), paper(), paper() })
-fires, lightings, boilTicks = { hearth }, 0, 130
+fires, lightings, logs, boilTicks = { hearth }, 0, 0, 130
 npc.body.stats.THIRST = 0.2
 assert(until_(900, function() return npc.body.stats.THIRST < 0.12 end), "over a fire of paper: " .. npc.state)
-assert(lightings == 2 and npc.body.inventory:contains(rag) and npc.body.inventory:count("Magazine") == 1, "lit twice: " .. lightings)
+assert(lightings == 2 and logs == 0 and npc.body.inventory:contains(rag) and npc.body.inventory:count("Magazine") == 1, "lit twice: " .. lightings .. ", " .. logs)
+-- too little paper: not begun at all
+hearth.lit, hearth.left = false, 0
+npc = cook(2160, 2100, { newVessel("Pot", 1.5, 1, true, true, 0.8), matches, newTool("Magazine", "paper", { burns = 3 }) })
+fires, lightings = { hearth }, 0
+npc.body.stats.THIRST = 0.2
+tick(200)
+assert(lightings == 0 and not npc.pot and npc.body.inventory:count("Magazine") == 1, "a fire that goes out at once is none")
 -- everything burnt and still dirty: takes the pot along and leaves it for a while
 boilTicks, hearth.lit = 1000, false
 pot = newVessel("Pot", 1.5, 1, true, true, 0.8)
@@ -2014,7 +2021,191 @@ assert(until_(2000, function() return npc.pot end), "once more")
 pot.lies = nil
 tick(1500)
 assert(not npc.pot and told():find("somebody has taken it", 1, true), "gone is gone")
-rain, outside, fires = nil, {}, {}
+rain, outside, fires, boilTicks = nil, {}, {}, nil
+-- dry beans: into the pot, onto the fire, wood to it, and eaten when done
+do
+    local function book() return newTool("Book", "paper", { burns = 15 }) end
+    local function lentils() return newDry("DriedLentils", true) end
+    local function beans() return newDry("DriedBlackBeans", true) end
+    local function kettle(litres, foul) return newVessel("Pot", 1.5, litres, foul, true, 0.8) end
+    local hearth = newFire(square(2304, 2100, 0), { hearth = true })
+    local mark = 1
+    local function since() K.Journal.flush() return tell(mark) end
+    local function heard(line) return since():find(line, 1, true) ~= nil end
+    local function at(things)
+        local who = cook(2300, 2100, things)
+        hearth.lit, hearth.left = false, 0
+        fires, lightings, logs, eaten = { hearth }, 0, 0, nil
+        who.body.stats.HUNGER = 0.4
+        mark = #told() + 1
+        return who
+    end
+    local half = beans()
+    half.getHungChange = function() return -0.3 end
+    npc = at({ kettle(1.5, true), lentils(), half, matches, book(), book(), book(), book(), book(), book() })
+    local s = K.Loot.stock(npc.body)
+    assert(#Kit.soups == 2 and Kit.soups[1].minutes == 50, "the soups, the quickest first; no tea, no pie, no secrets: " .. #Kit.soups)
+    assert(math.abs(s.raw - 0.9) < 0.001 and s.food == 0 and s.kettle and s.burn == 90, "beans are no food yet: " .. s.raw .. ", " .. s.burn)
+    assert(until_(600, function() return npc.body.inventory:count("PotOfSoup") == 1 and npc.need and npc.need.kind == "boil" end), "makes a soup: " .. npc.state)
+    local soup = npc.need.item
+    assert(#soup.parts == 6 and math.abs(soup:getHungChange() + 0.6) < 0.001, "six things in it: " .. #soup.parts)
+    local kinds = {}
+    for _, name in ipairs(soup.parts) do kinds[name] = (kinds[name] or 0) + 1 end
+    assert(kinds["Base.DriedLentils"] == 3 and kinds["Base.DriedBlackBeans"] == 3, "of everything the same")
+    assert(not K.Loot.edible(soup) and select(2, K.Loot.edible(soup)) == "not cooked yet", "nobody eats it like this")
+    assert(until_(300, function() return hearth.box:contains(soup) end), "on the fire: " .. npc.state)
+    assert(lightings == 1 and logs == 3 and npc.body.inventory:count("Book") == 2, "enough wood before it is lit, and no more: " .. logs)
+    tick(20)
+    assert(npc.state == "cooking" and Kit.describe(npc):find("PotOfSoup on the fire", 1, true), "waits for it: " .. npc.state)
+    assert(until_(1200, function() return eaten end), "eats it: " .. npc.state)
+    assert(npc.body.stats.HUNGER < 0.15 and not hearth.box:contains(soup) and not npc.pot, "and is no longer hungry")
+    local lines = since()
+    assert(lines:find("made Base.PotOfSoup of 6 things, food for 60%", 1, true) and lines:find("took my Base.PotOfSoup off the fire: food for 60%, cooked", 1, true)
+        and lines:find("cooked Base.PotOfSoup in", 1, true) and not lines:find("PROBLEM", 1, true), "the story of a soup: " .. lines)
+
+    -- water first; dirty will do
+    newObject(square(2300, 2106, 0), { hasWater = function() return true end, tainted = true })
+    npc = at({ kettle(0), lentils(), matches, book(), book(), book(), book(), book() })
+    assert(until_(1500, function() return eaten end) and (foulDrinks or 0) >= 0, "fills the pot and cooks: " .. npc.state)
+    assert(heard("water for a soup into my Base.Pot"), "says so")
+    square(2300, 2106, 0).things = nil
+
+    -- what is missing, it says; and does not begin
+    local function lacks(things, line)
+        npc = at(things)
+        tick(200)
+        local said = since()
+        assert(npc.need == nil and lightings == 0 and not eaten and said:find(line, 1, true), "says that it lacks something: " .. line .. " / " .. said)
+    end
+    lacks({ lentils(), matches, book(), book(), book(), book(), book() }, "no pot to cook in")
+    lacks({ kettle(0.5), lentils(), matches, book(), book(), book(), book(), book() }, "no water for a soup")
+    lacks({ kettle(1.5), lentils(), book(), book(), book(), book(), book() }, "nothing to light a fire with")
+    lacks({ kettle(1.5), lentils(), matches, book(), book() }, "I have wood and paper for 30")
+    fires = {}
+    square(2304, 2100, 0).things = nil
+    lacks({ kettle(1.5), lentils(), matches, book(), book(), book(), book(), book() }, "nothing here to cook on")
+    square(2304, 2100, 0).things = { hearth }
+
+    -- the smallest log that is enough; and the paper it lights the fire with it does not put under it
+    local function wood(burns) return newTool("UnusableWood", "wood", { burns = burns, wood = true }) end
+    npc = at({ kettle(1.5), lentils(), matches, wood(100), wood(40), book() })
+    assert(until_(1500, function() return eaten end) and logs == 1 and K.Loot.stock(npc.body).burn == 100, "the small log: " .. npc.state)
+    npc = at({ kettle(1.5), lentils(), matches, wood(4), wood(4), newTool("Magazine", "paper", { burns = 45 }) })
+    assert(until_(1500, function() return eaten end) and logs == 2 and lightings == 1, "small wood, and paper to light it: " .. npc.state)
+    -- one pot at a time
+    npc.pot = { kind = "rain" }
+    npc.body.inventory:put(newMeat("Trout", 0.4))
+    assert(Kit.planCook(npc, 0, 2) == nil and not npc.needFailed, "first the pot in the rain")
+    npc.pot = nil
+
+    -- it does not go in: once, not for ever
+    npc = at({ kettle(1.5), lentils(), matches, book(), book(), book(), book(), book() })
+    clumsy = true
+    tick(400)
+    assert(heard("it does not go into the pot") and npc.need == nil, "leaves it: " .. npc.state)
+    clumsy = nil
+
+    -- dry noodles: cooked if that is possible, else as they are
+    npc = at({ kettle(1.5), newDry("Pasta"), matches, book(), book(), book(), book(), book() })
+    assert(until_(1500, function() return eaten end) and npc.body.inventory:count("Pasta") == 0, "noodles in soup: " .. npc.state)
+    assert(heard("cooked Base.PotOfSoup"), "cooked")
+    npc = at({ newDry("Pasta") })
+    assert(until_(300, function() return eaten end) and heard("of my Base.Pasta"), "or dry")
+
+    -- a fish: straight on the fire. A rat only when it is starving
+    local fish, rat = newMeat("Trout", 0.4), newMeat("DeadRat", 0.3)
+    rat.tags = { vermin = true }
+    npc = at({ fish, matches, book(), book(), book() })
+    assert(until_(1200, function() return eaten end) and fish.done, "fried: " .. npc.state)
+    npc = at({ rat, matches, book(), book(), book() })
+    tick(200)
+    assert(npc.need == nil and not eaten and K.Loot.stock(npc.body).raw == 0, "no rats")
+    npc.body.stats.HUNGER, npc.needFailed, npc.needAt = 0.5, nil, nil
+    assert(until_(1200, function() return eaten end) and rat.done, "but before it starves: " .. npc.state)
+
+    -- driven from the fire, and too late: what is burnt stays there
+    fish = newMeat("Trout", 0.4)
+    npc = at({ fish, matches, book(), book(), book(), book() })
+    npc.fight = false
+    assert(until_(600, function() return hearth.box:contains(fish) and npc.need and npc.need.step == "wait" end), "on it is")
+    zombie = newZombie(npc.body.x + 5, npc.body.y + 1)
+    tick(20)
+    assert(npc.need == nil and npc.pot, "leaves it: " .. npc.state)
+    fish.black, fish.done = true, false
+    zombie = nil
+    mark = #told() + 1
+    assert(until_(900, function() return not npc.pot end), "comes back")
+    tick(30)
+    assert(hearth.box:contains(fish) and not npc.body.inventory:contains(fish) and not eaten and heard("it is burnt"), "and leaves it there: " .. npc.state)
+    hearth.box:Remove(fish)
+
+    -- it does not get done: not for ever
+    fish, cold = newMeat("Trout", 0.4), true
+    npc = at({ fish, matches, book(), book(), book(), book() })
+    assert(until_(600, function() return npc.need and npc.need.step == "wait" end), "on it is again")
+    hours = hours + 2
+    tick(100)
+    assert(npc.body.inventory:contains(fish) and not npc.pot and heard("it does not get done"), "takes it along: " .. npc.state)
+    cold = nil
+
+    -- a stove with current wants no wood, and is switched off. With the window's button it cooks before it opens a can
+    square(2304, 2100, 0).things = nil
+    local stove = newFire(square(2304, 2100, 0), { class = "IsoStove", power = true })
+    npc = at({ newMeat("Trout", 0.4) })
+    fires, switches = { stove }, 0
+    assert(until_(1200, function() return eaten end) and switches == 2 and not stove.lit and logs == 0, "on a stove: " .. npc.state)
+    npc = at({ kettle(1.5), lentils(), newTin("TinnedBeans"), newTool("TinOpener", "opener") })
+    fires, crafts, npc.cookFirst = { stove }, 0, true
+    assert(until_(1500, function() return eaten end) and crafts == 0 and not npc.cookFirst, "soup first: " .. npc.state)
+    square(2304, 2100, 0).things = nil
+
+    -- the window's other button: everything for it, and a barbecue
+    npc = at({})
+    fires = {}
+    local real, pockets, sprite = npc.body.inventory.AddItem, npc.body.inventory, nil
+    pockets.AddItem = function(s, name)
+        local made = { Pot = function() return kettle(0) end, DriedLentils = lentils, DriedBlackBeans = beans, Lighter = function() return matches end,
+            Book = book, Magazine = paper }
+        local item = made[name:gsub("^Base%.", "")]()
+        item:getFluidContainer()
+        if item:getFluidContainer() then item:getFluidContainer().addFluid = function(f, what, much) f:set(much) f.foul = what == "TaintedWater" end end
+        s:put(item)
+        return item
+    end
+    function getSprite(name) sprite = name return name end
+    IsoBarbecue = { new = function(_, where) return newFire(where, { class = "IsoBarbecue", hearth = true }) end }
+    square(2302, 2100, 0).AddTileObject = function(s, o) assert(o:getSquare() == s, "the barbecue stands here") end
+    npc.body.inventory:put(newFood("Apple", 0.4))
+    Kit.giveSoup(npc)
+    pockets.AddItem = real
+    assert(sprite == "appliances_cooking_01_35" and #fires == 1, "a barbecue on charcoal")
+    assert(until_(2000, function() return eaten end) and npc.body.inventory:count("Apple") == 1 and heard("cooked Base.PotOfSoup"), "soup, not the apple: " .. npc.state)
+    square(2302, 2100, 0).things = nil
+
+    -- what it takes along for that
+    npc = cook(2300, 2100, {})
+    local body = npc.body
+    local function judged(item) return Kit.judge(body, item, K.Loot.stock(body)) end
+    local log = wood(40)
+    body.inventory:put(matches)
+    assert(judged(log) == false, "no wood without anything to cook")
+    body.inventory:Remove(matches)
+    assert(judged(lentils()) == "food" and judged(newMeat("Trout", 0.4)) == false and judged(log) == false, "beans; no raw fish without a light, no wood without anything to cook")
+    body.inventory:put(lentils()) body.inventory:put(beans())
+    assert(judged(lentils()) == nil and judged(kettle(0)) == "vessel", "no more of it without a pot")
+    body.inventory:put(kettle(0))
+    assert(judged(lentils()) == "food" and judged(log) == false, "now more")
+    body.inventory:put(matches)
+    assert(judged(newMeat("Trout", 0.4)) == "food" and judged(log) == "tinder", "and wood, and fish")
+    body.inventory:put(log) body.inventory:put(newTool("UnusableWood", "wood", { burns = 40, wood = true }))
+    local stock = K.Loot.stock(body)
+    assert(stock.burn == 80 and stock.tinder == 0 and judged(log) == false, "wood enough")
+    local plank = newWeapon("Plank", 0.5)
+    plank.burns, plank.wood = 100, true
+    body.inventory:put(plank)
+    assert(K.Loot.stock(body).burn == 80, "a plank is a weapon")
+end
+fires = {}
 -- what it takes along for all this
 do
     npc = cook(2230, 2100, {})

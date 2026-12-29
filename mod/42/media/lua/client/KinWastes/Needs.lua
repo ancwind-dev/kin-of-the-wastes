@@ -2,7 +2,8 @@
 -- something about them, with a player's actions, times and refusals:
 --   thirsty: it drinks at a tap close by, else from its bottle, and fills its bottles where there is clean water;
 --   hungry: it eats what it carries, first what will spoil, and no more than it needs of it;
---   what is shut or dirty is made ready first: cans, tablets, a pot on the fire or in the rain (KinWastes/Kitchen);
+--   what is shut, dirty, dry or raw is made ready first: cans, tablets, soup, a pot on the fire or in the rain
+--   (KinWastes/Kitchen);
 --   out of breath: it sits down, on a chair if there is one in the room, and gets up again when it has recovered;
 --   tired: it looks for a bed in the house, or for a house, or sits down where it is. It sleeps as long as a player would,
 --   and like a player it cannot fall asleep in pain, in panic or with zombies about. In a bed it sleeps sitting, as a
@@ -376,8 +377,14 @@ local function plan(npc, now, s)
         if job then return job end
     end
     if hungry > 0 then
-        local job, missing = planEat(npc, now, s), nil
-        if not job and moodle(npc.body, MoodleType.FOOD_EATEN) < N.FULL then job, missing = C.planOpen(npc, now, "food", hungry) end
+        local job, missing, why = planEat(npc, now, s), nil, nil
+        -- Dry noodles only when they cannot be cooked
+        if npc.cookFirst or (job and job.item:hasTag(ItemTag.DRIED_FOOD)) then job = C.planCook(npc, now, hungry) or job end
+        if not job and moodle(npc.body, MoodleType.FOOD_EATEN) < N.FULL then
+            job, missing = C.planOpen(npc, now, "food", hungry)
+            if not job then job, why = C.planCook(npc, now, hungry) end
+            missing = missing or why
+        end
         tell(npc, "hunger", not job and "hungry, and " .. (missing or "nothing I can eat") or nil)
         if job then return job end
     end
@@ -572,7 +579,7 @@ local function work(npc, now, act)
 end
 
 -- For KinWastes/Kitchen
-N.carried, N.failed, N.setFailed, N.search, N.shareOf = carried, failed, setFailed, search, shareOf
+N.carried, N.failed, N.setFailed, N.search, N.shareOf, N.findTap = carried, failed, setFailed, search, shareOf, findTap
 N.begin, N.drop, N.giveUp, N.approach, N.fetch = begin, drop, giveUp, approach, fetch
 
 ----- sitting, lying, asleep -----

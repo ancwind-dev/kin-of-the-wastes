@@ -73,3 +73,9 @@ ISBBQLightFromLiterature
 ISDropWorldItemAction
 WeaponCategory
 ISRemoveGlass
+RecipeManager
+ISAddItemInRecipe
+ISBBQAddFuel
+getCampingFuelMax
+IsoBarbecue
+getSprite

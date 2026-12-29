@@ -2,7 +2,8 @@
 .SYNOPSIS
     Checks what can be checked without starting the game: our patches, applied by ZombieBuddy's own engine to the real
     game classes, and the Lua brain in a fake world.
-    The patches run once on the stock classes and, if PZ_Optimization is installed, once on its replacements.
+    The patches run once on the stock classes and, if PZ_Optimization is installed, once more
+    behind its own agent, first in line as in the game.
     Needs java\build\KinWastes.jar (java\build.ps1). The game is not started and nothing is written outside java\build.
 .PARAMETER Dump
     Keep the patched classes in java\build\patched for javap.
@@ -20,15 +21,18 @@ if ($LASTEXITCODE) { throw 'javac failed' }
 $manifest = Join-Path $out 'manifest.txt'
 [IO.File]::WriteAllText($manifest, "Premain-Class: PatchRun`nCan-Retransform-Classes: true`nCan-Redefine-Classes: true`n")
 $agent = Join-Path $out 'agent.jar'
-& "$KinJdk\bin\jar.exe" cfm $agent $manifest -C $out PatchRun.class -C $out 'PatchRun$1.class' -C $out 'PatchRun$2.class'
+& "$KinJdk\bin\jar.exe" cfm $agent $manifest -C $out PatchRun.class -C $out 'PatchRun$1.class'
 if ($LASTEXITCODE) { throw 'jar failed' }
 $runs = [ordered]@{ 'stock' = $null }
-$overrides = Join-Path $KinPzDir 'pzopt\overrides'
-if (Test-Path -LiteralPath $overrides) { $runs['PZ_Optimization'] = $overrides }
+$pzopt = Join-Path $KinPzDir 'pzopt\agent\pzopt-agent.jar'
+if (Test-Path -LiteralPath $pzopt) { $runs['PZ_Optimization'] = $pzopt }
+$userDir = Join-Path $out 'home'   # the agent writes its log to the user's folder: not the real one
+New-Item -ItemType Directory -Force (Join-Path $userDir 'Zomboid') | Out-Null
 $jobs = foreach ($name in $runs.Keys) {
-    $jvm = @("-javaagent:$agent")
+    $jvm = @("-Duser.home=$userDir")
     $cp = "$KinPzJar;$KinZbJar;$jar;$agent"
-    if ($runs[$name]) { $jvm += "-Doverrides=$($runs[$name])"; $cp += ";$KinPzDir" }
+    if ($runs[$name]) { $jvm += @('-Dpzopt.expected=true', "-javaagent:$($runs[$name])"); $cp = "$KinPzDir;$cp" }
+    $jvm += "-javaagent:$agent"
     $extra = @()
     if ($Dump) {
         $d = Join-Path $root "build\patched\$name"
@@ -37,7 +41,7 @@ $jobs = foreach ($name in $runs.Keys) {
     }
     $log = Join-Path $out "$name.log"
     $argLine = (@($jvm + @('-cp', $cp, 'PatchRun') + $extra) | ForEach-Object { '"' + $_ + '"' }) -join ' '
-    $p = Start-Process "$KinJdk\bin\java.exe" -ArgumentList $argLine -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $p = Start-Process "$KinJdk\bin\java.exe" -ArgumentList $argLine -WorkingDirectory $KinPzDir -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     $null = $p.Handle   # keeps ExitCode readable
     [pscustomobject]@{ Name = $name; Process = $p; Log = $log }
 }

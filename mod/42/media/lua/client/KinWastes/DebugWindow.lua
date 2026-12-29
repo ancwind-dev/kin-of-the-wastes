@@ -82,6 +82,7 @@ local BUTTONS = {
     { key = "Wound", npc = true, click = function(w) K.wound(w.chosen) end },
     { key = "Hungry", npc = true, click = function(w) K.Needs.set(w.chosen, { HUNGER = 0.3, THIRST = 0.3 }) end },
     { key = "Kitchen", npc = true, click = function(w) K.Kitchen.give(w.chosen) end },
+    { key = "Soup", npc = true, click = function(w) K.Kitchen.giveSoup(w.chosen) end },
     { key = "Doorway", npc = true, click = function(w) K.Tactics.teach(w.chosen) end },
     { key = "Tired", npc = true, click = function(w) K.Needs.set(w.chosen, { FATIGUE = 0.7 }) end },
     { key = "Breathless", npc = true, click = function(w) K.Needs.set(w.chosen, { ENDURANCE = 0.3 }) end },

@@ -5,7 +5,10 @@
 --   dirty water: a tablet makes it clean, or a pot on a fire: a stove with current, a barbecue, a fireplace. A lighter and
 --   something that burns quickly light one. The game does the boiling; the NPC stands by and takes the pot off in time;
 --   rain: a pot put out under the sky, and fetched when it is full or the rain is over. Rain water is dirty.
---   When nothing else is left it drinks dirty water: better sick than dead of thirst.
+--   When nothing else is left it drinks dirty water: better sick than dead of thirst;
+--   dry and raw food: beans, lentils, peas, flour, noodles go into a pot of water, up to six things, as the game's recipes
+--   for soup have it, those of other mods, too. It takes most of an hour on the fire, and fuel for as long: wood, coal,
+--   books. Raw meat, fish and eggs are put on the fire as they are. What is burnt stays where it is.
 -- KinWastes/Needs decides when, this file knows how. Everything goes on from where the things are, not from where the work
 -- was left: whoever had to run finds the pot again (npc.pot).
 
@@ -26,7 +29,14 @@ local C = {
     TINDER = 3,             -- things to light a fire with that it keeps
     LIGHTS = 3,             -- times it lights the fire for one pot
     PUTS = 2,               -- times it tries to put it on, and to take it off
-    BOIL_HOURS = 1.5,       -- it should boil within this time
+    BOIL_HOURS = 1.5,       -- it should boil within this time; food in so much more than it needs
+    WARM_MINUTES = 5,       -- until a thing is hot. Dirty water is clean a moment later (InventoryItem.update)
+    PACE = 1.1,             -- on a wood fire things cook so much faster than the clock (Food.update: heat / 1.5)
+    KETTLE = 1,             -- litres: a pot to cook soup in
+    CRUMB = 0.05,           -- food that stills less than this is not worth a fire
+    DISH_MINUTES = 10,      -- what takes longer than this was put together to be cooked. A sandwich was not
+    BURN = 70,              -- minutes: so much to burn it keeps while it has something to cook
+    FEEDS = 12,             -- times it puts wood on for one pot
     RAIN = 0.05,            -- so much rain is worth a pot
     RAIN_HOURS = 4,         -- after that it takes the pot in, whatever is in it
     DRY_HOURS = 0.2,        -- no rain for this long, and nothing in it
@@ -186,9 +196,30 @@ local function burning(fire)
     return fire:isLit()
 end
 
--- The nearest thing to boil water on, and how it is lit: "burning", "switch" or "tinder"
-local function findFire(npc, now, starter, tinder)
-    local how = {}
+local function minutesOf(item)
+    return ISCampingMenu.getFuelDurationForItem(item)
+end
+
+-- What keeps a fire going. Not planks and branches: they are weapons, and it would carry them about for ever
+local function isFuel(item)
+    return not item:isCanBandage() and not K.Mend.tearable(item) and not instanceof(item, "HandWeapon") and not instanceof(item, "Clothing")
+        and not instanceof(item, "InventoryContainer") and ISCampingMenu.isValidFuel(item) == true and minutesOf(item) >= 1
+end
+
+local function takesFuel(fire)
+    return instanceof(fire, "IsoFireplace") or (instanceof(fire, "IsoBarbecue") and not fire:isPropaneBBQ())
+end
+
+-- How long it has to stay on the fire yet
+local function minutesLeft(item)
+    if not instanceof(item, "Food") then return C.WARM_MINUTES end
+    return math.max(1, item:getMinutesToCook() - item:getCookingTime()) / C.PACE + C.WARM_MINUTES
+end
+
+-- The nearest thing to cook or boil water on, and how it is lit: "burning", "switch" or "tinder". minutes: so long it has to
+-- burn, and burn: for so long there is wood and paper. The third result: why there is none
+local function findFire(npc, now, starter, tinder, minutes, burn)
+    local how, why = {}, "nothing here to cook on"
     local fire = N.search(npc, now, N.HOUSE_TILES, function(object)
         if instanceof(object, "IsoStove") then
             if object:isMicrowave() or not object:getContainer() or not object:getContainer():isPowered() then return nil end
@@ -199,11 +230,18 @@ local function findFire(npc, now, starter, tinder)
                 if not object:hasFuel() then return nil end
                 how[object] = "switch"
             elseif starter and tinder then how[object] = "tinder"
-            else return nil end
+            else
+                why = "nothing to light a fire with"
+                return nil
+            end
+            if takesFuel(object) and object:getFuelAmount() + burn < minutes then
+                why = string.format("the fire has to burn for %.0f minutes, I have wood and paper for %.0f", minutes, object:getFuelAmount() + burn)
+                return nil
+            end
         else return nil end
         return how[object] == "tinder" and 3 or 0
     end, true)
-    return fire, fire and how[fire]
+    return fire, fire and how[fire], why
 end
 
 -- Somewhere to scoop dirty water from
@@ -237,6 +275,78 @@ local function findSky(npc)
     return best
 end
 
+----- what can be cooked -----
+
+-- Put together to be cooked, and not cooked yet
+function C.unfinished(item)
+    return item:isCookable() and item:haveExtraItems() and not item:isCooked() and not item:isBurnt() and item:getMinutesToCook() > C.DISH_MINUTES
+end
+
+local function fresh(item)
+    return instanceof(item, "Food") and not item:isRotten() and not item:isBurnt() and not item:isFrozen()
+end
+
+-- Can go on the fire as it is, and has to. (What turns into another thing there, like dough, it does not know.)
+local function isRaw(item)
+    return fresh(item) and item:isCookable() and not item:isCooked() and not item:getReplaceOnCooked()
+        and (item:isbDangerousUncooked() or C.unfinished(item)) and -item:getHungChange() >= C.CRUMB
+end
+
+-- The game's recipes for a pot of water and whatever there is; the quickest first
+local function soups()
+    if C.soups then return C.soups end
+    local all = {}
+    each(RecipeManager.getAllEvolvedRecipes(), function(recipe)
+        if not recipe:isCookable() or recipe:isHidden() or recipe:getMinimumWater() <= 0 then return end
+        local pot, made = instanceItem(recipe:getBaseItem()), instanceItem(recipe:getFullResultItem())
+        local fluid = pot and pot:getFluidContainer()
+        if fluid and fluid:getCapacity() >= C.KETTLE and fluid:getCapacity() <= C.VESSEL[2] and made and instanceof(made, "Food") then
+            table.insert(all, { recipe = recipe, pot = recipe:getBaseItem(), minutes = made:getMinutesToCook() })
+        end
+    end)
+    table.sort(all, function(a, b) return a.minutes < b.minutes end)
+    C.soups = all
+    K.log(string.format("know %d ways to make a soup", #all))
+    return all
+end
+
+local function isKettle(item)
+    for _, way in ipairs(soups()) do
+        if way.pot == item:getFullType() then return true end
+    end
+    return false
+end
+
+local function goesInto(way, item)
+    return fresh(item) and not item:isSpice() and -item:getHungChange() >= C.CRUMB and way.recipe:getItemRecipe(item) ~= nil
+        and way.recipe:needToBeCooked(item)
+end
+
+-- Not to be eaten as it is, but it can be made into something: "fire" or "pot"
+local function cookable(item)
+    if not instanceof(item, "Food") or L.edible(item) then return nil end
+    if isRaw(item) then return not item:hasTag(ItemTag.VERMIN) and "fire" or nil end
+    for _, way in ipairs(soups()) do
+        if goesInto(way, item) then return "pot" end
+    end
+    return nil
+end
+
+-- What goes into the pot next: what is not in it yet, before that what cannot be eaten otherwise, the most of it first
+local function nextPart(npc, now, way, pot)
+    local inside = {}
+    if pot:haveExtraItems() then
+        each(pot:getExtraItems(), function(name) inside[name] = (inside[name] or 0) + 1 end)
+    end
+    local best, bestCost
+    N.carried(npc.body, function(item)
+        if item == pot or N.failed(npc, item, now) or not goesInto(way, item) then return end
+        local cost = (inside[item:getFullType()] or 0) * 10 + (L.edible(item) and not item:hasTag(ItemTag.DRIED_FOOD) and 5 or 0) + item:getHungChange()
+        if not best or cost < bestCost then best, bestCost = item, cost end
+    end)
+    return best
+end
+
 ----- what it has -----
 
 -- Adds up for L.stock what this file knows about. The rest is counted there
@@ -254,7 +364,10 @@ function C.count(body, item, s)
         if item:hasTag(ItemTag.COOKABLE) and fluid:getCapacity() >= C.WORTH then s.pot = item end
         if dirty(fluid) then s.dirty = s.dirty + fluid:getAmount() end
     end
+    if isKettle(item) then s.kettle = item end
+    if isFuel(item) or isTinder(item) then s.burn = s.burn + minutesOf(item) * ISCampingMenu.getFuelItemUses(item) end
     local list = shut(item)
+    if not list and cookable(item) then s.raw = s.raw - item:getHungChange() end
     if not list or list[1].risky then return end
     local way = wayFor(body, list)
     if not way then
@@ -266,7 +379,7 @@ function C.count(body, item, s)
 end
 
 function C.nothing()
-    return { shut = 0, cans = 0, tinder = 0, hold = 0, dirty = 0 }
+    return { shut = 0, cans = 0, tinder = 0, hold = 0, dirty = 0, raw = 0, burn = 0 }
 end
 
 -- As judge in KinWastes/Loot. false: not a matter of this file
@@ -292,15 +405,28 @@ function C.judge(body, item, s)
         if s.food + s.shut >= (s.laden and L.WANT or L.STOCK).food then return nil, 0, "cans enough, and nothing to open them with" end
         return "food", 10, "shut, I shall find something to open it with"
     end
+    local use = cookable(item)
+    if use and (use == "pot" or s.starter) then
+        -- Without a pot one bag of beans is enough
+        if s.food + s.shut + s.raw >= ((s.laden or (use == "pot" and not s.kettle)) and L.WANT or L.STOCK).food then
+            return nil, 0, "food enough, and this has to be cooked"
+        end
+        return "food", 9 + math.min(5, -item:getHungChange() / math.max(0.05, item:getActualWeight())),
+            string.format("food for %.0f%%, when it is cooked", -item:getHungChange() * 100)
+    end
     if not s.starter and isStarter(item) then return "tool", 35, "to light a fire with" end
     if not s.tablets and item:hasTag(ItemTag.PURIFY_WATER) then return "tool", 42, "to make dirty water clean" end
     local fluid = vessel(item)
     if fluid and fluid:getCapacity() >= C.WORTH and (fluid:isEmpty() or dirty(fluid)) and not s.laden then
         if not s.pot and item:hasTag(ItemTag.COOKABLE) then return "vessel", 25, "to boil water in" end
+        if s.raw > 0 and not s.kettle and isKettle(item) then return "vessel", 26, "to cook soup in" end
         if s.hold < L.STOCK.water then return "vessel", 22, string.format("to keep water in, I have room for %.1f l", s.hold) end
         return nil, 0, "room enough for water"
     end
     if s.starter and s.tinder < C.TINDER and not s.laden and isTinder(item) then return "tinder", 8, "to light a fire with" end
+    if s.starter and (s.raw > 0 or s.dirty > 0) and s.burn < C.BURN and not s.laden and isFuel(item) then
+        return "tinder", 7, string.format("to keep a fire going, I have enough for %.0f minutes", s.burn)
+    end
     return false
 end
 
@@ -316,8 +442,12 @@ function C.describe(npc)
     add(string.format("room for %.1f l", s.hold))
     if s.pot then add("a pot") end
     if s.tablets then add("tablets") end
-    if s.starter then add("a light and " .. s.tinder .. " things that burn") end
-    if npc.pot then
+    if s.raw > 0 then add(string.format("to be cooked: food for %.0f%%", s.raw * 100)) end
+    if s.starter then add(string.format("a light and %d things that burn, for %.0f minutes in all", s.tinder, s.burn)) end
+    if npc.pot and instanceof(npc.pot.item, "Food") then
+        add(string.format("%s on the fire at %d,%d, %.0f of %.0f minutes", npc.pot.item:getFullType(), npc.pot.square:getX(), npc.pot.square:getY(),
+            npc.pot.item:getCookingTime(), npc.pot.item:getMinutesToCook()))
+    elseif npc.pot then
         local fluid = npc.pot.item:getFluidContainer()
         add(string.format("%s %s at %d,%d with %.1f of %.1f l", npc.pot.item:getFullType(), npc.pot.kind == "rain" and "in the rain" or "on the fire",
             npc.pot.square:getX(), npc.pot.square:getY(), fluid:getAmount(), fluid:getCapacity()))
@@ -392,7 +522,9 @@ function C.planWater(npc, now, thirst, level)
     end
     -- One pot at a time
     local fire, how
-    if (dirtyPot or emptyPot) and not npc.pot and not N.failed(npc, "boil", now) then fire, how = findFire(npc, now, s.starter, s.kindling) end
+    if (dirtyPot or emptyPot) and not npc.pot and not N.failed(npc, "boil", now) then
+        fire, how = findFire(npc, now, s.starter, s.kindling, C.WARM_MINUTES, s.burn)
+    end
     if dirtyPot and fire then
         return { kind = "boil", item = dirtyPot, fire = fire, how = how, place = fire:getSquare(), state = "boiling water",
             why = string.format("%.1f l of dirty water in my %s, fire: %s", dirtyPot:getFluidContainer():getAmount(), dirtyPot:getFullType(), how) }
@@ -428,6 +560,60 @@ function C.planWater(npc, now, thirst, level)
     return nil
 end
 
+-- Nothing it could eat at once: cook something. nil, and what is missing. One thing after the other, each from what there is:
+-- water into the pot, everything into the water, the pot on the fire
+function C.planCook(npc, now, level)
+    if npc.pot then return nil end
+    if N.failed(npc, "cook", now) then return nil, npc.cookTold end
+    local body = npc.body
+    local dish, meat, way, pot, wet
+    N.carried(body, function(item)
+        if N.failed(npc, item, now) then return end
+        if isRaw(item) then
+            if C.unfinished(item) then dish = item
+            elseif (level >= C.RISKY_AT or not item:hasTag(ItemTag.VERMIN)) and (not meat or item:getHungChange() < meat:getHungChange()) then meat = item end
+        elseif vessel(item) then
+            for _, soup in ipairs(soups()) do
+                if soup.pot == item:getFullType() and not wet and nextPart(npc, now, soup, item) then
+                    way, pot, wet = soup, item, soup.recipe:hasMinimumWater(item)
+                    break
+                end
+            end
+        end
+    end)
+    local s = L.stock(body)
+    local function no(why)
+        N.setFailed(npc, "cook", now)
+        npc.cookTold = why
+        return nil, why
+    end
+    if not dish and not meat and not pot then
+        if s.raw > 0 then return no("no pot to cook in") end
+        return nil
+    end
+    local function fireFor(minutes) return findFire(npc, now, s.starter, s.kindling, minutes, s.burn) end
+    local fire, how, why
+    if pot and not dish then
+        fire, how, why = fireFor(way.minutes / C.PACE + C.WARM_MINUTES)
+        if fire and wet then
+            return { kind = "stir", item = pot, way = way, added = 0, state = "cooking", why = "a soup in my " .. pot:getFullType() .. " of what I have" }
+        elseif fire then
+            local source = N.findTap(npc, now) or findDirty(npc, now)
+            if source then
+                return { kind = "fill", item = pot, tap = source, place = source:getSquare(), state = "filling a bottle",
+                    why = "water for a soup into my " .. pot:getFullType() }
+            end
+            why = "no water for a soup"
+        end
+    end
+    local item = dish or meat
+    if not item then return no(why) end
+    fire, how, why = fireFor(minutesLeft(item))
+    if not fire then return no(why) end
+    return { kind = "boil", item = item, fire = fire, how = how, place = fire:getSquare(), state = "cooking",
+        why = string.format("my %s, about %.0f minutes, fire: %s", item:getFullType(), minutesLeft(item), how) }
+end
+
 -- The pot it has left somewhere: is it time to see to it?
 function C.planPot(npc, now, level)
     local pot, body = npc.pot, npc.body
@@ -457,7 +643,7 @@ function C.planPot(npc, now, level)
             why = string.format("%s, %.1f of %.1f l", why, fluid:getAmount(), fluid:getCapacity()) }
     end
     return { kind = "boil", item = pot.item, fire = pot.fire, how = pot.how, place = pot.square, turned = pot.turned, putAt = pot.since,
-        state = "boiling water", why = why }
+        state = instanceof(pot.item, "Food") and "cooking" or "boiling water", why = why }
 end
 
 ----- the hands -----
@@ -503,28 +689,87 @@ local function make(npc, now, act)
     return N.begin(npc, act, "craft", action, now)
 end
 
--- The pot, the fire, waiting, and off again
+-- One thing after the other into the water
+local function stir(npc, now, act)
+    local body, job = npc.body, npc.need
+    if job.step == "add" then
+        -- With the first thing in it the pot is another item
+        local made = job.action.baseItem
+        local parts = made and body:getInventory():contains(made) and made:haveExtraItems() and made:getExtraItems():size() or 0
+        if parts <= job.added then return N.giveUp(npc, now, job.part, "it does not go into the pot") end
+        job.item, job.added = made, parts
+    end
+    local part = job.added < job.way.recipe:getMaxItems() and nextPart(npc, now, job.way, job.item) or nil
+    if not part then
+        if job.added == 0 then return N.giveUp(npc, now, "cook", "nothing to put into the pot") end
+        K.log(string.format("made %s of %d things, food for %.0f%%", job.item:getFullType(), job.added, -job.item:getHungChange() * 100), npc)
+        N.drop(npc)
+        npc.needAt = nil        -- and now on the fire with it
+        return false
+    end
+    for _, item in ipairs({ job.item, part }) do
+        local way = N.fetch(npc, now, act, item)
+        if way == false then return N.giveUp(npc, now, item, "I cannot get " .. item:getFullType() .. " out of the bag") end
+        if way then return true end
+    end
+    job.part = part
+    return N.begin(npc, act, "add", ISAddItemInRecipe:new(body, job.way.recipe, job.item, part), now)
+end
+
+-- Wood or paper for the fire, if what is in it does not last. What it lights the fire with it keeps
+local function nextLog(npc, now, job)
+    if not takesFuel(job.fire) or (job.feeds or 0) >= C.FEEDS then return nil end
+    if burning(job.fire) and not instanceof(job.item, "Food") then return nil end
+    local lacking = minutesLeft(job.item) - job.fire:getFuelAmount()
+    if lacking <= 0 then return nil end
+    local kindling = not burning(job.fire) and L.stock(npc.body).kindling or nil
+    if kindling then lacking = lacking - minutesOf(kindling) end
+    if lacking <= 0 then return nil end
+    -- The smallest that is enough, else the largest
+    local best, much
+    N.carried(npc.body, function(item)
+        if item == kindling or item == job.item or N.failed(npc, item, now) or not (isFuel(item) or isTinder(item)) then return end
+        local minutes = minutesOf(item)
+        if job.fire:getFuelAmount() + minutes > getCampingFuelMax() then return end
+        local better = not best or (much < lacking and minutes > much) or (minutes >= lacking and minutes < much)
+        if better then best, much = item, minutes end
+    end)
+    return best, much
+end
+
+-- On the fire, waiting, and off again: a pot of dirty water, or something to eat
 local function boil(npc, now, act)
     local body, job = npc.body, npc.need
     local pockets, box, fluid = body:getInventory(), job.fire:getContainer(), job.item:getFluidContainer()
-    local on, ready = box:contains(job.item), not fluid:isTainted()
+    local food = instanceof(job.item, "Food")
+    local ready, thing = false, food and "cook" or "boil"
+    if food then ready = job.item:isCooked() else ready = not fluid:isTainted() end
+    local function much()
+        if food then return string.format("food for %.0f%%, %s", -job.item:getHungChange() * 100, job.item:isBurnt() and "burnt" or ready and "cooked" or "still raw") end
+        return string.format("%.1f l, %s", fluid:getAmount(), ready and "clean" or "still dirty")
+    end
+    if food and job.item:isBurnt() then job.quit = job.quit or "it is burnt" end
+    local left = food and job.item:isBurnt()
+    local on = box:contains(job.item) and not left
     if on and not npc.pot then
         npc.pot = { kind = "boil", item = job.item, fire = job.fire, how = job.how, square = job.place, since = hours(), turned = job.turned }
         job.putAt = hours()
-        K.log(string.format("my %s is on the fire, %.1f l", job.item:getFullType(), fluid:getAmount()), npc)
+        K.log(string.format("my %s is on the fire, %s", job.item:getFullType(), much()), npc)
     elseif not on and npc.pot then
         npc.pot = nil
-        K.log(string.format("took my %s off the fire: %.1f l, %s", job.item:getFullType(), fluid:getAmount(), ready and "clean" or "still dirty"), npc)
+        K.log(string.format("%s my %s %s the fire: %s", left and "leaving" or "took", job.item:getFullType(), left and "on" or "off", much()), npc)
     end
     if not on then
         if (ready or job.quit) and not (job.turned and job.how == "switch" and burning(job.fire)) then
-            if job.quit then return N.giveUp(npc, now, "boil", job.quit) end
-            K.log(string.format("boiled the water in %.0f minutes", (hours() - job.putAt) * 60), npc)
+            if job.quit then return N.giveUp(npc, now, thing, job.quit) end
+            K.log(string.format("%s in %.0f minutes", food and "cooked " .. job.item:getFullType() or "boiled the water", (hours() - job.putAt) * 60), npc)
+            npc.cookFirst = nil
             N.drop(npc)
             npc.needAt = nil
             return false
         end
-        local way = N.fetch(npc, now, act, job.item)
+        local way = nil
+        if not left then way = N.fetch(npc, now, act, job.item) end
         if way == false then return N.giveUp(npc, now, job.item, "I cannot get it out of the bag") end
         if way then return true end
     end
@@ -545,9 +790,21 @@ local function boil(npc, now, act)
         job.takes = (job.takes or 0) + 1
         if job.takes > C.PUTS then
             N.setFailed(npc, "pot", now)
-            return N.giveUp(npc, now, "boil", "I cannot take it off the fire")
+            return N.giveUp(npc, now, thing, "I cannot take it off the fire")
         end
         return N.begin(npc, act, "take", G.Take:new(body, job.item, box, pockets), now)
+    end
+    local log, minutes = nextLog(npc, now, job)
+    if log then
+        local way = N.fetch(npc, now, act, log)
+        if way then return true end
+        if way == nil then
+            job.feeds = (job.feeds or 0) + 1
+            K.note(npc, string.format("putting %s on the fire, that burns for %.0f minutes; in it %.0f, needed %.0f", log:getFullType(), minutes,
+                job.fire:getFuelAmount(), minutesLeft(job.item)))
+            return N.begin(npc, act, "feed", ISBBQAddFuel:new(body, job.fire, log, minutes), now)
+        end
+        N.setFailed(npc, log, now)
     end
     if not burning(job.fire) then
         job.lights = (job.lights or 0) + 1
@@ -574,11 +831,11 @@ local function boil(npc, now, act)
     end
     if not on then
         job.puts = (job.puts or 0) + 1
-        if job.puts > C.PUTS then return N.giveUp(npc, now, "boil", "I cannot put it on the fire") end
+        if job.puts > C.PUTS then return N.giveUp(npc, now, thing, "I cannot put it on the fire") end
         return N.begin(npc, act, "put", G.Take:new(body, job.item, pockets, box), now)
     end
-    if hours() - job.putAt > C.BOIL_HOURS then job.quit = "it does not boil" end
-    if job.step ~= "wait" then K.note(npc, "waiting for it to boil") end
+    if hours() - job.putAt > C.BOIL_HOURS + (food and job.item:getMinutesToCook() / 60 or 0) then job.quit = food and "it does not get done" or "it does not boil" end
+    if job.step ~= "wait" then K.note(npc, "waiting for it to " .. thing) end
     job.step, job.action = "wait", nil
     body:faceThisObject(job.fire)
     return true
@@ -626,7 +883,7 @@ local function collect(npc, now, act)
     return N.begin(npc, act, "collect", L.Grab:new(body, object, body:getInventory()), now)
 end
 
-C.DOES = { open = make, purify = make, boil = boil, rain = putOut, collect = collect }
+C.DOES = { open = make, purify = make, stir = stir, boil = boil, rain = putOut, collect = collect }
 
 ----- for the debug window -----
 
@@ -641,4 +898,25 @@ function C.give(npc)
     npc.needFailed = nil
     N.set(npc, { HUNGER = 0.3, THIRST = 0.3 })
     K.log("given by the player: cans, an opener, a pot of dirty water, a light and paper", npc)
+end
+
+-- The same for a soup, with a barbecue beside it. It cooks first, whatever else it could eat
+function C.giveSoup(npc)
+    if npc.dead then return end
+    local pockets = npc.body:getInventory()
+    for _, name in ipairs({ "Pot", "DriedLentils", "DriedBlackBeans", "Lighter", "Book", "Book", "Book", "Book", "Book", "Magazine" }) do
+        local item = pockets:AddItem("Base." .. name)
+        if name == "Pot" and item then item:getFluidContainer():addFluid("TaintedWater", item:getFluidContainer():getCapacity()) end
+    end
+    local x, y, z = math.floor(npc.body:getX()), math.floor(npc.body:getY()), math.floor(npc.body:getZ())
+    for _, d in ipairs({ { 2, 0 }, { 0, 2 }, { -2, 0 }, { 0, -2 }, { 2, 2 }, { -2, -2 } }) do
+        local square = getCell():getGridSquare(x + d[1], y + d[2], z)
+        if square and square:isFree(false) then
+            square:AddTileObject(IsoBarbecue.new(getCell(), square, getSprite("appliances_cooking_01_35")))
+            break
+        end
+    end
+    npc.needFailed, npc.cookFirst = nil, true
+    N.set(npc, { HUNGER = 0.4 })
+    K.log("given by the player: a pot of dirty water, lentils, beans, a light, books and a barbecue", npc)
 end

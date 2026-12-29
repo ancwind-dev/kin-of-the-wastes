@@ -28,29 +28,9 @@ public final class PatchRun {
         "zombie.pathfind.nativeCode.PathfindNativeThread", 1,
         "zombie.CombatManager", 1);
     private static Instrumentation inst;
-    static volatile int swapped;
 
     public static void premain(String args, Instrumentation instrumentation) {
         inst = instrumentation;
-        String dir = System.getProperty("overrides");
-        if (dir == null) return;
-        // PZ_Optimization's replacements, swapped in as classes load (the game jar is signed: no mixing on the classpath)
-        Path root = Path.of(dir);
-        inst.addTransformer(new ClassFileTransformer() {
-            @Override
-            public byte[] transform(ClassLoader l, String name, Class<?> c, ProtectionDomain d, byte[] bytes) {
-                if (name == null || c != null || !java.util.Arrays.asList(TARGETS).contains(name.replace('/', '.'))) return null;
-                Path file = root.resolve(name + ".class");
-                try {
-                    if (!Files.isRegularFile(file)) return null;
-                    byte[] out = Files.readAllBytes(file);
-                    swapped++;
-                    return out;
-                } catch (java.io.IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-            }
-        }, false);
     }
 
     public static void main(String[] args) throws Exception {
@@ -72,6 +52,7 @@ public final class PatchRun {
         };
         inst.addTransformer(spy, true);
         int bad = 0;
+        int replaced = 0;
         for (String t : TARGETS) {
             Class<?> c = Class.forName(t, false, loader);
             inst.retransformClasses(c);
@@ -90,8 +71,10 @@ public final class PatchRun {
                 java.lang.classfile.ClassHierarchyResolver.ofResourceParsing(loader))).verify(bytes);
             boolean ok = calls >= CALLS.get(t) && errors.isEmpty();
             if (!ok) bad++;
+            boolean theirs = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("pzopt/");
+            if (theirs) replaced++;
             System.out.println((ok ? "  ok    " : "  FAIL  ") + t + ": " + calls + " bridge call(s), "
-                + errors.size() + " verify error(s)" + (new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("pzopt/") ? ", PZ_Optimization's version" : ""));
+                + errors.size() + " verify error(s)" + (theirs ? ", PZ_Optimization's version" : ""));
             errors.stream().limit(3).forEach(x -> System.out.println("        " + x.getMessage()));
             if (args.length > 0) Files.write(Path.of(args[0], t + ".class"), bytes);
         }
@@ -103,7 +86,11 @@ public final class PatchRun {
         System.out.println("  ok    PathfindNativeThread.pathBb is there");
         Class.forName("kinwastes.Bridge", false, loader).getMethod("findAlarm").invoke(null);
         System.out.println("  ok    Alarm.x and Alarm.y are there");
-        System.out.println("  classes swapped for PZ_Optimization: " + swapped);
+        // With PZ_Optimization's agent in front some of the classes must be its own, or this run has checked nothing new
+        if (Boolean.getBoolean("pzopt.expected") && replaced == 0) {
+            bad++;
+            System.out.println("  FAIL  PZ_Optimization's agent replaced none of the classes");
+        }
         System.exit(bad == 0 ? 0 : 1);
     }
 }

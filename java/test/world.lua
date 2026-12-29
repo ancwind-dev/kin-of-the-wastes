@@ -116,7 +116,7 @@ PerkFactory = { getPerkName = function(perk) return "the skill " .. perk end }
 function getClimateManager() return { getSeason = function() return { getDayMeanTemperature = function() return degrees or 20 end } end,
     getPrecipitationIntensity = function() return rain or 0 end, getPrecipitationIsSnow = function() return snow == true end } end
 ItemTag = { RIP_CLOTHING_COTTON = "cotton", SHEET = "sheet", CAN_OPENER = "opener", SHARP_KNIFE = "knife", COOKABLE = "cookable",
-    START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass" }
+    START_FIRE = "fire", PURIFY_WATER = "tablets", REMOVE_GLASS = "glass", DRIED_FOOD = "dried", VERMIN = "vermin" }
 WeaponCategory = { AXE = "Axe", SPEAR = "Spear", SMALL_BLADE = "SmallBlade", LONG_BLADE = "LongBlade", BLUNT = "Blunt", SMALL_BLUNT = "SmallBlunt" }
 function ofCategory(s, category) return assert(category, "no such category") == (s.skill or "Blunt") end
 BodyPartType = { ToString = function(t) return t end }
@@ -129,7 +129,7 @@ function newItem(kind, class, power, fabric, covered)
         isCanBandage = function() return power ~= nil end, getBandagePower = function() return power or 0 end,
         getFluidContainer = function() return nil end, getActualWeight = function() return 0.1 end, isBroken = function() return false end,
         canBeEquipped = function() return nil end, getEquipSound = function() return nil end,
-        isInfected = function() return false end, isAlcoholic = function() return false end, isFavorite = function() return false end,
+        haveExtraItems = function() return false end, isInfected = function() return false end, isAlcoholic = function() return false end, isFavorite = function() return false end,
         hasTag = function(s, tag) return assert(tag, "no such tag") == fabric or s.tags ~= nil and s.tags[tag] == true end,
         hasSharpness = function(s) return s.dull ~= nil end, isDull = function(s) return s.dull == true end, getCurrentUses = function(s) return s.uses or 0 end,
         canStoreWater = function() return false end, getScriptItem = function(s) return { isCantEat = function() return s.shut == true end } end,
@@ -175,11 +175,70 @@ function newWeapon(kind, damage, more)
     return o
 end
 function newFood(kind, still, more)
-    local o = newThing(kind, "Food", { getHungChange = -still, isRotten = false, isBurnt = false, isbDangerousUncooked = false,
-        isCooked = false, isSpice = false, getActualWeight = 0.2, getOffAgeMax = 1000000000 })
+    local o = newThing(kind, "Food", { getHungChange = -still, isRotten = false, isbDangerousUncooked = false,
+        isSpice = false, getActualWeight = 0.2, getOffAgeMax = 1000000000, isFrozen = false, isCookable = false,
+        getReplaceOnCooked = function() return nil end, getMinutesToCook = 20 })
+    o.time = 0
+    o.getCookingTime = function(s) return s.time end
+    o.isCooked = function(s) return s.done == true end
+    o.isBurnt = function(s) return s.black == true end
+    o.haveExtraItems = function(s) return s.parts ~= nil end
+    o.getExtraItems = function(s) return list(s.parts) end
     for k, v in pairs(more or {}) do o[k] = function() return v end end
     return o
 end
+-- Beans, noodles: as they come out of the cupboard
+function newDry(kind, shut)
+    local o = newFood(kind, 0.6, { getActualWeight = 2 })
+    o.shut, o.tags = shut, { dried = true }
+    return o
+end
+function newMeat(kind, still, more)
+    local o = newFood(kind, still, { isbDangerousUncooked = true, isCookable = true, getOffAgeMax = 4 })
+    for k, v in pairs(more or {}) do o[k] = v end
+    return o
+end
+-- The game's soups: a pot nine tenths full, ten of a hundred of each thing, six things
+local function newSoup(result, minutes, pot, water, hidden)
+    local r = { goes = { DriedLentils = 0.1, DriedBlackBeans = 0.1, Pasta = 0.1, FishFillet = 0.15 }, isCookable = function() return true end, isHidden = function() return hidden == true end,
+        getMinimumWater = function() return water end, getBaseItem = function() return "Base." .. pot end, getFullResultItem = function() return "Base." .. result end,
+        needToBeCooked = function() return true end, getMaxItems = function() return 6 end }
+    r.getItemRecipe = function(s, item) return s.goes[item.kind] end
+    r.hasMinimumWater = function(_, item)
+        local f = item:getFluidContainer()
+        return f:getAmount() >= water * f:getCapacity()
+    end
+    r.make = function()
+        local o = newFood(result, 0, { getMinutesToCook = minutes, isCookable = true, getOffAgeMax = 5, getActualWeight = 3 })
+        return o
+    end
+    return r
+end
+SOUPS = { newSoup("PotOfStew", 70, "Pot", 0.9), newSoup("PotOfSoup", 50, "Pot", 0.9), newSoup("Tea", 10, "Mug", 0.9), newSoup("Pie", 40, "Pot", 0), newSoup("Secret", 5, "Pot", 0.9, true) }
+RecipeManager = { getAllEvolvedRecipes = function() return list(SOUPS) end }
+ISAddItemInRecipe = { new = function(_, c, recipe, pot, item)
+    local a = { character = c, ticks = 20, baseItem = pot }
+    a.perform = function()
+        assert(c.inventory:contains(pot) and c.inventory:contains(item), "cooks out of the bag")
+        if clumsy then return end
+        local share, made = assert(recipe.goes[item.kind], "that does not go in"), pot
+        if not pot.parts then
+            assert(recipe:hasMinimumWater(pot), "a soup without water")
+            made = recipe.make()
+            made.parts, made.vessel = {}, pot
+            c.inventory:Remove(pot)
+            c.inventory:put(made)
+        end
+        assert(#made.parts < 6, "too much in it")
+        local before, left = made:getHungChange(), item:getHungChange() + share
+        table.insert(made.parts, item:getFullType())
+        made.getHungChange = function() return before - share end
+        item.getHungChange = function() return left end
+        if left > -0.02 then c.inventory:Remove(item) end
+        a.baseItem = made
+    end
+    return a
+end }
 FluidCategory = { Water = "water", Beverage = "beverage", Alcoholic = "alcohol" }
 function newDrink(kind, litres, what, poison)
     local fluid = { isEmpty = function() return litres == 0 end, getAmount = function() return litres end,
@@ -274,6 +333,9 @@ function instanceItem(name)
     if OPENED[kind] then return newFood(kind, OPENED[kind], { getOffAgeMax = 4 }) end
     if kind == "Egg" then return newFood(kind, 0.1, { isbDangerousUncooked = true }) end
     if kind == "Pop" then return newPop() end
+    if kind == "Pot" then return newVessel(kind, 1.5, 0, nil, true, 0.8) end
+    if kind == "Mug" then return newVessel(kind, 0.3, 0, nil, true, 0) end
+    for _, soup in ipairs(SOUPS) do if soup:getFullResultItem() == name then return soup.make() end end
     if kind == "WaterRationCanOpen" then return newDrink(kind, 0.3, "water") end
     return newItem(kind, "InventoryItem")
 end
@@ -330,11 +392,18 @@ ISHandcraftAction = { FromLogic = function(logic)
         for _ = 1, more.count or 1 do c.inventory:put(instanceItem("Base." .. result)) end
     end }
 end }
-ISCampingMenu = { isValidTinder = function(item) return item.burns ~= nil end, getFuelDurationForItem = function(item) return item.burns or 0 end }
+ISCampingMenu = { isValidTinder = function(item) return item.burns ~= nil and not item.wood end, getFuelDurationForItem = function(item) return item.burns or 0 end,
+    isValidFuel = function(item) return item.burns ~= nil end, getFuelItemUses = function() return 1 end }
+function getCampingFuelMax() return 480 end
 -- Fire: a stove with current, a barbecue on gas, a hearth. What stands in it gets hot, and dirty water clean
 function newFire(at, more)
     local box = newInventory()
+    if more.hearth and not more.class then more.class = "IsoFireplace" end
     local fire = newObject(at, more)
+    fire.getFuelAmount = function(s)
+        assert(s.class ~= "IsoStove", "a stove has no wood in it")
+        return (s.left or 0) / 10
+    end
     box.getParent, box.getType, box.isPowered = function() return fire end, function() return "stove" end, function() return fire.power == true end
     box.getContainerPosition = function() return "High" end
     fire.box, fire.getContainer = box, function() return box end
@@ -355,7 +424,13 @@ ISBBQLightFromLiterature = { new = function(_, c, tinder, lighter, fire) return 
     c.inventory:Remove(tinder)
     lightings = (lightings or 0) + 1
     if damp then return end
-    fire.lit, fire.left = true, tinder.burns * 10
+    fire.lit, fire.left = true, (fire.left or 0) + tinder.burns * 10
+end } end }
+ISBBQAddFuel = { new = function(_, c, fire, item, minutes) return { character = c, ticks = 10, perform = function()
+    assert(c.inventory:contains(item) and minutes == item.burns, "puts on what it does not hold")
+    c.inventory:Remove(item)
+    logs = (logs or 0) + 1
+    fire.left = (fire.left or 0) + minutes * 10
 end } end }
 ISDropWorldItemAction = { new = function(_, c, item, at) return { character = c, ticks = 5, perform = function()
     assert(c.inventory:contains(item), "puts down what it does not hold")
@@ -371,6 +446,11 @@ function weather()
         end
         for _, item in ipairs(fire.box:getItems().t) do
             local f = item:getFluidContainer()
+            if fire.lit and item.time then
+                item.time = item.time + (cold and 0 or 0.11)
+                if item.time > item:getMinutesToCook() then item.done = not item.black end
+                if item.time > item:getMinutesToCook() * 2 then item.black, item.done = true, false end
+            end
             if fire.lit and f and f.foul then
                 item.heat = (item.heat or 0) + 1
                 if item.heat > (boilTicks or 100) then f.foul = nil end
@@ -413,7 +493,11 @@ ISEatFoodAction = { new = function(_, c, item, share) return { character = c, ti
     assert(c.inventory:contains(item), "eats out of the bag")
     assert(not item.shut and item:getHungChange() < 0, "eats a shut can")
     c.stats.HUNGER = math.max(0, c.stats.HUNGER + item:getHungChange() * share)
-    if share == 1 then c.inventory:Remove(item) else
+    assert(not item:isBurnt() and not (item:isCookable() and not item:isCooked()), "eats it raw")
+    if share == 1 then
+        c.inventory:Remove(item)
+        if item.vessel then c.inventory:put(newVessel("Pot", 1.5, 0, nil, true, 0.8)) end
+    else
         local left = item:getHungChange() * (1 - share)
         item.getHungChange = function() return left end
     end
