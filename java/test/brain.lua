@@ -1541,8 +1541,12 @@ do
                     fluid.Empty = function() fluid:set(0) end
                     fluid.addFluid = function(_, what, much) assert(what == "Water") fluid:set(much) end
                 elseif KINDS[kind] or kind:find("^%u%l+_") or kind:find("^Shoulder") or kind == "Trousers" or kind == "Boilersuit" or kind == "HolsterSimple" then
-                    item = newThing(kind, "Clothing", { getBodyLocation = kind, getCanHaveHoles = true })
-                    for _, what in ipairs({ "addRandomDirt", "addRandomBlood", "addRandomHole" }) do
+                    item = newThing(kind, "Clothing", { getBodyLocation = kind, getCanHaveHoles = true, getConditionMax = 24 })
+                    item.left = 24
+                    item.getCondition = function() return item.left end
+                    item.getCondLossPerHole = function() return kind:find("^Shoes") and 12 or 4 end
+                    item.addRandomHole = function() item.left = math.max(0, item.left - item:getCondLossPerHole()) end
+                    for _, what in ipairs({ "addRandomDirt", "addRandomBlood" }) do
                         item[what] = function()
                             assert(item:getCoveredParts():size() > 0, "the game throws: Index 0 out of bounds for " .. kind)
                             item[what .. "s"] = (item[what .. "s"] or 0) + 1
@@ -1577,6 +1581,7 @@ do
                 for skill, range in pairs(trade.skills) do assert(b:getPerkLevel(skill) >= range[1], trade.id .. " knows " .. skill) end
                 local on = {}
                 for item in pairs(b.clothing) do on[item:getType()] = item end
+                for item in pairs(b.clothing) do assert(not item.left or item.left > 0, "wears what is done for: " .. item:getType()) end
                 assert((on.Socks_Heavy ~= nil) == (warm < P.COLD), "dressed for the weather")
                 local rags = b:getInventory():count("RippedSheets")
                 assert(rags >= year.rags[1] and rags <= year.rags[2], "bandages at hand: " .. rags)
@@ -2636,5 +2641,88 @@ assert(npc.need and npc.need.kind == "drink", "drinks")
 npc.need.before = 0
 tick(200)
 assert(K.Journal.problems == seen and told():find("no thirst any more", 1, true), "a false alarm")
+
+-- the last sip went down while it took the bottle out
+fresh()
+seen, npc.body.stats.THIRST, npc.noLoot = K.Journal.problems, 0.3, true
+local dregs = newDrink("CanteenMilitary", 1, "water")
+npc.body.inventory:put(dregs)
+for _ = 1, 400 do if not npc.need then tick(1) end end
+assert(npc.need and npc.need.kind == "drink", "drinks")
+npc.need.before = 0.1
+dregs:getFluidContainer():set(0)
+npc.body.stats.THIRST = 0.25
+tick(200)
+assert(K.Journal.problems == seen and told():find("the bottle is empty by now", 1, true), "no fault of ours")
+
+-- without shoes: glass on the way is picked up, not walked over (seen in game, 0.0.32: 26 times into the same shards)
+local function across(how, hunted)
+    fresh()
+    if hunted then
+        zombie = newZombie(1293, 1300.5)
+        zombie.after, zombie.speed = npc.body, 0
+    end
+    npc.noLoot, picked, stepped = true, 0, 0
+    tatters = how == "tatters" or nil
+    for y = 1296, 1304 do square(1303, y, 0).shards = true end
+    npc.order = { kind = "go", x = 1306, y = 1300, z = 0 }
+    for _ = 1, 900 do
+        if npc.order.kind == "go" then tick(1) end
+        if npc.body:getCurrentSquare().shards then stepped = stepped + 1 end
+    end
+    for y = 1296, 1304 do square(1303, y, 0).shards = nil end
+end
+across("good")
+assert(picked == 0 and stepped > 0 and npc.order.kind == "hold", "good shoes do not mind")
+across("tatters")
+assert(picked == 1 and stepped == 0 and npc.order.kind == "hold" and npc.body.x > 1305.5, "clears the way and goes on: " .. picked .. " " .. stepped .. " " .. npc.state)
+assert(npc.body.inventory:count("BrokenGlass") == 0 and told():find("picked up the broken glass on my way at 1303,1300", 1, true), "and does not carry it about")
+across("tatters", true)
+assert(picked == 0, "no kneeling down with one after it")
+fumbles, seen = true, K.Journal.problems
+across("tatters")
+assert(K.Journal.problems > seen and told():find("I cannot get the broken glass out of my way", 1, true), "says so when it cannot")
+assert(K.Loot.describe(npc):find("lacking.*shoes"), "wants shoes: " .. K.Loot.describe(npc))
+fumbles, tatters = nil, nil
+
+-- and it looks for other shoes, on the dead, too, whom it has searched before
+local function shoes(kind, left)
+    local o = newThing(kind, "Clothing", { getBodyLocation = "shoes", getConditionMax = 24 })
+    o.getCondition = function() return left end
+    return o
+end
+fresh()
+square(1302, 1300, 0).corpses, square(1300, 1300, 0).floor = nil, nil
+local ruined1, trainers = shoes("Shoes_Black", 24), shoes("Shoes_TrainerTINT", 20)
+local dead = newContainer(square(1302, 1300, 0), "inventoryfemale", { shoes("Shoes_Brown", 2), trainers }, true)
+npc.body.shoes, npc.body.clothing[ruined1] = ruined1, true
+npc.body.inventory:put(ruined1)
+tick(600)
+assert(dead:contains(trainers) and told():find("my shoes will do", 1, true), "takes no shoes without need")
+ruined1.getCondition = function() return 0 end
+npc.lootAt = nil
+tick(900)
+story = told()
+assert(npc.body.shoes == trainers and dead:count("Shoes_Brown") == 1, "changes into the good ones")
+assert(story:find("off the dead if need be", 1, true) and story:find("mine are done for", 1, true) and story:find("the old ones were done for", 1, true), "tells it")
+assert(not npc.body.inventory:contains(ruined1), "leaves the old ones there")
+square(1302, 1300, 0).corpses = nil
+
+-- at a window with glass under it: not in such shoes
+K.npcs, live = {}, {}
+player.x, player.y, tatters = 62, 402, true
+npc = Npc.spawn(square(62, 402, 0))
+npc.noLoot = true
+npc.body.inventory:put(newWeapon("BaseballBat", 1))
+tick(3)
+square(60, 402, 0).window.smashed, square(60, 402, 0).shards = true, true
+zombie = newZombie(59.6, 402.5)
+zombie.after, zombie.speed, zombie.sill, attacks = npc.body, 0, square(60, 402, 0), 0
+tick(100)
+assert(attacks == 0 and npc.body.x > 61 and told():find("there is glass on the floor", 1, true), "waits inside: " .. npc.state .. " " .. attacks)
+square(60, 402, 0).shards, tatters = nil, nil
+tick(100)
+assert(attacks > 0, "without glass there it goes to the window")
+zombie = nil
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

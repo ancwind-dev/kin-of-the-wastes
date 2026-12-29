@@ -17,7 +17,7 @@ import zombie.iso.IsoWorld;
  */
 @Exposer.LuaClass
 public final class KinNative {
-    public static final int API_VERSION = 20;
+    public static final int API_VERSION = 21;
 
     /** The save whose NPCs were read: nothing is written anywhere else. */
     private static Path folder;
@@ -278,6 +278,11 @@ public final class KinNative {
     /** Where to stand for that: the square on this side of the window, or null. */
     public static zombie.iso.IsoGridSquare sill(IsoPlayer body, IsoZombie zombie) {
         return Senses.sill(body, zombie);
+    }
+
+    /** The first broken glass on the floor within so many tiles of the way being walked, or null. */
+    public static zombie.iso.objects.IsoBrokenGlass shardsAhead(IsoPlayer body, double tiles) {
+        return Senses.shardsAhead(body, tiles);
     }
 
     /** The way found by the last retreat begins with a fence: "low", "tall", "window", or "" for none. */

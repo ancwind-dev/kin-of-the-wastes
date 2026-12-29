@@ -25,9 +25,11 @@ import zombie.iso.IsoObject;
 import zombie.iso.IsoWorld;
 import zombie.iso.LightingJNI;
 import zombie.iso.LosUtil;
+import zombie.iso.objects.IsoBrokenGlass;
 import zombie.iso.objects.IsoDoor;
 import zombie.iso.objects.IsoThumpable;
 import zombie.iso.objects.IsoWindow;
+import zombie.pathfind.PathFindBehavior2;
 import zombie.pathfind.PolygonalMap2;
 
 /**
@@ -461,6 +463,24 @@ final class Senses {
             least = d;
         }
         return best;
+    }
+
+    /** Only up to the next bend: the rest of the way is seen when it gets there. */
+    static IsoBrokenGlass shardsAhead(IsoPlayer body, double tiles) {
+        IsoCell cell = IsoWorld.instance.currentCell;
+        PathFindBehavior2 way = body.getPathFindBehavior2();
+        if (cell == null || way == null || !way.pathNextIsSet) return null;
+        double dx = way.pathNextX - body.getX();
+        double dy = way.pathNextY - body.getY();
+        double far = Math.hypot(dx, dy);
+        double most = Math.min(tiles, far);
+        IsoGridSquare here = body.getCurrentSquare();
+        for (double d = 0; far > 0 && d < most + 0.1; d += 0.1) {
+            double part = Math.min(d, most) / far;
+            IsoGridSquare square = cell.getGridSquare(body.getX() + dx * part, body.getY() + dy * part, body.getZ());
+            if (square != null && square != here && square.getBrokenGlass() != null) return square.getBrokenGlass();
+        }
+        return null;
     }
 
     /** How many zombies are after the body and held up by a tall fence. */

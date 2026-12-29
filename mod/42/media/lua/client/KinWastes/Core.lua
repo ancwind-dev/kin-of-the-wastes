@@ -4,7 +4,7 @@
 KinWastes = KinWastes or {}
 local K = KinWastes
 
-K.NATIVE_API = 20
+K.NATIVE_API = 21
 
 -- nil when everything needed is there, otherwise a translation key saying what is missing
 function K.problem()

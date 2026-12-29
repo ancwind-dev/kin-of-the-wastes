@@ -134,6 +134,7 @@ function L.stock(body)
             if edible(item) then s.food = s.food - item:getHungChange() end
         else
             if K.Gear.SLINGS[item:getFullType()] then s.sling = true end
+            if K.Gear.isShoes(item) and K.Gear.goodShoes(item) then s.shoes = true end
             local fluid = litres(item)
             if fluid and drinkable(fluid) then s.water = s.water + fluid:getAmount() end
         end
@@ -141,6 +142,7 @@ function L.stock(body)
     each(body:getInventory():getItems(), count)
     if s.bag then each(s.bag:getInventory():getItems(), count) end
     s.bandage = K.Mend.supply(body)
+    s.shoes = s.shoes or not K.Mend.soleless(body)
     s.laden = body:getInventoryWeight() > L.LOAD * body:getMaxWeight()
     return s
 end
@@ -174,6 +176,11 @@ local function judge(body, item, s)
     end
     if not s.bag and not s.sling and s.bandage > 0 and K.Gear.SLINGS[item:getFullType()] then return "sling", 70, "I can make a bag of it" end
     if K.Gear.isBelt(body, item) then return "belt", 50, "to hang things on" end
+    if K.Gear.isShoes(item) then
+        if s.shoes then return nil, 0, "my shoes will do" end
+        if not K.Gear.goodShoes(item) then return nil, 0, "no better than mine" end
+        return "shoes", 85, "mine are done for"
+    end
     if K.Mend.tearable(item) then
         if s.bandage >= L.WANT.bandage then return nil, 0, "bandages enough" end
         return "cloth", 90, string.format("to tear up, I have %d bandages", s.bandage)
@@ -207,6 +214,7 @@ local function lacking(s)
     if s.food < L.WANT.food then table.insert(out, "food") end
     if s.water < L.WANT.water then table.insert(out, "water") end
     if not s.bag then table.insert(out, "bag") end
+    if not s.shoes then table.insert(out, "shoes") end
     return out
 end
 
@@ -462,7 +470,7 @@ local function nextContainer(npc, need)
         if known.searched[mark] or container:isLockedToCharacter(body) or not leashed(square) then return end
         count = count + 1
         local corpse = instanceof(container:getParent(), "IsoDeadBody")
-        local hint = HINTS[container:getType()]
+        local hint = corpse and "shoes" or HINTS[container:getType()]
         local cost = tiles(body, square) - (hint and wanted[hint] and L.HINT or 0)
         if best and cost >= best.cost or claimed(npc, container) then return end
         best = { container = container, square = square, cost = cost, tries = 0, mark = mark,
@@ -889,6 +897,14 @@ function L.think(npc, now, act)
     if K.Gear.think(npc, now, act) then return true end
     if npc.lootAt and now < npc.lootAt then return false end
     local s = L.stock(body)
+    -- Those on the dead were none of its business as long as its own were good
+    if s.shoes then npc.soleless = nil elseif not npc.soleless then
+        npc.soleless = true
+        local searched, again = memory(npc).searched, {}
+        for mark in pairs(searched) do if mark:find("^corpse") then table.insert(again, mark) end end
+        for _, mark in ipairs(again) do searched[mark] = nil end
+        K.log("my shoes are done for: I need others, off the dead if need be", npc)
+    end
     local need, want = goals(s)
     if #need == 0 then
         npc.lootAt = now + L.REST_MS

@@ -658,7 +658,8 @@ local function atWindow(npc)
     local weapon, about, why = body:getPrimaryHandItem(), KinNative.around(body, C.AROUND_TILES), nil
     if KinNative.force(body) < C.WEAK then why = "my arms are weak"
     elseif whole and about > C.PANE_MOST + (npc.fighting and npc.fighting.pane == zombie and 1 or 0) then why = string.format("%d of them about, the glass shall hold them as long as it can", about)
-    elseif whole and (not weapon or not instanceof(weapon, "HandWeapon") or weapon:isBroken()) then why = "not with bare hands through the glass" end
+    elseif whole and (not weapon or not instanceof(weapon, "HandWeapon") or weapon:isBroken()) then why = "not with bare hands through the glass"
+    elseif (whole or sill:getBrokenGlass()) and K.Mend.soleless(body) then why = "my shoes are done for, and there is glass on the floor" end
     if why and npc.paneTold ~= why then K.note(npc, "one is at the window, but " .. why) end
     npc.paneTold = why
     if why then return nil end

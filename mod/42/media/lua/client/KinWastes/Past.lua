@@ -164,7 +164,11 @@ local function wear(body, name, year)
         for _ = 1, 1 + ZombRand(4) do item:addRandomDirt() end
         for _ = 1, ZombRand(3) do item:addRandomBlood() end
         if item:getCanHaveHoles() then
-            for _ = 1, ZombRand(year.holes + 1) do item:addRandomHole() end
+            -- Each hole takes its share of the condition, in shoes half of it: with two of them they are done for. In 0.0.32 one
+            -- in three came into the world like that, and cut its feet on glass until it nearly bled to death
+            for _ = 1, ZombRand(year.holes + 1) do
+                if item:getCondition() > item:getCondLossPerHole() then item:addRandomHole() end
+            end
         end
     end
     return item

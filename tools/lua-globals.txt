@@ -73,6 +73,7 @@ ISBBQLightFromLiterature
 ISDropWorldItemAction
 WeaponCategory
 ISRemoveGlass
+ISPickupBrokenGlass
 RecipeManager
 ISAddItemInRecipe
 ISBBQAddFuel

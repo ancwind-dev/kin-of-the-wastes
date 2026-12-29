@@ -31,9 +31,10 @@ function square(x, y, z)
             return l
         end,
         transmitRemoveItemFromSquare = function(s, o) for i = #s.floor, 1, -1 do if s.floor[i] == o then table.remove(s.floor, i) end end end,
+        AddWorldInventoryItem = function(s, item) drop(s, item) end,
         canReachTo = function(s, o) return (s.room == nil) == (o.room == nil) end,
         getLightLevel = function() return light or 1 end,
-        isFree = function(s) return not s.taken end, getBrokenGlass = function(s) return s.shards end, isOutside = function(s) return s.room == nil end }
+        isFree = function(s) return not s.taken end, getBrokenGlass = function(s) return s.shards and { at = s, getSquare = function() return s end } or nil end, isOutside = function(s) return s.room == nil end }
     return squares[key]
 end
 loadedTiles = 104
@@ -583,6 +584,12 @@ ISRemoveGlass = { new = function(_, c, _, part, bare) return { character = c, ti
     assert(not part.wrapped, "nobody gets at it under a bandage")
     part.glass, pulledBare = nil, bare
 end } end }
+ISPickupBrokenGlass = { new = function(_, c, glass) return { character = c, ticks = 100, perform = function()
+    if fumbles then return end
+    glass.at.shards = nil
+    picked = (picked or 0) + 1
+    c:getInventory():put(newItem("BrokenGlass"))
+end } end }
 ISBaseTimedAction = Element:derive()
 function ISBaseTimedAction:new(character) local o = { character = character } setmetatable(o, self) self.__index = self return o end
 function ISBaseTimedAction:perform() end
@@ -668,7 +675,7 @@ function newBody(x, y, z)
         setBed = function() end, setBedType = function() end, setAsleepTime = function() end, setLastHourSleeped = function() end,
         setForceWakeUpTime = function(s, v) s.wakes = v end, getSleepingTabletEffect = function() return 0 end, getHoursSurvived = function() return 5 end,
         shouldBeTurning = function() return false end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
-        getWornItem = function(s, place) return place == "shoes" and not barefoot and { getCondition = function() return tatters and 0 or 5 end, getConditionMax = function() return 24 end,
+        getWornItem = function(s, place) return place == "shoes" and s.shoes or place == "shoes" and not barefoot and { getCondition = function() return tatters and 0 or 5 end, getConditionMax = function() return 24 end,
             getType = function() return "Shoes" end } or nil end,
         hasTrait = function() return false end, isWearingAwkwardGloves = function() return false end,
         getMaxWeight = function() return 12 end, getVehicle = function() return nil end,
@@ -682,6 +689,7 @@ function newBody(x, y, z)
         clothing = {}, setWornItem = function(s, place, item)
             worn = worn + 1 s.clothing[item] = true
             if place == "back" then s.back = item end
+            if place == "shoes" then s.shoes = item end
         end,
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
@@ -726,7 +734,7 @@ function onDisk(t)
     return out
 end
 KinNative = {
-    apiVersion = function() return 20 end, version = function() return "test" end, isReady = function() return true end,
+    apiVersion = function() return 21 end, version = function() return "test" end, isReady = function() return true end,
     startError = function() return nil end, lastError = function() return lastError end, reset = function() end,
     -- The body as the game keeps it: no picture of what hangs on the belt. Only pack and unpack look inside
     pack = function(b)
@@ -761,6 +769,17 @@ KinNative = {
         for i, r in ipairs(disk) do out[i] = onDisk(r) out[i].body = r.body end
         return out
     end, storedBytes = function() return 1000 end,
+    shardsAhead = function(b, tiles)
+        local goal = current[b] and current[b].location
+        if not goal then return nil end
+        local dx, dy, here = goal:getX() + 0.5 - b.x, goal:getY() + 0.5 - b.y, b:getCurrentSquare()
+        local far = math.sqrt(dx * dx + dy * dy)
+        for d = 0, math.min(tiles, far), 0.1 do
+            local s = square(math.floor(b.x + dx * d / far), math.floor(b.y + dy * d / far), 0)
+            if s ~= here and s.shards then return s:getBrokenGlass() end
+        end
+        return nil
+    end,
     sweep = function() return 0 end, notice = function() return 0 end, run = function() end,
     spawn = function(x, y, z) local b = newBody(x, y, z) live[b] = true return b end,
     despawn = function(b) live[b] = nil end, isBody = function(b) return live[b] == true end,

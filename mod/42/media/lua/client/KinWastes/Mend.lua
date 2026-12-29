@@ -5,12 +5,14 @@
 --   the smallest); with a dirty rag when nothing else is left; and before it bleeds to death, the trousers;
 --   a bandage that got dirty is changed when there is a clean one;
 --   glass in a wound is taken out first, or it bleeds for ever: with tweezers, else with the fingers, as a player does it;
---   and off the broken glass on the floor before that, when the shoes are gone.
+--   and off the broken glass on the floor before that, when the shoes are gone. Whoever is without shoes does not walk
+--   over it either: what lies on the way is picked up, as a player can do. Better shoes: KinWastes/Gear.
 
 require "KinWastes/Journal"
 require "TimedActions/ISBaseTimedAction"
 require "TimedActions/ISApplyBandage"
 require "TimedActions/ISRemoveGlass"
+require "TimedActions/ISPickupBrokenGlass"
 
 local K = KinWastes
 local M = {
@@ -25,10 +27,13 @@ local M = {
     CRAFT_TIMES = 5,        -- a recipe takes a player so many times what it says (ISHandcraftAction:getDuration)
     OFF_TILES = 3,          -- from broken glass on the floor to a place without, not farther than this
     OFF_MS = 5000,          -- and no second try for so long
+    AHEAD_TILES = 0.9,      -- without shoes: glass on the way is seen in time
+    SWEEPS = 3,             -- tries to pick up the same glass
     SHEET_RAGS = 10,        -- as the recipe RipSheets
     CLEAN = 10,             -- dirt and blood, in percent, that clothes to tear up may have
     KIT = 3,                -- at most this many rags to begin with
     RAG = "Base.RippedSheets",
+    SHARDS = "BrokenGlass", -- what a player has in the pocket after picking it up
     CLOTH = "Base.BurlapPiece",     -- what a player holds while tearing (prop2 of the timedAction RipClothing)
 }
 K.Mend = M
@@ -172,10 +177,16 @@ local function tweezers(body)
     return found
 end
 
--- Barefoot, or in shoes that are done for, on broken glass (IsoPlayer.updateFootInjuries): the square to go to, or nil
+-- Barefoot, or in shoes that are done for: glass goes through (IsoPlayer.updateFootInjuries)
+function M.soleless(body)
+    local shoes = body:getWornItem(ItemBodyLocation.SHOES)
+    return not shoes or shoes:getCondition() <= 0
+end
+
+-- On broken glass without shoes: the square to go to, or nil
 local function offGlass(body)
-    local here, shoes = body:getCurrentSquare(), body:getWornItem(ItemBodyLocation.SHOES)
-    if not here or not here:getBrokenGlass() or (shoes and shoes:getCondition() > 0) then return nil end
+    local here = body:getCurrentSquare()
+    if not here or not here:getBrokenGlass() or not M.soleless(body) then return nil end
     local best, bestGap
     for x = here:getX() - M.OFF_TILES, here:getX() + M.OFF_TILES do
         for y = here:getY() - M.OFF_TILES, here:getY() + M.OFF_TILES do
@@ -265,6 +276,56 @@ end
 
 function M.equip(body)
     for _ = 1, ZombRand(M.KIT + 1) do body:getInventory():AddItem(M.RAG) end
+end
+
+local function swept(npc, now, s)
+    local body, square = npc.body, s.square
+    local place = string.format("%d,%d", square:getX(), square:getY())
+    if square:getBrokenGlass() then
+        npc.sweeps = npc.sweeps and npc.sweeps.place == place and npc.sweeps or { place = place, n = 0 }
+        npc.sweeps.n = npc.sweeps.n + 1
+        if npc.sweeps.n >= M.SWEEPS then
+            npc.sweeps, npc.sweepAt = nil, now + M.PAUSE_MS
+            K.log("PROBLEM I cannot get the broken glass out of my way at " .. place, npc)
+        end
+        return
+    end
+    npc.sweeps = nil
+    K.log("picked up the broken glass on my way at " .. place .. ": my shoes are done for", npc)
+    -- It is in the pocket now, as a player's would be, and of no use there
+    local pockets, junk = body:getInventory(), {}
+    each(pockets:getItems(), function(item) if item:getType() == M.SHARDS then table.insert(junk, item) end end)
+    for _, item in ipairs(junk) do
+        pockets:Remove(item)
+        body:getCurrentSquare():AddWorldInventoryItem(item, 0.5, 0.5, 0)
+    end
+end
+
+-- Without shoes, and glass on the way: picked up first. Seen in game, 0.0.32: out of the feet with it, two steps on, in
+-- again, for two hours. True while that goes on.
+function M.sweep(npc, now, act)
+    local body, s = npc.body, npc.sweeping
+    if s then
+        local mine = npc.action == s.action
+        if mine and act.busy(npc) then
+            if safe(body, true) then return true end
+            act.halt(npc)
+        elseif mine then
+            npc.action = nil
+            swept(npc, now, s)
+        end
+        npc.sweeping = nil
+        return false
+    end
+    if not act.busy(npc) or not npc.action.location or npc.entry or npc.order.hurry then return false end
+    if npc.sweepAt and now < npc.sweepAt or not M.soleless(body) then return false end
+    local glass = KinNative.shardsAhead(body, M.AHEAD_TILES)
+    if not glass or not safe(body, false) then return false end
+    local square = glass:getSquare()
+    act.setState(npc, "clearing the way", string.format("broken glass at %d,%d, and my shoes are done for", square:getX(), square:getY()))
+    act.start(npc, ISPickupBrokenGlass:new(body, glass))
+    npc.sweeping = { action = npc.action, square = square }
+    return true
 end
 
 -- True while there is a wound being seen to and nothing else is to be done. flying: on the run, only what bleeds.

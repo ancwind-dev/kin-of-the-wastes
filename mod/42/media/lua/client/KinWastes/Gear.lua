@@ -1,6 +1,6 @@
 -- What it carries, and where. When the hands are free an NPC puts its things in order, one after the other, as a player
 -- does with the inventory open:
---   the best weapon in hand, a bag on the back, a belt round the waist;
+--   the best weapon in hand, a bag on the back, a belt round the waist, other shoes when its own are done for;
 --   without a bag it knots one from a sheet (the game's recipe MakeSheetSlingBag), if it has a bandage at all;
 --   without bandages it tears up sheets and cotton clothes;
 --   the spare weapon goes where a player's hotbar has it: on the belt or on the back;
@@ -23,6 +23,7 @@ local G = {
     LOOK_MS = 2000,         -- with everything in order: look again after this long
     TRIES = 3,              -- with one thing ...
     PAUSE_MS = 60000,       -- ... then it is left alone this long
+    SHOES = 0.3,            -- shoes to change into are at least this good
 }
 G.SLINGS = { ["Base.Sheet"] = "Base.Bag_SheetSlingBag" }
 K.Gear = G
@@ -91,6 +92,15 @@ function G.isBelt(body, item)
     local new = false
     each(item:getAttachmentsProvided(), function(kind) if not have[kind] then new = true end end)
     return new
+end
+
+function G.isShoes(item)
+    return instanceof(item, "Clothing") and item:getBodyLocation() == ItemBodyLocation.SHOES
+end
+
+-- Good for a while
+function G.goodShoes(item)
+    return item:getCondition() >= G.SHOES * item:getConditionMax()
 end
 
 local function slotOf(item)
@@ -192,7 +202,13 @@ end
 function Don:perform()
     local body, item = self.character, self.item
     if self.place then
+        local old = G.isShoes(item) and body:getWornItem(self.place)
         body:setWornItem(self.place, item)
+        -- Nobody carries his ruined shoes about
+        if old and old ~= item then
+            body:getInventory():Remove(old)
+            body:getCurrentSquare():AddWorldInventoryItem(old, 0.5, 0.5, 0)
+        end
     else
         if self.from or body:isAttachedItem(item) then G.takeOff(body, item) end
         body:setPrimaryHandItem(nil)
@@ -312,6 +328,11 @@ local function choose(npc, now)
     if belt then
         return { item = belt, action = Don:new(body, belt, belt:getBodyLocation()), done = wears(belt),
             told = "put on " .. belt:getFullType() .. ", now I can hang things on it" }
+    end
+    local shoes = K.Mend.soleless(body) and find(function(item) return G.isShoes(item) and G.goodShoes(item) end)
+    if shoes then
+        return { item = shoes, action = Don:new(body, shoes, shoes:getBodyLocation()), done = wears(shoes),
+            told = "put on " .. shoes:getFullType() .. ", the old ones were done for" }
     end
     if s.bandage < K.Loot.WANT.bandage then
         local cloth = find(K.Mend.tearable)

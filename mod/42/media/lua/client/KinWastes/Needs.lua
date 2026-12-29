@@ -475,6 +475,12 @@ local function gained(npc, now)
             drop(npc)
             return false
         end
+        -- The last of it went down as it took the bottle out: the game lets a body sip by itself (seen in game, 0.0.32)
+        if after >= job.before and job.kind == "drink" and item and not L.litres(item) then
+            K.note(npc, "the bottle is empty by now")
+            drop(npc)
+            return false
+        end
         if after >= job.before then return giveUp(npc, now, job.tap or item, job.stat .. " is still " .. string.format("%.2f", after)) end
         local what = job.tap and "from the tap" or string.format("%.0f%% of %s", job.share * 100, item:getFullType())
         K.log(string.format("%s %s in %.1f s: %s %.2f -> %.2f", job.kind == "eat" and "ate" or "drank", what,
