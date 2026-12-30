@@ -306,7 +306,11 @@ ItemPicker = { fillContainer = function(c, who)
 end }
 ItemBodyLocation = { BACK = "back", SHOES = "shoes", PANTS = "pants", TSHIRT = "tshirt", SHIRT = "shirt", DRESS = "dress", JACKET = "jacket" }
 WearClothingAnimations = { jacket = "Jacket" }
-CharacterTrait = { DEXTROUS = "dextrous", ALL_THUMBS = "thumbs" }
+CharacterTrait = { DEXTROUS = "dextrous", ALL_THUMBS = "thumbs", FAST_HEALER = "fast", SLOW_HEALER = "slow", FAST_LEARNER = "clever", NEEDS_LESS_SLEEP = "awake" }
+ImmutableColor = { new = function(r, g, b, a)
+    for _, v in ipairs({ r, g, b, a }) do assert(v >= 0 and v <= 1, "no colour: " .. v) end
+    return { r = r, g = g, b = b }
+end }
 RECIPES = { RipClothing = 40, RipSheets = 40, MakeSheetSlingBag = 50 }
 -- Cans and what opens them, as the game's recipes have it
 KITCHEN = {}
@@ -776,7 +780,7 @@ function newBody(x, y, z)
         shouldBeTurning = function() return false end, isRunning = function(s) return s.running == true end, reportEvent = function() end, getClothingItem_Back = function(s) return s.back end,
         getWornItem = function(s, place) return place == "shoes" and s.shoes or place == "shoes" and not barefoot and { getCondition = function() return tatters and 0 or 5 end, getConditionMax = function() return 24 end,
             getType = function() return "Shoes" end, getRunSpeedModifier = function() return 1 end } or nil end,
-        hasTrait = function() return false end, isWearingAwkwardGloves = function() return false end,
+        hasTrait = function(s, t) return s.traits[t] == true end, isWearingAwkwardGloves = function() return false end,
         getMaxWeight = function() return 12 end, getVehicle = function() return nil end,
         hung = {}, setAttachedItem = function(s, spot, item) s.hung[item] = spot end, removeAttachedItem = function(s, item) s.hung[item] = nil end,
         isAttachedItem = function(s, item) return s.hung[item] ~= nil end,
@@ -800,7 +804,15 @@ function newBody(x, y, z)
             isExclusive = function(_, a, b) return APART[a .. " " .. b] == true or APART[b .. " " .. a] == true end } end,
         isEquippedClothing = function(s, item) return s.clothing[item] == true end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
-        isFemale = function(s) return s.female == true end, getHumanVisual = function(s) return { setBeardModel = function(_, name) s.beard = name end } end,
+        isFemale = function(s) return s.female == true end, looks = {}, getHumanVisual = function(s)
+            local visual = { getSkinTexture = function() s.looks.skin = s.looks.skin or skinned or 0 return "skin" end,
+                getSkinTextureIndex = function() return s.looks.skin or -1 end }
+            for _, what in ipairs({ "HairModel", "HairColor", "NaturalHairColor", "BeardModel", "BeardColor", "NaturalBeardColor", "BodyHairIndex" }) do
+                visual["set" .. what] = function(_, v) assert(v ~= nil) s.looks[what] = v end
+            end
+            return visual
+        end,
+        traits = {}, getCharacterTraits = function(s) return { add = function(_, t) assert(t) s.traits[t] = true end } end,
         getWeaponLevel = function() error("tells the skill for what is in the hands, whatever it is asked for") end,
         levels = {}, getPerkLevel = function(s, p) return s.levels[p] or 0 end, setPerkLevelDebug = function(s, p, l) s.levels[p] = l end,
         xp = {}, getXp = function(s) return { setXPToLevel = function() end, AddXP = function(_, p, n) s.xp[p] = (s.xp[p] or 0) + n end } end,

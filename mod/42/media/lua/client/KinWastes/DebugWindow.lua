@@ -97,6 +97,7 @@ local BUTTONS = {
     { key = "NewPlan", npc = true, click = function(w) K.Plan.anew(w.chosen) end },
     { key = "Memory", npc = true, click = function(w) K.Memory.tell(w.chosen) end },
     { key = "Older", npc = true, click = function(w) K.Memory.older(w.chosen, 24) end },
+    { key = "Age", npc = true, click = function(w) K.Age.older(w.chosen) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
     { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
     { key = "Report", click = function() K.report(); say("Reported") end },
@@ -220,7 +221,7 @@ local function details(npc)
     table.insert(out, text("LineMend", K.Mend.describe(npc)))
     table.insert(out, text("LineDress", K.Dress.describe(npc)))
     table.insert(out, text("LineStealth", K.Stealth.describe(npc)))
-    table.insert(out, text("LinePast", npc.past and text("Trade_" .. npc.past.trade) or "-", npc.past and text("Year_" .. npc.past.year) or "-",
+    table.insert(out, text("LinePast", npc.past and npc.past.age or "-", npc.past and text("Trade_" .. npc.past.trade) or "-", npc.past and text("Year_" .. npc.past.year) or "-",
         K.Past.best(b, 8, PerkFactory.getPerkName)))
     table.insert(out, text("LineRoad", K.Road.describe(npc)))
     table.insert(out, text("LineHome", K.Home.describe(npc)))

@@ -1510,7 +1510,7 @@ assert(told():find("in no state to stay out here, health 36: into that house", 1
 health = 100
 -- who they were, and what the year has made of them
 do
-    local P, dice = K.Past, ZombRand
+    local P, A, dice = K.Past, K.Age, ZombRand
     local seed = 7
     local function rolls(a, b)
         seed = (seed * 1103 + 12345) % 65536
@@ -1522,9 +1522,10 @@ do
         for _, w in ipairs(trade.weapons) do weapons[w[1]] = w[2] end
         for _, name in ipairs(trade.spare) do weapons[name] = weapons[name] or "none" end
     end
-    local function make(trade, year, warm)
+    local function make(trade, year, warm, age, female, skin)
         degrees = warm
         local n = { body = newBody(5, 5), name = "Somebody" }
+        n.body.female, n.body.looks.skin = female, skin
         local inventory = n.body:getInventory()
         local function add(box)
             return function(_, full)
@@ -1568,7 +1569,7 @@ do
             end
         end
         inventory.AddItem = add(inventory)
-        realMake(n, trade, year)
+        realMake(n, trade, year, age)
         return n, n.body
     end
     ZombRand = rolls
@@ -1583,8 +1584,8 @@ do
                 local part = b.hand:getCondition() / b.hand:getConditionMax() * 100
                 assert(part >= year.worn[1] - 5 and part <= year.worn[2] + 0.01, "worn by the year: " .. part)
                 local fit = b:getPerkLevel("Fitness")
-                assert(fit >= year.body[1] and fit <= 10 and b:getPerkLevel(b.hand.skill) >= year.level[1], "has learned with its weapon")
-                for skill, range in pairs(trade.skills) do assert(b:getPerkLevel(skill) >= range[1], trade.id .. " knows " .. skill) end
+                assert(fit >= math.max(A.LEAST_BODY, year.body[1] - 2) and fit <= 10 and b:getPerkLevel(b.hand.skill) >= year.level[1], "has learned with its weapon")
+                for skill, range in pairs(trade.skills) do assert(b:getPerkLevel(skill) >= range[1] - 1, trade.id .. " knows " .. skill) end
                 local on = {}
                 for item in pairs(b.clothing) do on[item:getType()] = item end
                 for item in pairs(b.clothing) do assert(not item.left or item.left > 0, "wears what is done for: " .. item:getType()) end
@@ -1648,16 +1649,86 @@ do
     local axe, bat2 = newWeapon("HandAxe", 1), newWeapon("BaseballBat", 1.4)
     axe.skill = "Axe"
     assert(K.Loot.weaponValue(axe) < K.Loot.weaponValue(bat2) and K.Loot.weaponValue(axe, axeman) > K.Loot.weaponValue(bat2, axeman), "what it is good with")
+    -- how old: as people are, and nobody too young or too old for what it did
+    local bands = {}
+    for _, trade in ipairs(P.TRADES) do
+        local span = assert(A.TRADES[trade.id], "no age for " .. trade.id)
+        assert(span[1] <= 26 and span[2] >= 37, "somebody from before fits every trade")
+        for _ = 1, 100 do
+            local age = A.pick(trade.id)
+            assert(age >= span[1] and age <= span[2], trade.id .. " of " .. age)
+            bands[A.band(age).id] = (bands[A.band(age).id] or 0) + 1
+        end
+    end
+    assert(bands.adult > bands.middle and bands.middle > bands.old and bands.young > bands.old and bands.old > 60, "some of each age")
+    assert(A.band(25).id == "young" and A.band(26).id == "adult" and A.band(55).id == "old" and A.band(99).id == "old", "the borders")
+    -- the body goes down with the years, the trade goes up
+    local function mean(age, what, trade)
+        local all = 0
+        for _ = 1, 60 do local _, b = make(trade or "nurse", "steady", 10, age) all = all + b:getPerkLevel(what) end
+        return all / 60
+    end
+    for _, what in ipairs({ "Fitness", "Sprinting" }) do
+        assert(mean(23, what) > mean(33, what) + 0.4 and mean(33, what) > mean(65, what) + 0.4, "younger is quicker: " .. what)
+    end
+    assert(mean(33, "Fitness") > mean(48, "Fitness") + 0.4 and mean(33, "Strength") > mean(65, "Strength") + 0.4, "and stronger")
+    assert(mean(22, "Doctor") < mean(33, "Doctor") - 0.4 and mean(33, "Doctor") < mean(60, "Doctor") - 0.4, "practice")
+    assert(A.schooled(65, "athlete", "Nimble") == 0 and A.schooled(47, "nurse", "Doctor") == 1 and A.schooled(46, "nurse", "Doctor") == 0
+        and A.schooled(24, "nurse", "Doctor") == -1 and A.schooled(25, "nurse", "Doctor") == 0, "years in the trade")
+    assert(A.body(70, { Fitness = 3, Strength = 2 }).Fitness == 2 and A.body(70, { Fitness = 3, Strength = 2 }).Strength == 2
+        and A.body(70, { Fitness = 9 }).Sprinting == 0 and A.body(20, { Fitness = 10 }).Fitness == 10, "within bounds")
+    -- looks: how many of a hundred
+    local function share(count_, age, female, skin)
+        local all = 0
+        for _ = 1, 100 do local n, b = make(nil, "steady", 10, age, female, skin) if count_(b.looks, b, n) then all = all + 1 end end
+        return all
+    end
+    local function among(list_) return function(looks) for _, name in ipairs(list_) do if looks.HairModel == name then return true end end end end
+    local function greyed(looks) return looks.HairColor.b > 0.5 end
+    local thin = among(A.HAIR.men.thin)
+    assert(share(function(l, b, n) return n.past.colour > 2 and greyed(l) end, 30) == 0 and share(greyed, 70) == 100, "grey with the years")
+    local half = share(function(l, b, n) return A.grey(47, n.past.greys) > 0 end, 47)
+    assert(half > 85 and share(function(l, b, n) return A.grey(33, n.past.greys) > 0.05 end, 33) == 0, "but not all at the same time: " .. half)
+    assert(share(function(l) return l.BeardColor.b >= l.HairColor.b end, 45) == 100 and share(function(l) return l.BeardColor.b > l.HairColor.b end, 45) > 70, "the beard first")
+    assert(share(function(l) return l.HairColor == l.NaturalHairColor and l.BeardColor == l.NaturalBeardColor end, 45) == 100, "what grows is of the same colour")
+    assert(share(thin, 20) == 0 and share(thin, 65) > 25 and share(thin, 65, true) == 0, "men lose their hair")
+    assert(share(function(l) return l.BeardModel ~= "" end, 40) > 60 and share(function(l) return l.BeardModel ~= "" end, 19) < 55
+        and share(function(l) return l.BeardModel == "LongScruffy" end, 19) == 0, "a beard takes years")
+    assert(share(function(l) return l.BeardModel or l.BodyHairIndex end, 40, true) == 0, "none on a woman")
+    assert(share(function(l) return l.BodyHairIndex == 0 end, 40) > 50 and share(function(l) return l.BodyHairIndex == 0 end, 19) == 0, "the chest")
+    assert(share(function(l) return l.HairColor.r < 0.25 end, 25, nil, 4) == 100 and share(function(l) return l.HairColor.r < 0.25 end, 25, nil, 0) < 80, "goes with the skin")
+    skinned = 4
+    assert(share(function(l) return l.HairColor.r < 0.25 end, 25) == 100, "the game is asked for the skin first")
+    skinned = nil
+    assert(share(among({ "MohawkShort", "Spike", "Cornrows" }), 22, true) > 5 and share(among({ "MohawkShort", "Spike", "Cornrows" }), 60, true) == 0, "to everybody its own")
+    local function glasses(_, b) for item in pairs(b.clothing) do if item:getType() == "Glasses_Reading" then return true end end end
+    assert(share(glasses, 60) > share(glasses, 30) + 5, "reading glasses")
+    -- traits: the game's own, on the body
+    assert(share(function(_, b) return b.traits.slow end, 60) > 25 and share(function(_, b) return b.traits.awake end, 60) > 20
+        and share(function(_, b) return b.traits.slow or b.traits.awake or b.traits.fast or b.traits.clever end, 30) == 0
+        and share(function(_, b) return b.traits.fast end, 20) > 15 and share(function(_, b) return b.traits.slow end, 20) == 0, "heals by its age")
+    story = told()
+    assert(story:find("60 years old, before all this I was ", 1, true) and story:find("%% grey, worn ") and story:find("; SLOW_HEALER", 1, true), "the journal tells the age")
+    -- the button: the same person, older
+    local n, b = make("cook", "hard", 10, 40, false, 0)
+    n.past.colour, n.past.greys = 10, 40
+    local cooks, bald = b:getPerkLevel("Cooking"), n.past.bald
+    A.older(n)
+    assert(n.past.age == 55 and n.past.colour == 10 and n.past.greys == 40 and n.past.bald == bald and b:getPerkLevel("Cooking") == cooks and math.abs(b.looks.HairColor.r - (27 + (166 - 27) * 0.6) / 255) < 0.001, "15 years on")
+    A.older(n)
+    assert(n.past.age == 70 and told():find("the player has made me 70: black hair, 100% grey", 1, true), "and on")
+    A.older(n)
+    assert(n.past.age == 20 and b.looks.HairColor.r < 0.11, "and round")
     ZombRand, degrees = dice, nil
     -- it is remembered over a save, and the window shows it
     K.npcs, live, K.Save.stored = {}, {}, {}
     player.x, player.y = 1500, 1500
     npc = Npc.spawn(square(1500, 1500, 0))
-    npc.past = { trade = "nurse", year = "hard" }
+    npc.past = { trade = "nurse", year = "hard", age = 61, colour = 7, greys = 40, bald = 12 }
     fire("OnSave")
     fire("OnGameStart")
     tick(10)
-    assert(K.npcs[1] and K.npcs[1].past and K.npcs[1].past.trade == "nurse", "knows who it was")
+    assert(K.npcs[1] and K.npcs[1].past and K.npcs[1].past.trade == "nurse" and K.npcs[1].past.age == 61 and K.npcs[1].past.colour == 7, "knows who it was")
     K.npcs[1].body.levels.Doctor = 9
     if not (K.panel and K.panel.visible) then fire("OnKeyPressed", 37) end
     K.panel.chosen, K.panel.nextRefresh = K.npcs[1], 0
@@ -1666,6 +1737,14 @@ do
     assert(lines:find("LinePast", 1, true) and lines:find("LineHerd", 1, true), "the window shows who it is, and the book: " .. lines)
     assert(P.best(K.npcs[1].body, 1, PerkFactory.getPerkName) == "the skill Doctor 9", "the best first")
     fire("OnKeyPressed", 37)
+    -- one saved before anybody had an age gets one, and looks as it did
+    K.npcs[1].past.age, K.npcs[1].body.looks = nil, {}
+    told()
+    fire("OnSave")
+    fire("OnGameStart")
+    tick(10)
+    local age = K.npcs[1].past.age
+    assert(age and age >= 26 and age <= 37 and not K.npcs[1].body.looks.HairModel and told():find("my age was never written down: " .. string.format("%d", age), 1, true), "an old acquaintance")
 end
 -- the zombies' own book
 do
@@ -2284,7 +2363,13 @@ local function many(count, sprints, away, after)
 end
 fresh()
 assert(near(T.limit(npc), 4), "somebody common: " .. T.limit(npc))
-npc.body.hand = nil
+npc.past.age = 20
+assert(near(T.limit(npc), 4.32) and T.describe(npc):find("20 years old", 1, true), "the young think too much of themselves: " .. T.limit(npc))
+npc.past.age = 62
+assert(near(T.limit(npc), 3.68), "the old do not")
+npc.past.age = 30
+assert(near(T.limit(npc), 4) and not T.describe(npc):find("years old", 1, true), "nothing to say")
+npc.past.age, npc.body.hand = nil, nil
 assert(near(T.limit(npc), 2.8), "with bare hands: " .. T.limit(npc))
 npc.body.inventory:put(newWeapon("Axe", 1.17))
 assert(near(T.limit(npc), 4), "one on the belt counts")

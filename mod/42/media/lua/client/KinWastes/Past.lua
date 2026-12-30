@@ -1,4 +1,5 @@
 -- Who an NPC was, and what the year since then has made of it: skills, clothes, gear.
+--   the age: KinWastes/Age;
 --   the trade: what it could do before, and what is left of the clothes and tools of it;
 --   the year: how well it has got through. That gives the weapon skill, the quiet step, the care for wounds and things,
 --   the bag and what is in it. One that only just gets by has a worn weapon and hardly a bandage, and will show it.
@@ -8,6 +9,7 @@
 require "KinWastes/Journal"
 require "KinWastes/Mend"
 require "KinWastes/Dress"
+require "KinWastes/Age"
 
 local K = KinWastes
 local P = {
@@ -17,8 +19,7 @@ local P = {
     CHILLY = 11,            -- ... below this mostly a sweater under the jacket ...
     COOL = 16,              -- ... below this something over the shirt ...
     HOT = 24,               -- ... and from here on as little as it dares
-    BEARD = 75,             -- so many of a hundred men have not shaved for long
-    KEEPSAKE = 40,          -- ... and so many people carry something of no use at all
+    KEEPSAKE = 40,          -- so many of a hundred people carry something of no use at all
 }
 K.Past = P
 
@@ -139,11 +140,11 @@ P.GUARDS = {
     baseball = { { "Hat_BaseballHelmet" }, { "Vest_CatcherVest" }, { "ShinKneeGuard_L_Baseball", "ShinKneeGuard_R_Baseball" } },
     sport = { { "ElbowPad_Left_Sport", "ElbowPad_Right_Sport" }, { "Kneepad_Left_Sport", "Kneepad_Right_Sport" }, { "Shinpad_L", "Shinpad_R" } },
 }
+P.READING = { "Glasses_Reading", "Glasses_Normal" }
 P.HANDY = { "magazine", "magazine", "leather", "leather", "tool", "sport", "riding", "tire" }
 P.FOOD = { "BeefJerky", "GranolaBar", "Crackers", "DehydratedMeatStick", "Peanuts" }
 P.CANS = { "TinnedBeans", "CannedChili", "CannedCorn", "CannedSardines", "TinnedSoup" }
 P.KEEPSAKES = { "Photo", "Locket", "CardDeck", "Doll", "PhotoAlbum", "Necklace_SilverCrucifix" }
-P.BEARDS = { "Full", "Long", "LongScruffy", "BeardOnly" }
 
 ----- dice -----
 
@@ -168,13 +169,13 @@ end
 ----- skills -----
 
 -- Levels before the year and what it added; the weapon it carries is the one it has learned with
-function P.skills(trade, year, weapon)
+function P.skills(trade, year, weapon, age)
     local out = { Fitness = between(year.body), Strength = between(year.body) }
-    local function add(skill, levels) out[skill] = math.min(10, (out[skill] or 0) + levels) end
-    for skill, range in pairs(trade.skills) do add(skill, between(range)) end
+    local function add(skill, levels) out[skill] = math.max(0, math.min(10, (out[skill] or 0) + levels)) end
+    for skill, range in pairs(trade.skills) do add(skill, between(range) + K.Age.schooled(age, trade.id, skill)) end
     for _, skill in ipairs(P.LEARNED) do add(skill, ZombRand(year.year + 1)) end
     add(weapon[2], between(year.level))
-    return out
+    return K.Age.body(age, out)
 end
 
 local function teach(body, skills)
@@ -228,7 +229,7 @@ local function guard(body, trade, year)
     end
 end
 
-local function dress(body, trade, year, degrees)
+local function dress(body, trade, year, degrees, age)
     local function piece(kind, found)
         local own = trade[kind]
         return one(own and chance(P.UNIFORM) and own or P.FOUND[found or kind])
@@ -265,7 +266,8 @@ local function dress(body, trade, year, degrees)
     if not cold and chance(trade.hat and 50 or 35) then wear(body, piece("hat"), year) end
     if chilly and chance(30) then wear(body, one(P.FOUND.scarf), year) end
     if not cold and chance(15) then wear(body, piece("face"), year) end
-    if chance(trade.eyes and 50 or hot and 25 or 8) then wear(body, piece("eyes"), year) end
+    if age >= K.Age.GLASSES_FROM and chance(K.Age.GLASSES) then wear(body, one(P.READING), year)
+    elseif chance(trade.eyes and 50 or hot and 25 or 8) then wear(body, piece("eyes"), year) end
 end
 
 -- What may lie in any wardrobe, for the debug window
@@ -371,7 +373,7 @@ local function things(container, skip)
     return #order > 0 and table.concat(order, ", ") or "nothing"
 end
 
-local function tell(npc, degrees)
+local function tell(npc, degrees, looks, traits)
     local body = npc.body
     local trade, year = byId(P.TRADES, npc.past.trade), byId(P.YEARS, npc.past.year)
     local worn, on = {}, {}
@@ -381,7 +383,8 @@ local function tell(npc, degrees)
         worn[item] = true
         table.insert(on, item:getType())
     end
-    K.log(string.format("before all this I was %s; a year out here: %s. Skills: %s", trade.told, year.told, P.best(body, 12)), npc)
+    K.log(string.format("%d years old, before all this I was %s; a year out here: %s. Skills: %s", npc.past.age, trade.told, year.told, P.best(body, 12)), npc)
+    K.log(looks .. (#traits > 0 and "; " .. table.concat(traits, ", ") or ""), npc)
     K.log("I am " .. K.Road.describe(npc), npc)
     K.log(string.format("dressed for %.0f degrees: %s", degrees, table.concat(on, ", ")), npc)
     local bag = K.Gear.bag(body)
@@ -393,16 +396,16 @@ end
 
 ----- from Npc.lua -----
 
--- A new body becomes a person. tradeId and yearId only for tests.
-function P.make(npc, tradeId, yearId)
+-- A new body becomes a person. All but the first only for tests.
+function P.make(npc, tradeId, yearId, age)
     local body = npc.body
     local trade, year = byId(P.TRADES, tradeId) or one(P.TRADES), byId(P.YEARS, yearId) or P.pickYear()
-    npc.past = { trade = trade.id, year = year.id, life = K.Road.pickLife() }
+    age = age or K.Age.pick(trade.id)
+    npc.past = { trade = trade.id, year = year.id, age = age, life = K.Road.pickLife() }
     local weapon, degrees = one(trade.weapons), P.temperature()
-    teach(body, P.skills(trade, year, weapon))
-    dress(body, trade, year, degrees)
+    teach(body, P.skills(trade, year, weapon, age))
+    local traits = K.Age.traits(body, age)
+    dress(body, trade, year, degrees, age)
     pack(body, trade, year, weapon, degrees)
-    if not body:isFemale() and chance(P.BEARD) then body:getHumanVisual():setBeardModel(one(P.BEARDS)) end
-    body:resetModelNextFrame()
-    tell(npc, degrees)
+    tell(npc, degrees, K.Age.look(npc), traits)
 end

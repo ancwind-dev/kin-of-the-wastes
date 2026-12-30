@@ -67,7 +67,9 @@ function T.limit(npc)
     local health, force = body:getBodyDamage():getOverallBodyHealth(), KinNative.force(body)
     local breath = body:getStats():get(CharacterStat.ENDURANCE)
     local lesson = npc.past and npc.past.lesson or 0
-    local limit = T.BASE * (T.YEARS[year(npc)] or 1) * (1 + lesson)
+    local nerve, old = K.Age.nerve(npc)
+    local limit = T.BASE * (T.YEARS[year(npc)] or 1) * (1 + lesson) * nerve
+    if old then table.insert(said, old) end
     -- One that has to draw it first has it all the same
     local hand = body:getPrimaryHandItem()
     if not hand or not instanceof(hand, "HandWeapon") or hand:isBroken() then hand = K.Loot.stock(body).weapon end

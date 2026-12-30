@@ -127,6 +127,7 @@ local function bring(r, square)
     local npc = K.Npc.adopt(body, r.name)
     npc.fight, npc.noLoot, npc.learned = r.fight ~= false, r.noLoot or nil, r.learned
     npc.known, npc.shuns, npc.losses, npc.past = r.known, r.shuns, r.losses, r.past
+    K.Age.ensure(npc)
     npc.lastRecord = r          -- until there is a newer one
     local ok, err = pcall(hang, body)
     if not ok then K.log("ERROR could not hang its things: " .. tostring(err), npc) end

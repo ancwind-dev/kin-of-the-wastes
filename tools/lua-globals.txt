@@ -49,6 +49,7 @@ Fluid
 FluidCategory
 getScriptManager
 CharacterTrait
+ImmutableColor
 CharacterStat
 MoodleType
 SeatingManager
