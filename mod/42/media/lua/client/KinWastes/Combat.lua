@@ -774,6 +774,8 @@ local function unfit(body, zombie)
     return nil
 end
 
+C.unfit = unfit
+
 -- One or two are after it, but beat at a door or stand about somewhere: until 0.0.18 it stood and waited for them for as
 -- long as they took. Called when there is nothing better to do. True while on the way.
 function C.meet(npc, now, act)
@@ -781,7 +783,9 @@ function C.meet(npc, now, act)
     if m and now - m.seen > 1000 then m, npc.meeting = nil, nil end
     if not npc.fight or npc.rings or npc.order.kind ~= "hold" or npc.order.strict or (npc.meetAt and now < npc.meetAt)
             or (npc.ignoreUntil and now < npc.ignoreUntil) or (npc.vainUntil and now < npc.vainUntil) then return false end
-    local zombie = KinNative.stalker(body, C.MEET_TILES)
+    -- Or the one that beats at the house and wants somebody else (Npc.lua, besieged)
+    if npc.goOut and KinNative.thumper(body, C.MEET_TILES) ~= npc.goOut then npc.goOut = nil end
+    local zombie = KinNative.stalker(body, C.MEET_TILES) or npc.goOut
     if not zombie then
         npc.meeting, npc.meetTold = nil, nil
         return false
@@ -847,6 +851,10 @@ function C.think(npc, now, act)
     local quick = math.max(KinNative.sprinters(body, C.HUNT_TILES), around > 0 and KinNative.fastAround(body, C.AROUND_TILES) or 0)
     -- A sprinter after it counts from farther away: it will be here in a moment
     if standing > 0 or around > 0 then around = math.max(around, quick) end
+    -- Those that stand about look all alike; it knows how many of them run in this world. (Seen in game, 0.0.44: "4 of them, 0
+    -- fast", and it went for them. They were sprinters, and it died)
+    local calm = around - KinNative.hunters(body, C.AROUND_TILES, false)
+    if calm > 0 then quick = math.min(around, math.max(quick, math.floor(KinNative.sprinters(body, C.AROUND_TILES) + calm * KinNative.sprinterShare() + 0.5))) end
     local count = math.max(standing, around)
     if f and f.turnedOn and (f.turnedOn:isDead() or f.turnedOn:isOnFloor()) then f.turnedOn, npc.noFlight = nil, nil end
     local limit, how

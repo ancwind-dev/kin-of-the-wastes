@@ -172,11 +172,21 @@ final class Senses {
         ledger = new Ledger();
     }
 
+    /** The clock of the book: while the game stands still nobody hangs in anything (seen in game, 0.0.44: 19 s of a pause). */
+    private static long bookNow, bookLast;
+
+    private static long bookTime() {
+        long real = System.currentTimeMillis();
+        bookNow += Math.max(0, Math.min(1000, real - bookLast));
+        bookLast = real;
+        return bookNow;
+    }
+
     /** One look at every zombie near the player: lines for the book, or null. */
     static String book(IsoPlayer player) {
         IsoCell cell = IsoWorld.instance.currentCell;
         if (cell == null || player == null) return null;
-        long now = System.currentTimeMillis();
+        long now = bookTime();
         StringBuilder out = new StringBuilder();
         int all = 0;
         int nobody = 0;

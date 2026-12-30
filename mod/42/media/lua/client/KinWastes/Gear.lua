@@ -1,5 +1,7 @@
 -- What it carries, and where. When the hands are free an NPC puts its things in order, one after the other, as a player
 -- does with the inventory open:
+--   a better bag takes the place of the old one: on with it, everything over, the old one stays there. What is of no use to it
+--   flies out when it carries too much;
 --   the best weapon in hand, a bag on the back, a belt round the waist, other shoes when its own are done for;
 --   without a bag it knots one from a sheet (the game's recipe MakeSheetSlingBag), if it has a bandage at all;
 --   it puts on what is warmer or safer than what it wears, and takes off what is too warm (KinWastes/Dress);
@@ -37,6 +39,19 @@ end
 function G.bag(body)
     local bag = body:getClothingItem_Back()
     return bag and instanceof(bag, "InventoryContainer") and bag or nil
+end
+
+-- For comparing: what it holds, and how much of the weight it takes off
+function G.bagWorth(bag)
+    return bag:getInventory():getCapacity() * (100 + bag:getWeightReduction()) / 100
+end
+
+-- What it would carry with that one on its back, the things of the old one in it, and the old one left behind
+function G.withBag(body, new)
+    local old = G.bag(body)
+    local function onBack(bag, much) return 0.3 * bag:getActualWeight() + much * (100 - bag:getWeightReduction()) / 100 end
+    local much = old and old:getInventory():getContentsWeight() or 0
+    return body:getInventoryWeight() - (old and onBack(old, much) or 0) + onBack(new, much + new:getInventory():getContentsWeight())
 end
 
 ----- the places for weapons -----
@@ -313,6 +328,67 @@ end
 
 ----- what comes next -----
 
+-- Down with it, out of the pocket or straight out of the bag: ISDropWorldItemAction asks the game where the player points
+local Drop = action("KinWastesDrop")
+
+function Drop:isValid() return self.item:getContainer() == self.from end
+
+function Drop:start()
+    self:setActionAnim("Loot")
+    self:setAnimVariable("LootPosition", "Low")
+    self:setOverrideHandModels(nil, nil)
+    self.sound = self.character:playSound(self.item:getPlaceOneSound() or "PutItemInBag")
+end
+
+function Drop:perform()
+    self:quiet()
+    self.from:Remove(self.item)
+    self.character:getCurrentSquare():AddWorldInventoryItem(self.item, 0.2 + ZombRand(7) / 10, 0.2 + ZombRand(7) / 10, 0)
+    ISBaseTimedAction.perform(self)
+end
+
+local function drop(body, item, told)
+    local o = newAction(Drop, body, item, 15 * math.max(1, math.min(3, item:getActualWeight())))
+    o.from = item:getContainer()
+    return { item = item, action = o, done = function() return item:getContainer() ~= o.from end, told = told }
+end
+
+-- What nobody carries about when it is too heavy
+local JUNK = { ["of no use to me"] = true, rotten = true, burnt = true, ["nothing for me to wear"] = true, ["not for the back"] = true,
+    ["broken, or not to hit with"] = true, ["cannot be eaten like this"] = true }
+
+-- The heaviest of that in the bag
+local function junk(npc, s, now)
+    local worst, most
+    each(s.bag:getInventory():getItems(), function(item)
+        local weight = item:getUnequippedWeight()
+        if most and weight <= most or G.clumsy(npc, item, now) then return end
+        local kind, _, why = K.Loot.judge(npc.body, item, s)
+        if not kind and JUNK[why] then worst, most = item, weight end
+    end)
+    return worst
+end
+
+-- Two bags: the better one onto the back, everything over into it, the other one stays here
+local function change(npc, s, other, now)
+    local body = npc.body
+    if G.bagWorth(other) >= G.bagWorth(s.bag) * K.Loot.BIGGER then
+        return { item = other, action = Don:new(body, other, other:canBeEquipped()), done = function() return G.bag(body) == other end,
+            told = "put on " .. other:getFullType() .. " instead of " .. s.bag:getFullType() }
+    end
+    local from, to, thing = other:getInventory(), s.bag:getInventory(), nil
+    each(from:getItems(), function(item)
+        if not thing and to:hasRoomFor(body, item) and not G.clumsy(npc, item, now) then thing = item end
+    end)
+    if thing then
+        return { item = thing, action = G.Take:new(body, thing, from, to), done = function() return to:contains(thing) end,
+            told = "over into the other bag: " .. thing:getFullType() }
+    end
+    local useless = from:getItems():size() > 0 and junk(npc, s, now)
+    if useless then return drop(body, useless, "that makes room, out of the bag: " .. useless:getFullType()) end
+    return drop(body, other, "left my old bag here: " .. other:getFullType())
+end
+
 -- True for something it failed with lately
 local function clumsy(npc, item, now)
     local c = npc.clumsy and npc.clumsy[item]
@@ -355,6 +431,10 @@ local function choose(npc, now)
                 told = "made myself a bag of " .. sheet:getFullType() }
         end
     end
+    local other = s.bag and find(function(item)
+        return item ~= s.bag and instanceof(item, "InventoryContainer") and item:canBeEquipped() == ItemBodyLocation.BACK
+    end)
+    if other then return change(npc, s, other, now) end
     local belt = find(function(item) return G.isBelt(body, item) end)
     if belt then
         return { item = belt, action = Don:new(body, belt, belt:getBodyLocation()), done = wears(belt),
@@ -390,6 +470,10 @@ local function choose(npc, now)
                     told = "hung " .. item:getFullType() .. " on: " .. def.name }
             end
         end
+    end
+    if s.bag and body:getInventoryWeight() > body:getMaxWeight() then
+        local useless = junk(npc, s, now)
+        if useless then return drop(body, useless, "too heavy, and of no use to me: " .. useless:getFullType() .. " stays here") end
     end
     if s.bag then
         local inside = s.bag:getInventory()

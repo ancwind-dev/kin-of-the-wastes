@@ -36,6 +36,7 @@ local N = {
     TAP_TILES = 8,          -- a tap this close is better than the bottle
     TAP_LITRES = 0.1,       -- less than this in it is nothing
     FILL_LITRES = 0.3,      -- so much room in a bottle is worth filling
+    FILL_TILES = 12,        -- ... but not with several of them so close (seen in game, 0.0.44: its death)
     SEAT_TILES = 8,
     HOUSE_TILES = 28,       -- a house to sleep in may be this far
     WAKE_TILES = 3,         -- a zombie this close wakes a sleeper
@@ -328,6 +329,7 @@ end
 
 local function planFill(npc, now)
     if failed(npc, "fill", now) or L.stock(npc.body).water >= L.STOCK.water then return nil end
+    if KinNative.crowd(npc.body, npc.body:getX(), npc.body:getY(), N.FILL_TILES) >= L.crowd() then return nil end
     local bottle = pickBottle(npc, now)
     local tap = bottle and findTap(npc, now)
     if not tap then
@@ -719,6 +721,10 @@ function N.guard(npc, now, act)
         rise(npc, now, act, "a new day")
     elseif job.kind == "rest" then
         act.setState(npc, "resting", job.why)
+        -- Whoever sits only to pass the time gets up when something is lacking
+        local lacks = level(N.THIRST, s.thirst) + level(N.HUNGER, s.hunger) + (sleepy(s) and 1 or 0)
+        job.lacked = job.lacked or lacks
+        if lacks > job.lacked then job.least = 0 end
         if s.breath >= N.REST_TILL and now - job.down >= (job.least or 0) then
             K.log(string.format("rested for %.0f s, breath %.2f", (now - job.down) / 1000, s.breath), npc)
             rise(npc, now, act, job.least and job.least > 0 and "rested enough" or "I have my breath back")

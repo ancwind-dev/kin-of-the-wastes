@@ -22,6 +22,7 @@ local R = {
     QUIET_MS = 180000,      -- ... for so long, but not for ever
     WAIT_MS = 3000,         -- something keeps it in: look again after this long
     HOME_MS = 120000,       -- it did not get home: again after this long
+    EDGE = 6,               -- its home may be as far from the player as the loaded world goes, but for so many tiles
     DOOR_TILES = 20,        -- a door farther away than this is not worth the way
     SCAN_MS = 10000,        -- looking round for what is open
     TRIES = 2,
@@ -121,12 +122,26 @@ function R.homeTime(npc)
     return K.Plan.light() < K.Plan.trip(npc, math.sqrt(dx * dx + dy * dy)) + 2 * K.Plan.MARGIN
 end
 
+-- Can it walk home from here? For that it goes farther from the player than for anything else. (Seen in game, 0.0.44: ten
+-- hours on the floor of a strange cellar, its home 26 tiles away, and the player 60 on the other side)
+local function homeSquare(npc)
+    local home = settler(npc) and L.memory(npc).home
+    local square = home and getCell():getGridSquare(home.x, home.y, home.z)
+    return square and L.tiles(getSpecificPlayer(0), square) <= math.max(L.LEASH, K.Npc.FAR_TILES - R.EDGE) and square or nil
+end
+
+-- At home, or able to get there
+function R.homeInReach(npc)
+    local home, house = settler(npc) and L.memory(npc).home, inside(npc)
+    return not home or house and house:getIDString() == home.id or homeSquare(npc) ~= nil
+end
+
 -- Home, if it has one and is not there
 function R.homeward(npc, now, act)
     local home, house = settler(npc) and L.memory(npc).home, inside(npc)
     if not home or (house and house:getIDString() == home.id) or (npc.homeAt and now < npc.homeAt) then return false end
-    local square = getCell():getGridSquare(home.x, home.y, home.z)
-    if npc.frail or npc.pot or not square or not L.leashed(square) or L.feared(npc, square) or R.notYet(npc, now, true) then return false end
+    local square = homeSquare(npc)
+    if npc.frail or npc.pot or not square or L.feared(npc, square) or R.notYet(npc, now, true) then return false end
     npc.homeAt = now + R.HOME_MS
     return act.goTo(npc, square, "home", true)
 end
@@ -256,6 +271,12 @@ function R.shutIn(npc, now, act, sleep)
     if not house or not L.safe(npc.body) then
         npc.shutting = nil
         return false
+    end
+    -- Straight from a fight to the door: first the arms come down
+    act.setAim(npc, false, now)
+    if act.settling(npc, now) then
+        act.halt(npc)
+        return true
     end
     npc.unshut = npc.unshut or {}
     -- Something else came in between

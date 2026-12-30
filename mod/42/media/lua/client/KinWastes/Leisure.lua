@@ -4,6 +4,7 @@
 --   breaking in only to sit down is not worth an alarm, unless it is hurt or weak or it gets dark;
 --   short of breath: it sits down (KinWastes/Needs);
 --   in a house: first it shuts the doors behind it (KinWastes/Road), then a look out of a window, then a rest on a chair, then the next window;
+--   in a cellar: up again, there is nothing to see down there;
 --   no house to go to: it looks around, now this way, now that.
 -- Only when KinWastes/Loot has found nothing to do or is switched off, and not when told to stay. Anything else,
 -- a zombie first of all, ends it at once.
@@ -16,7 +17,9 @@ require "KinWastes/Road"
 local K = KinWastes
 local S = {
     WATCH_MS = 20000,       -- at one window
-    SIT_MS = 45000,
+    SIT_MS = { 60000, 150000 },     -- it stays on its chair for a while. (Until 0.0.44 it got up every 45 s, only to sit down again)
+    UP_TILES = 12,          -- a room above the cellar may be so far to the side
+    UP_MS = 120000,
     TURN_MS = 6000,         -- looking around: another way after this long
     BREATH = 0.85,          -- less than this is worth sitting down for
     WINDOW_TILES = 20,      -- a window farther away is not worth the way
@@ -96,6 +99,24 @@ local function watch(npc, now, act)
     return false
 end
 
+local function sit(npc, now, act)
+    return N.sit(npc, now, act, "nothing to do for now", S.SIT_MS[1] + ZombRand(S.SIT_MS[2] - S.SIT_MS[1] + 1))
+end
+
+-- Out of the cellar: the nearest room above it
+local function above(body)
+    local best, bestGap
+    local bx, by = math.floor(body:getX()), math.floor(body:getY())
+    for x = bx - S.UP_TILES, bx + S.UP_TILES do
+        for y = by - S.UP_TILES, by + S.UP_TILES do
+            local square = getCell():getGridSquare(x, y, 0)
+            local gap = square and square:getRoom() and square:isFree(false) and L.tiles(body, square)
+            if gap and (not best or gap < bestGap) then best, bestGap = square, gap end
+        end
+    end
+    return best
+end
+
 local function lookAround(npc, now, act)
     act.halt(npc)
     act.setState(npc, "looking around", "nothing to do, and no house to go to")
@@ -156,18 +177,23 @@ function S.think(npc, now, act)
         return lookAround(npc, now, act)
     end
     npc.dens, npc.denGoal, npc.denless = nil, nil, nil
+    if here:getZ() < 0 and not (npc.upAt and now < npc.upAt) then
+        npc.upAt = now + S.UP_MS
+        local up = above(body)
+        if up and act.goTo(npc, up, "nothing more to do down here: up again") then return true end
+    end
     if K.Road.shutIn(npc, now, act) then return true end
     local breath = body:getStats():get(CharacterStat.ENDURANCE)
     if breath < S.BREATH and N.sit(npc, now, act, string.format("catching my breath, %.2f", breath), 0) then return true end
     if npc.sitNext then
         npc.sitNext = nil
-        if N.sit(npc, now, act, "nothing to do for now", S.SIT_MS) then return true end
+        if sit(npc, now, act) then return true end
     end
     local job = pickWindow(npc)
     if not job then
         -- All of them, or there are none: from the first one again, after a rest
         npc.lookedOut = {}
-        if N.sit(npc, now, act, "nothing to do for now", S.SIT_MS) then return true end
+        if sit(npc, now, act) then return true end
         return lookAround(npc, now, act)
     end
     npc.leisure = job

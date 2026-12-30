@@ -7,6 +7,8 @@
 --   up to the weight it can carry. Things are put in order afterwards, not after each piece;
 --   things on the floor it sees without searching, and picks up only what it wants;
 --   what is shut or dirty it takes, too, if it knows what to do about it (KinWastes/Kitchen);
+--   it looks where such things are kept: for food in the kitchen and not in the washing machine, for bandages in the bathroom.
+--   Only who starves or dies of thirst goes through everything. What it does not know may hold anything;
 --   first the room it is in, then the other rooms of the house, then the nearest house it has not been to. That is an
 --   order it gives itself, so doors, windows and fences are dealt with as on any other order. Cellars are rooms, too.
 -- When it has the least it needs, it goes on for a stock, as long as it can carry that well.
@@ -68,6 +70,10 @@ local L = {
     TRIES = 3,              -- to get to one place, or to do one thing there
     REST_MS = 15000,        -- nothing to do: think again after this long
     LISTED = 12,            -- things named in one line of the journal
+    BIGGER = 1.15,          -- a bag must hold so many times more to be worth the change ...
+    OVER = 1.2,             -- ... and for a moment it may be so many times too heavy: what is of no use flies out of it (KinWastes/Gear)
+    TAP_H = 24,             -- it has seen clean water come out of a tap so lately ...
+    TAP_LITRES = 0.5,       -- ... then so much in the bottle will do
 }
 K.Loot = L
 
@@ -80,6 +86,40 @@ local CLOTHES = { dresser = true, wardrobe = true, locker = true, clothingrack =
 
 -- ... and what one builds with
 local SITE = { crate = true, metal_shelves = true, toolcabinet = true }
+
+-- Where each kind of thing is kept. What stands in none of these lists comes from another mod or is not known: that is worth a look
+local PLACES = {
+    food = { "fridge", "freezer", "counter", "overhead", "shelves", "microwave", "stove", "crate", "cardboardbox", "smallbox", "grocerstand", "displaycase",
+        "displaycasebakery", "displaycasebutcher", "restaurantdisplay", "vendingsnack", "vendingpop", "dishescabinet" },
+    water = { "fridge", "freezer", "counter", "overhead", "shelves", "crate", "cardboardbox", "smallbox", "grocerstand", "displaycase", "vendingpop", "dishescabinet" },
+    bandage = { "medicine", "dresser", "wardrobe", "sidetable", "clothingrack", "counter", "corpse" },
+    medicine = { "medicine", "counter", "sidetable", "corpse" },
+    weapon = { "crate", "metal_shelves", "toolcabinet", "locker", "wardrobe", "counter", "smallbox", "cardboardbox", "militarylocker", "militarycrate", "displaycase",
+        "corpse" },
+    bag = { "wardrobe", "locker", "crate", "clothingrack", "shelves", "metal_shelves", "militarylocker", "militarycrate", "corpse" },
+    shoes = { "wardrobe", "locker", "clothingrack", "shelves", "militarylocker", "corpse" },
+    clothes = { "dresser", "wardrobe", "locker", "clothingrack", "clothingdryer", "clothingdryerbasic", "corpse" },
+    boards = { "crate", "metal_shelves", "toolcabinet", "smallbox", "cardboardbox", "logs", "plankstash" },
+}
+PLACES.nails, PLACES.hammer = PLACES.boards, PLACES.boards
+-- ... and nothing of all that in there, as a rule
+local DULL = { "bin", "clothingwasher", "clothingdryer", "clothingdryerbasic", "composter", "postbox", "fireplace", "woodstove", "barbecue", "barbecuepropane", "campfire",
+    "desk", "schooldesk", "officedrawers", "filingcabinet", "dishwasher", "trough", "logs", "dumpster", "cashregister", "shelvesmag", "coffin", "doghouse" }
+local KEPT, USUAL = {}, {}
+for kind, list in pairs(PLACES) do
+    KEPT[kind] = {}
+    for _, name in ipairs(list) do KEPT[kind][name], USUAL[name] = true, true end
+end
+for _, name in ipairs(DULL) do USUAL[name] = true end
+
+-- The same for rooms; one that is not here is worth a look
+local ROOMS = {
+    kitchen = { food = true, water = true, weapon = true }, diningroom = { food = true },
+    bathroom = { bandage = true, medicine = true }, hall = {}, laundry = { bandage = true, clothes = true }, livingroom = { bandage = true, medicine = true },
+    bedroom = { bandage = true, medicine = true, weapon = true, bag = true, shoes = true, clothes = true },
+    garage = { weapon = true, bag = true, boards = true, nails = true, hammer = true, food = true },
+}
+ROOMS.kidsbedroom, ROOMS.closet, ROOMS.garagestorage, ROOMS.shed = ROOMS.bedroom, ROOMS.bedroom, ROOMS.garage, ROOMS.garage
 
 ----- what a thing is worth -----
 
@@ -199,6 +239,7 @@ function L.stock(body)
         s.slippers = K.Dress.slowShoes(body:getWornItem(ItemBodyLocation.SHOES))
     end
     s.cold = K.Dress.cold(body)
+    s.tap = K.Memory.tapKnown(body, L.TAP_H)
     s.laden = body:getInventoryWeight() > L.LOAD * body:getMaxWeight()
     s.count, s.extra = count, {}
     return s
@@ -277,7 +318,11 @@ local function judge(body, item, s)
     if cloth then return nil, 0, "bandages enough" end
     if instanceof(item, "InventoryContainer") then
         if item:canBeEquipped() ~= ItemBodyLocation.BACK then return nil, 0, "not for the back" end
-        if s.bag then return nil, 0, "I have a bag" end
+        if s.bag then
+            local mine, that = K.Gear.bagWorth(s.bag), K.Gear.bagWorth(item)
+            if that < mine * L.BIGGER then return nil, 0, "I have a bag" end
+            return "bag", 72, string.format("a better bag than mine, it holds %d and mine %d", item:getInventory():getCapacity(), s.bag:getInventory():getCapacity())
+        end
         return "bag", 60 + item:getInventory():getCapacity() / 10, "a bag at last"
     end
     if instanceof(item, "Food") then
@@ -304,7 +349,8 @@ local function lacking(s)
     if s.bandage < L.WANT.bandage then table.insert(out, "bandage") end
     if s.best == 0 then table.insert(out, "weapon") end
     if s.food < L.WANT.food then table.insert(out, "food") end
-    if s.water < L.WANT.water then table.insert(out, "water") end
+    -- With a tap at hand nobody goes from house to house for more bottles (seen in game, 0.0.44: through eight of them)
+    if s.water < (s.tap and L.TAP_LITRES or L.WANT.water) then table.insert(out, "water") end
     if not s.bag then table.insert(out, "bag") end
     if not s.shoes then table.insert(out, "shoes") end
     if s.ails then table.insert(out, "medicine") end
@@ -318,7 +364,7 @@ local function goals(s)
     if #need > 0 then return need, "still lacking " .. table.concat(need, ", ") end
     if s.laden then return need, "nothing" end
     for _, kind in ipairs({ "bandage", "food", "water" }) do
-        if s[kind] < L.limit(s, kind) then table.insert(need, kind) end
+        if s[kind] < L.limit(s, kind) and not (kind == "water" and s.tap) then table.insert(need, kind) end
     end
     for _, kind in ipairs(K.Home.needs(s)) do table.insert(need, kind) end
     return need, #need > 0 and "for a stock of " .. table.concat(need, ", ") or "nothing"
@@ -328,6 +374,10 @@ end
 local STOWED = { food = true, water = true, vessel = true, tinder = true, tool = true, medicine = true, nails = true, boards = true }
 local function destination(body, item, kind, s)
     local inventory, weight = body:getInventory(), item:getActualWeight()
+    -- A better bag with all that is in it: what counts is how heavy it is once it is on the back
+    if kind == "bag" and s.bag then
+        return inventory:hasRoomFor(body, item) and K.Gear.withBag(body, item) <= L.OVER * body:getMaxWeight() and inventory or nil
+    end
     local function fits(place)
         local extra = s.extra[place] or 0
         return place:hasRoomFor(body, item) and (extra == 0 or place:getContentsWeight() + extra + weight <= place:getEffectiveCapacity(body))
@@ -512,9 +562,68 @@ local function nextOnFloor(npc)
     return best
 end
 
+----- where to look for what -----
+
+-- What it would take now: what it looks for and what it has no stock of yet. So a house is gone through once and not once for each thing
+local function wants(npc, s, need)
+    local out, any = {}, false
+    if L.desperate(npc.body) then return nil end
+    for _, kind in ipairs(need) do out[kind], any = true, true end
+    if not s.laden then
+        for _, kind in ipairs({ "bandage", "food", "water" }) do
+            if any and not (kind == "water" and s.tap) and s[kind] < L.limit(s, kind) then out[kind] = true end
+        end
+    end
+    -- With a poor weapon it has an eye on that, too
+    if any and s.best < K.Tactics.COMMON then out.weapon = true end
+    return any and out or nil
+end
+
 local function nameOf(container)
     return instanceof(container:getParent(), "IsoDeadBody") and "a corpse" or tostring(container:getType())
 end
+
+local function kindOfPlace(container)
+    return instanceof(container:getParent(), "IsoDeadBody") and "corpse" or tostring(container:getType())
+end
+
+-- May something it wants be in there? glance: it stands next to it, and opens all but the bin and the like
+local function promising(npc, container, glance)
+    local name = kindOfPlace(container)
+    if not npc.wants or not USUAL[name] then return true end
+    for kind in pairs(npc.wants) do
+        if KEPT[kind] and KEPT[kind][name] then return true end
+    end
+    if not glance then return false end
+    for _, list in pairs(KEPT) do if list[name] then return true end end
+    return false
+end
+
+local function worthRoom(npc, room)
+    local has = ROOMS[tostring(room:getName())]
+    if not npc.wants or not has then return true end
+    for kind in pairs(npc.wants) do if has[kind] then return true end end
+    return false
+end
+
+-- "Searched" says for what: true for everything, or a list of kinds as text. Is it done with as far as it wants something now?
+local function covers(done, npc)
+    if not done or done == true then return done == true end
+    if not npc.wants then return false end
+    for kind in pairs(npc.wants) do if not done:find(kind, 1, true) then return false end end
+    return true
+end
+
+local function covered(done, npc)
+    if done == true or not npc.wants then return true end
+    local out = done or ""
+    for kind in pairs(npc.wants) do
+        if not out:find(kind, 1, true) then out = out .. kind .. " " end
+    end
+    return out
+end
+
+L.covers = covers
 
 -- Where to stand for that cupboard: where the most others not looked into yet are in reach as well
 local function spotFor(npc, square)
@@ -549,6 +658,9 @@ local function nextContainer(npc, need)
     inSight(body, function(at) containersOn(at, function(container, square)
         local mark = markOf(container, square)
         if known.searched[mark] or container:isLockedToCharacter(body) or not leashed(square) or K.Home.private(npc, mark) then return end
+        -- What it remembers there it looks for wherever that was
+        if not (npc.spotted and npc.spotted[mark]) and not (npc.seeking and npc.seeking.place.name == nameOf(container))
+            and not promising(npc, container) then return end
         count = count + 1
         local corpse = instanceof(container:getParent(), "IsoDeadBody")
         local hint = corpse and "shoes" or HINTS[container:getType()]
@@ -673,7 +785,7 @@ local function nextRoom(npc, house, limit)
     local known, best, bestGap = memory(npc), nil, nil
     npc.shunned = false
     each(house:getRooms(), function(room)
-        if known.rooms[room:getIDString()] or not room:getIsoRoom() then return end
+        if covers(known.rooms[room:getIDString()], npc) or not room:getIsoRoom() or not worthRoom(npc, room) then return end
         local square = room:getFreeSquare()
         -- Some "rooms" are a porch: nothing to get into (seen in game, 0.0.13)
         if not square or not square:getRoom() or not leashed(square) then return end
@@ -706,7 +818,7 @@ local function nextHouse(npc, cost, sign)
             for z = 0, -1, -1 do
                 local house = houseOf(getCell():getGridSquare(x, y, z))
                 local id = house and house:getIDString()
-                if house and not seen[id] and not known.houses[id] and not (cost and known.been[id]) then
+                if house and not seen[id] and not covers(known.houses[id], npc) and not (cost and known.been[id]) then
                     seen[id] = true
                     local bonus, name = 0, nil
                     if sign then bonus, name = sign(house) end
@@ -733,13 +845,23 @@ L.nextHouse = nextHouse
 
 ----- doing it -----
 
+-- Bodies that have got used to one that beats at the house and wants somebody else (Npc.lua, besieged): until when, in hours
+L.inured = {}
+
+function L.used(body)
+    local till = L.inured[body]
+    if till and getGameTime():getWorldAgeHours() < till then return true end
+    L.inured[body] = nil
+    return false
+end
+
 local function safe(body)
     return KinNative.standing(body, L.NEAR_TILES) == 0 and KinNative.hunters(body, L.HUNTED_TILES, true) == 0
         and KinNative.hunters(body, L.BEHIND_TILES, false) == 0
         and KinNative.barred(body, K.Npc.BARRED_TILES) == 0
         and (KinNative.hunters(body, L.HUNTED_TILES, false) < 2 and not KinNative.fallen(body, L.BEHIND_TILES))
         -- Whomever it is after, the door will not hold for ever (seen in game, 0.0.41: sat on the floor until it was in)
-        and not KinNative.thumper(body, L.BEHIND_TILES)
+        and (L.used(body) or not KinNative.thumper(body, L.BEHIND_TILES))
 end
 L.safe = safe
 
@@ -762,6 +884,13 @@ local function lookAhead(npc, now, act)
         local those = KinNative.onTheWay(body, L.WAY_AHEAD, L.WAY_ASIDE)
         count = those:size()
         if count >= most then x, y = those:get(0):getX(), those:get(0):getY() end
+    end
+    -- Since it has set out it has seen a crowd where it wants to go. (Seen in game, 0.0.44: through the window into the house, a
+    -- crowd noted down on the sill, and to the tap all the same)
+    local there = npc.heading and count < most and getCell():getGridSquare(math.floor(goal.x), math.floor(goal.y), order.z)
+    if there and there:getZ() == 0 and there:getRoom() and houseOf(there) ~= houseOf(order.start) and not desperate(body) then
+        local crowd = K.Memory.crowdNear(npc, there, order.since)
+        if crowd then count, x, y = math.max(most, crowd.crowd), crowd.x, crowd.y end
     end
     if count < most then return false end
     K.log(string.format("%d of them stand about on my way, at %.0f,%.0f: not there. %s", count, x, y,
@@ -866,7 +995,8 @@ local function read(npc, now, standing)
         inReach(body, function(container, square)
             if gaze or container:isLockedToCharacter(body) then return end
             local mark = markOf(container, square)
-            if known.searched[mark] or npc.spotted[mark] or K.Home.private(npc, mark) then return end
+            if known.searched[mark] or npc.spotted[mark] or K.Home.private(npc, mark) 
+                or not (npc.loot and npc.loot.mark == mark) and not promising(npc, container, true) then return end
             -- Only now the game decides what is inside (ISInventoryPage:checkExplored)
             if not container:isExplored() then
                 ItemPicker.fillContainer(container, body)
@@ -1111,6 +1241,7 @@ local function head(npc, act, way, why)
         memory(npc).rooms[way.room:getIDString()] = true
         return true
     end
+    npc.order.since = getGameTime():getWorldAgeHours()
     npc.heading = { room = way.room:getIDString(), house = house and house:getIDString() or "", x = way.square:getX(), y = way.square:getY(),
         from = npc.body:getCurrentSquare() }
     return true
@@ -1199,9 +1330,11 @@ function L.think(npc, now, act)
         K.log("I am cold: " .. K.Dress.describe(npc) .. ". I need clothes, out of the wardrobes or off the dead", npc)
     end
     local need, want = goals(s)
+    npc.wants = wants(npc, s, need)
     K.Plan.think(npc, s, need)
     if K.Home.start(npc, now, act) then return true end
-    if K.Plan.stays(npc, s) then need = {} end
+    if K.Plan.stays(npc, s) and K.Road.homeInReach(npc) then need = {} end
+    npc.wants = wants(npc, s, need)
     if #need == 0 then
         npc.lootAt = now + L.REST_MS
         K.Plan.back(npc, s, need)
@@ -1218,7 +1351,7 @@ function L.think(npc, now, act)
     if not job then job, count = nextContainer(npc, need) end
     if job then
         npc.loot, npc.told = job, nil
-        K.note(npc, string.format("looking for things, %s; %d places here not searched yet, next %s at %s: %s", want,
+        K.note(npc, string.format("looking for things, %s; %d places here worth a look, next %s at %s: %s", want,
             count, job.name, where(job.square), job.why))
         return search(npc, now, act)
     end
@@ -1227,7 +1360,10 @@ function L.think(npc, now, act)
     npc.adrift = nil
     local here, known = body:getCurrentSquare(), memory(npc)
     local room, house = here and here:getRoom(), houseOf(here)
-    if room and room:getRoomDef() then known.rooms[room:getRoomDef():getIDString()] = true end
+    if room and room:getRoomDef() then
+        local id = room:getRoomDef():getIDString()
+        known.rooms[id] = covered(known.rooms[id], npc)
+    end
     if house then
         if room then known.been[house:getIDString()] = true end
         local way = nextRoom(npc, house)
@@ -1237,8 +1373,8 @@ function L.think(npc, now, act)
         if best and (not way or cost < tiles(body, way.square)) then return K.Memory.go(npc, act, best) end
         if way then return head(npc, act, way, "nothing more here, the next room: " .. tostring(way.room:getName())
             .. (way.room:getZ() < 0 and " in the cellar" or "")) end
-        if not npc.shunned and not known.houses[house:getIDString()] then
-            known.houses[house:getIDString()] = true
+        if not npc.shunned and not covers(known.houses[house:getIDString()], npc) then
+            known.houses[house:getIDString()] = covered(known.houses[house:getIDString()], npc)
             K.log("this house is searched", npc)
         end
     end

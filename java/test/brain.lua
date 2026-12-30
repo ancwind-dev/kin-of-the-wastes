@@ -545,13 +545,13 @@ assert(not shut2.explored and fills == 4, "looks into each once, but not into a 
 assert(npc.told and npc.state == "holding" and npc.body.said == 0, "then it rests: " .. npc.state)
 -- a third weapon: the worst stays where the best was
 local sword = newWeapon("Sword", 4)
-newContainer(square(math.floor(npc.body.x), 23, 0), "metal_shelves", { sword })
+newContainer(square(math.floor(npc.body.x), 23, 0), "counter", { sword })
 npc.lootAt = nil
 tick(300)
 assert(npc.body.hand == sword and pockets:contains(axe) and not pockets:contains(first), "no third weapon without a place for it")
 -- too heavy; and one that does not come loose
 npc.body.load = 11.5
-local heavy = newContainer(square(math.floor(npc.body.x), 25, 0), "crate", { newWeapon("Sledge", 9) })
+local heavy = newContainer(square(math.floor(npc.body.x), 25, 0), "counter", { newWeapon("Sledge", 9) })
 npc.lootAt = nil
 tick(200)
 assert(heavy:count("Sledge") == 1, "leaves what is too heavy")
@@ -579,7 +579,7 @@ tick(200)
 assert(more.explored, "and then it looks on: " .. npc.body.x)
 -- called out of a room half searched: it comes back for the rest
 K.npcs, live = {}, {}
-newHouse("B", 20, 30, { "hall", "store" })
+newHouse("B", 20, 30, { "parlour", "store" })
 player.x, player.y = 20, 28
 local one, two = newContainer(square(26, 31, 0), "crate", {}), newContainer(square(28, 33, 0), "crate", {})
 npc = Npc.spawn(square(22, 32, 0))
@@ -729,7 +729,7 @@ assert(zombie == nil, "and fights on")
 
 -- the cellar; and a house with a throng before it is let be
 K.npcs, live = {}, {}
-newHouse("F", 80, 120, { "hall", "cellar" })
+newHouse("F", 80, 120, { "parlour", "cellar" })
 player.x, player.y = 82, 122
 local below = square(87, 122, 0):getRoom():getRoomDef()
 below.getZ = function() return -1 end
@@ -1350,8 +1350,8 @@ fire("OnMainMenuEnter")
 assert(modLists.currentGame[1] == "Another", "a list with us in it is left alone")
 -- hurt and weak: no journey to a strange house, first a roof, then rest (died of it in game, 0.0.24)
 K.npcs, live, K.Save.stored, zombie, health = {}, {}, {}, nil, 100
-newHouse("F", 1012, 1000, { "hall" })
-newHouse("G", 1030, 1000, { "hall" })
+newHouse("F", 1012, 1000, { "parlour" })
+newHouse("G", 1030, 1000, { "parlour" })
 player.x, player.y = 1015, 1002
 npc = spawnFree(square(1005, 1002, 0))
 health = 36
@@ -1383,7 +1383,7 @@ assert(not npc.frail and tell():find("well enough again", 1, true), "well again"
 
 -- on the way it sees who stands there: back, and not there again (walked up to seven of them in game, 0.0.24)
 K.npcs, live = {}, {}
-newHouse("H", 1130, 1100, { "hall" })
+newHouse("H", 1130, 1100, { "parlour" })
 player.x, player.y = 1115, 1102
 npc = spawnFree(square(1105, 1102, 0))
 tick(3)
@@ -1483,7 +1483,7 @@ K.spawnZombie(square(5, 5, 0), true)
 assert(sprintersMade == 1 and told():find("a sprinter was put at 5,5", 1, true), "a sprinter from the window")
 -- inside already: no pane is broken for a room it has been through (three of them in game, 0.0.26)
 K.npcs, live, zombie, health = {}, {}, nil, 100
-newHouse("R", 1100, 1100, { "shop", "hall", "mechanic" })
+newHouse("R", 1100, 1100, { "shop", "parlour", "mechanic" })
 player.x, player.y = 1107, 1102
 local pane, pane2 = newWindow(square(1105, 1101, 0)), newWindow(square(1105, 1103, 0))
 npc = Npc.spawn(square(1107, 1102, 0))
@@ -1497,7 +1497,7 @@ assert(not K.Windows.begin(npc), "but not a second pane into the same one")
 npc.body.x, npc.order, npc.entry, npc.gotInto = 1090, { kind = "hold" }, nil, nil
 -- a house it did not get into is not tried again and again; hurt it looks for another one soon
 K.npcs, live = {}, {}
-newHouse("S", 1212, 1000, { "hall" })
+newHouse("S", 1212, 1000, { "parlour" })
 player.x, player.y = 1215, 1002
 npc = spawnFree(square(1205, 1002, 0))
 health, npc.denGoal = 36, "S"
@@ -1832,7 +1832,7 @@ do
 end
 -- no breath left on its own way: sits down first, then goes on to the same house
 K.npcs, live = {}, {}
-newHouse("Z", 1830, 1800, { "hall" })
+newHouse("Z", 1830, 1800, { "parlour" })
 player.x, player.y = 1815, 1802
 npc = spawnFree(square(1805, 1802, 0))
 for _ = 1, 200 do if npc.heading then break end tick(1) end
@@ -1852,7 +1852,7 @@ assert(npc.state == "walking", "an order is an order: " .. npc.state)
 noSeat = nil
 -- the way leads round a corner into them: straight ahead there is nobody (died of it in game, 0.0.27)
 K.npcs, live = {}, {}
-newHouse("Y", 1930, 1900, { "hall" })
+newHouse("Y", 1930, 1900, { "parlour" })
 player.x, player.y = 1915, 1902
 npc = spawnFree(square(1905, 1902, 0))
 for _ = 1, 200 do if npc.heading then break end tick(1) end
@@ -2096,7 +2096,7 @@ assert(K.Loot.stock(npc.body).pot == nil and until_(900, function() return can:g
 square(2184, 2100, 0).things, square(2180, 2104, 0).things = nil, nil
 -- rain: puts the pot out, waits for it at home, fetches it; its own things it does not pick up as found
 newHouse("K", 2200, 2100, { "kitchen" })
-newHouse("L", 2215, 2100, { "hall" })
+newHouse("L", 2215, 2100, { "parlour" })
 pot = newVessel("Pot", 1.5, 0, nil, true, 0.8)
 npc = cook(2202, 2102, { pot })
 npc.noLoot, outside, rain = false, { pot }, 1
@@ -2676,9 +2676,9 @@ assert(npc.body.hand == knife, "and changes when the other one is")
 npc.body.levels = { SmallBlade = 30 }
 assert(near(L31(knife, true), L31(knife) * (1 + 10 / 3)), "ten is the most")
 
--- a room with no way in from inside: not in at the next window of the same house (seen in game: eight windows for one hall)
+-- a room with no way in from inside: not in at the next window of the same house (seen in game: eight windows for one parlour)
 K.npcs, live, zombie, health = {}, {}, nil, 100
-newHouse("S", 1400, 1400, { "shop", "hall", "store" })
+newHouse("S", 1400, 1400, { "shop", "parlour", "store" })
 player.x, player.y = 1402, 1402
 local front, side = newWindow(square(1400, 1402, 0)), nil
 npc = Npc.spawn(square(1397, 1402, 0))
@@ -2909,7 +2909,7 @@ untilTrue(300, function() return grips == 1 end)
 assert(rail:count("Tshirt") == 5 and grips == 1, "three shirts make the bandages it wants: " .. rail:count("Tshirt") .. " " .. grips)
 
 -- on its way to another room it sees what is in reach, stops for what it can use and then goes on
-row("L4", 1430, 1400, { "hall", "store" })
+row("L4", 1430, 1400, { "parlour", "store" })
 local shelf = newContainer(square(1434, 1402, 0), "shelves", { newDrink("WaterBottle", 1, "water") })
 local dull = newContainer(square(1432, 1402, 0), "shelves", { newThing("Spoon", "InventoryItem", {}) })
 local goalBox = newContainer(square(1438, 1402, 0), "crate", {})
@@ -2924,7 +2924,7 @@ untilTrue(400, function() return goalBox.explored end)
 assert(goalBox.explored, "and goes on")
 
 -- sent by the player it does not stop for anything
-row("L5", 1450, 1400, { "hall", "store" })
+row("L5", 1450, 1400, { "parlour", "store" })
 local bait = newContainer(square(1454, 1402, 0), "shelves", { newDrink("WaterBottle", 1, "water") })
 npc.body.x, npc.body.y = 1450.5, 1402.5
 Npc.go(npc, square(1458, 1402, 0))
@@ -2984,7 +2984,7 @@ assert(not told():find("searched shelves at 1532,1402,0", 1, true), "it has not 
 npc.order, npc.lootAt = { kind = "hold" }, nil
 tick(200)
 assert(told():find("searched shelves at 1532,1402,0: took 0, left 20", 1, true), "but then it has")
-row("L11", 1570, 1400, { "hall", "store" })
+row("L11", 1570, 1400, { "parlour", "store" })
 local rushed = {}
 for n = 1, 20 do rushed[n] = newThing("Spoon", "InventoryItem", {}) end
 local passed = newContainer(square(1573, 1402, 0), "shelves", rushed)
@@ -3101,7 +3101,7 @@ assert(not npc.fighting and npc.ranAt and marks >= 1, "knows where it has come a
 crowd, zombie = nil, nil
 
 -- paper for a fire is no reason to stop on the way
-row("L12", 1590, 1400, { "hall", "store" })
+row("L12", 1590, 1400, { "parlour", "store" })
 local match, sheet = newItem("Lighter", "InventoryItem"), newItem("Newspaper", "Literature")
 match.uses, sheet.burns = 5, 5
 npc.body.inventory:put(match)
@@ -3120,7 +3120,7 @@ function road()
 local R = K.Road
 local stocked = K.Loot.stock
 local function stop(id, x, y, more)
-    row(id, x, y, { "hall", "den" })
+    row(id, x, y, { "parlour", "den" })
     npc.past = { trade = "cook", year = "steady", life = more }
     npc.noLoot, npc.lootAt, npc.body.back = nil, nil, newBag("Bag_Schoolbag")
     npc.body.x, npc.body.y = x + 2.5, y + 2.5
@@ -3140,7 +3140,7 @@ ZombRand = dice2
 
 hours = 34
 dawn, dusk = 6, 20
-newHouse("M2", 1670, 1400, { "hall" })
+newHouse("M2", 1670, 1400, { "parlour" })
 stop("M1", 1650, 1400)
 square(1652, 1400, 0).room = square(1651, 1400, 0).room
 local leaf, cloth = newLeaf("IsoDoor", true), newLeaf("IsoCurtain", true)
@@ -3176,15 +3176,15 @@ tick(400)
 assert(npc.known.camp.id == "M2", "stops there, too")
 -- and nowhere it has not been: stays, and says so once
 hours = 62
-tick(700)
+tick(3400)
 assert(sheltered("M2") and told():find("there is no house I have not been to", 1, true), "nowhere to go")
 tick(700)
 assert(select(2, told():gsub("there is no house I have not been to", "")) == 1, "said once")
 
 -- straight on rather than back, if both are as far
 hours = 82
-newHouse("M4", 1702, 1450, { "hall" })
-newHouse("M5", 1754, 1450, { "hall" })
+newHouse("M4", 1702, 1450, { "parlour" })
+newHouse("M5", 1754, 1450, { "parlour" })
 stop("M3", 1727, 1450)
 player.x = 1731
 npc.known = nil
@@ -3231,7 +3231,7 @@ assert(npc.need and npc.need.kind == "sleep" and not leaf2.open and not cloth2.o
 
 -- a settler: the house where it had all it needs is home, and it comes back
 hours = 106
-newHouse("M9", 1830, 1500, { "hall" })
+newHouse("M9", 1830, 1500, { "parlour" })
 stop("M8", 1810, 1500, "settler")
 tick(20)
 assert(npc.known.home and npc.known.home.id == "M8" and told():find("this house shall be my home", 1, true), "settles")
@@ -3314,7 +3314,7 @@ part.foul, part.scratch, part.wrapped = true, 1, true
 tick(400)
 assert(cured == "" and part.wrapped, "not the arm out here: " .. cured)
 local arm, things = npc.body.parts[2], npc.body.inventory
-row("C1", 1850, 1400, { "hall" })
+row("C1", 1850, 1400, { "parlour" })
 npc.body.parts[2], npc.body.inventory, npc.noLoot, npc.order = arm, things, true, { kind = "hold", strict = true }
 tick(500)
 assert(cured == "disinfect " and part.wrapped, "under a roof: " .. cured)
@@ -3786,7 +3786,7 @@ assert(not shelf:contains(rock), "later it tries again: " .. told():sub(-500))
 
 -- after a day it knows only the room, after four days only the house: it looks through all of it again
 for _, days in ipairs({ 2, 5 }) do
-    begin({ "kitchen", "hall" })
+    begin({ "kitchen", "parlour" })
     bread = newFood("Bread", 0.6)
     shelf = newContainer(square(X + 4, 6000, 0), "counter", { bread })
     local other = newContainer(square(X, 6004, 0), "counter", { newItem("Rock") })
@@ -3938,8 +3938,8 @@ KinNative.crowd = crowdWas
 
 -- the house where it saw them has to wait, the other one is farther
 begin()
-newHouse("KB" .. X, X + 15, 6000, { "hall" })
-newHouse("KC" .. X, X - 24, 6000, { "hall" })
+newHouse("KB" .. X, X + 15, 6000, { "parlour" })
+newHouse("KC" .. X, X - 24, 6000, { "parlour" })
 player.x = X
 lack = { food = 0 }
 npc.known = nil
@@ -3948,7 +3948,7 @@ untilTrue(600, function() return npc.heading end)
 assert(npc.heading and npc.heading.house == "KC" .. X, "not to them: " .. tostring(npc.heading and npc.heading.house))
 -- dying of hunger it cannot be choosy
 begin()
-newHouse("KB" .. X, X + 15, 6000, { "hall" })
+newHouse("KB" .. X, X + 15, 6000, { "parlour" })
 player.x = X
 lack = { food = 0 }
 npc.known = nil
@@ -4085,12 +4085,12 @@ assert(not shelf:contains(bread), "that is no journey")
 -- a house next door against a doubtful memory; and nobody goes back for a mere stock
 for _, case in ipairs({ { 1, 0, "known" }, { 0.4, 0, "new" }, { 1, 2, nil } }) do
     begin()
-    newHouse("KN" .. X, X - 24, 6000, { "hall" })
-    newHouse("KR" .. X, X + 20, 6000, { "hall" })
+    newHouse("KN" .. X, X - 24, 6000, { "parlour" })
+    newHouse("KR" .. X, X + 20, 6000, { "parlour" })
     K.Loot.memory(npc).houses["KN" .. X] = case[2] == 2 or nil
     player.x = X
-    npc.known.houses["KR" .. X], npc.known.rooms["KR" .. X .. "hall"] = true, true
-    npc.known.places, npc.known.trust = { { mark = "x", x = X + 22, y = 6002, z = 0, at = hours, food = 1, house = "KR" .. X, room = "KR" .. X .. "hall" } }, case[1]
+    npc.known.houses["KR" .. X], npc.known.rooms["KR" .. X .. "parlour"] = true, true
+    npc.known.places, npc.known.trust = { { mark = "x", x = X + 22, y = 6002, z = 0, at = hours, food = 1, house = "KR" .. X, room = "KR" .. X .. "parlour" } }, case[1]
     lack = { food = case[2] }
     npc.known.rooms["K" .. X .. "kitchen"] = true
     again()
@@ -4101,8 +4101,8 @@ end
 
 -- a crowd of half a day ago makes the nearer house the worse one; a shelter among them is none
 begin()
-newHouse("KB" .. X, X + 15, 6000, { "hall" })
-newHouse("KC" .. X, X - 20, 6000, { "hall" })
+newHouse("KB" .. X, X + 15, 6000, { "parlour" })
+newHouse("KC" .. X, X - 20, 6000, { "parlour" })
 player.x = X
 npc.known = nil
 M.crowd(npc, X + 17, 6002, 4)
@@ -4198,7 +4198,7 @@ assert(Q.light() == 0)
 
 -- in the morning: what runs out first, where to, and what else
 begin(8)
-newHouse("PA" .. X, X + 15, 6000, { "hall" })
+newHouse("PA" .. X, X + 15, 6000, { "parlour" })
 newHouse("PB" .. X, X - 20, 6000, { "bedroom", "grocery" })
 player.x = X
 lack = { food = 0.2, water = 0.9 }
@@ -4236,9 +4236,9 @@ has(told(), "my plan for today: water. I have water for 0.1 days")
 
 -- the place it remembers, and a house if that comes to nothing
 begin(8)
-newHouse("PA" .. X, X + 15, 6000, { "hall" })
-newHouse("PB" .. X, X - 20, 6000, { "hall" })
-npc.known.houses["PB" .. X], npc.known.rooms["PB" .. X .. "hall"] = true, true
+newHouse("PA" .. X, X + 15, 6000, { "parlour" })
+newHouse("PB" .. X, X - 20, 6000, { "parlour" })
+npc.known.houses["PB" .. X], npc.known.rooms["PB" .. X .. "parlour"] = true, true
 player.x = X
 remember(-18, { food = 1 }, "PB" .. X)
 lack = { food = 0.2 }
@@ -4251,8 +4251,8 @@ assert(npc.heading.recall and plan().trip.kind == "known", "to what it knows")
 
 -- for something else than the day is for, it needs a better reason
 begin(8)
-newHouse("PA" .. X, X + 15, 6000, { "hall" })
-newHouse("PB" .. X, X - 20, 6000, { "hall" })
+newHouse("PA" .. X, X + 15, 6000, { "parlour" })
+newHouse("PB" .. X, X - 20, 6000, { "parlour" })
 npc.known.houses["PB" .. X] = true
 player.x = X
 remember(-16, { water = 1 }, "PB" .. X)
@@ -4266,7 +4266,7 @@ assert(Q.choose(npc, K.Loot.stock(npc.body), { "food", "water" }).kind == "house
 
 -- too late: it stays; thirst does not wait; outside it goes on
 begin(19)
-newHouse("PA" .. X, X + 15, 6000, { "hall" })
+newHouse("PA" .. X, X + 15, 6000, { "parlour" })
 player.x = X
 lack = { food = 0.2 }
 again() tick(200)
@@ -4279,7 +4279,7 @@ assert(npc.heading, "it has to")
 
 -- before it goes: something to eat and drink, once
 begin(8)
-newHouse("PA" .. X, X + 15, 6000, { "hall" })
+newHouse("PA" .. X, X + 15, 6000, { "parlour" })
 player.x = X
 lack = { bandage = 0 }
 local loaf, flask = newFood("Bread", 0.6), newDrink("WaterBottle", 0.8, "water")
@@ -4378,11 +4378,11 @@ assert(plan().purpose == "home", "a settler stays")
 -- somebody with a home turns back in time
 npc.known.home = { id = "P" .. X, x = X + 2, y = 6002, z = 0 }
 assert(not K.Road.homeTime(npc), "it is at home")
-newHouse("PA" .. X, X + 20, 6000, { "hall" })
-newHouse("PC" .. X, X + 32, 6000, { "hall" })
+newHouse("PA" .. X, X + 20, 6000, { "parlour" })
+newHouse("PC" .. X, X + 32, 6000, { "parlour" })
 player.x = X + 15
 npc.body.x = X + 22.5
-npc.known.houses["PA" .. X], npc.known.rooms["PA" .. X .. "hall"] = true, true
+npc.known.houses["PA" .. X], npc.known.rooms["PA" .. X .. "parlour"] = true, true
 assert(not K.Road.homeTime(npc), "early in the day")
 hours = 2400 + 18.95
 assert(K.Road.homeTime(npc), "time to go home")
@@ -4395,7 +4395,7 @@ assert(npc.order.own and npc.order.x < X + 5, "home, not into the next house: " 
 -- outside with the night coming: into any house
 begin(19.5)
 K.Leisure.think = rests
-newHouse("PA" .. X, X + 15, 6000, { "hall" })
+newHouse("PA" .. X, X + 15, 6000, { "parlour" })
 npc.known.houses["PA" .. X] = true
 npc.body.x, npc.body.y, player.x = X + 11, 6012, X + 8
 npc.denAt, npc.dens = nil, nil
@@ -4427,7 +4427,7 @@ assert(#npc.known.days == Q.DAYS, "not all the days: " .. #npc.known.days)
 
 -- the shop behind a nearer house is seen, too; for clothes it goes to other shops than for food
 begin(8)
-newHouse("PA" .. X, X - 16, 6000, { "hall" })
+newHouse("PA" .. X, X - 16, 6000, { "parlour" })
 newHouse("PB" .. X, X + 18, 6000, { "grocery" })
 newHouse("PC" .. X, X - 28, 6000, { "clothingstore" })
 player.x = X
@@ -4470,7 +4470,7 @@ hasnt(story, "I give that up")
 begin(8)
 again() tick(3)
 assert(plan().purpose == "on")
-newHouse("PB" .. X, X + 20, 6000, { "hall" })
+newHouse("PB" .. X, X + 20, 6000, { "parlour" })
 player.x = X + 10
 npc.known.camp = { id = "P" .. X, till = 0 }
 again()
@@ -4484,7 +4484,7 @@ assert(not plan().trip and plan().vain == 0, "it is there")
 -- home it goes in the evening, too, and without a meal first
 begin(19, nil, "settler")
 npc.known.home = { id = "elsewhere", x = X + 12, y = 6002, z = 0 }
-newHouse("PH" .. X, X + 10, 6000, { "hall" })
+newHouse("PH" .. X, X + 10, 6000, { "parlour" })
 npc.known.home.id = "PH" .. X
 npc.known.houses["PH" .. X] = true
 player.x = X
@@ -4645,7 +4645,7 @@ assert(#npc.known.home.stash == 0 and stock().home.food == 0)
 
 -- out there and short of it: home, not into the next house
 begin()
-newHouse("N" .. X, X + 25, 6000, { "hall" })
+newHouse("N" .. X, X + 25, 6000, { "parlour" })
 npc.known.home.stash = { { mark = "?", x = X, y = 6000, z = 0, name = "wardrobe", has = { food = 5, raw = 0, shut = 0, water = 0, bandage = 0, hammer = 0, nails = 0, boards = 0, things = 5 } } }
 give(2, water) give(8, bandage)
 npc.body.x = X + 14.5
@@ -4661,7 +4661,7 @@ assert(not H.turnBack(npc, now, nil, stock()), "nothing it could eat there")
 
 -- its stores make it look further by day, when others have enough
 begin()
-newHouse("N" .. X, X + 15, 6000, { "hall" })
+newHouse("N" .. X, X + 15, 6000, { "parlour" })
 kit()
 again() untilTrue(200, function() return npc.heading end)
 assert(npc.heading and npc.heading.house == "N" .. X, "out for the stores")
@@ -4675,7 +4675,7 @@ again() untilTrue(200, function() return npc.heading end)
 assert(npc.heading and npc.heading.recall and npc.heading.recall.mark == "f", "to what it left there")
 -- with the stores full it stays
 begin()
-newHouse("N" .. X, X + 15, 6000, { "hall" })
+newHouse("N" .. X, X + 15, 6000, { "parlour" })
 kit()
 npc.known.home.stash = { { mark = "?", x = X, y = 6000, z = 0, name = "wardrobe", has = { food = 6, raw = 0, shut = 0, water = 4, bandage = 4, hammer = 0, nails = 0, boards = 0, things = 5 } } }
 again() tick(200)
@@ -5072,7 +5072,7 @@ for _ = 1, 200 do if npc.fetched then break end tick(1) end
 assert(npc.fetched and npc.fetched.item == pills, "Mend says what it has fetched")
 
 -- somebody beats at the door, whomever he is after: nobody stays on the floor
-row("K1", 101000, 7000, { "hall" })
+row("K1", 101000, 7000, { "parlour" })
 npc.body.x, npc.body.y, npc.noLoot, npc.gearAt = 101002.5, 7002.5, true, 1e15
 tick(2)
 K.Leisure.think = function(n, at, act)
@@ -5094,7 +5094,7 @@ K.Leisure.think = rests
 
 -- no house it knows: soon a strange one will do
 out()
-row("K2", 101200, 7000, { "hall" })
+row("K2", 101200, 7000, { "parlour" })
 npc.noLoot, npc.gearAt = true, 1e15
 npc.body.x = 101190.5
 npc.known = npc.known or nil
@@ -5263,5 +5263,327 @@ function journal()
     hours = nil
 end
 journal()
+
+-- it does not behave like a fool any more (0.0.45)
+function wits()
+local X, whole, upto, rests = 120000, told, 0, K.Leisure.think
+local function told()
+    local all = whole()
+    if #all < upto then upto = 0 end
+    local new = all:sub(upto + 1)
+    upto = #all
+    return new
+end
+local function has(story, line) assert(story:find(line, 1, true), line .. " is missing in: " .. story:sub(-1500)) end
+local function hasnt(story, line) assert(not story:find(line, 1, true), line .. " should not be in: " .. story:sub(-1500)) end
+local function well() assert(#K.npcs == 1 and npc.errors == 0, "nothing went wrong: " .. whole():sub(-600)) end
+local function food(kind) return newFood(kind or "Ham", 1, { getActualWeight = 0.5 }) end
+local function give(count, make, to) for _ = 1, count do to:put(make()) end end
+-- In a house of these rooms, with all it needs but what the test takes away
+local function begin(names, life)
+    X = X + 300
+    hours, dawn, dusk, throng, zombie, crowd, thumps, share, mire = 6000 + 10, 6, 20, nil, nil, nil, nil, nil, nil
+    K.npcs, live = {}, {}
+    newHouse("W" .. X, X, 7000, names or { "kitchen" })
+    player.x, player.y = X + 2, 7002
+    npc = Npc.spawn(square(X + 2, 7002, 0))
+    local club = newWeapon("BaseballBat", 2)
+    npc.body.inventory:put(club)
+    npc.body.hand, npc.body.back = club, newBag("Bag_Schoolbag")
+    npc.past = { year = "hard", trade = "cook", life = life or "wanderer" }
+    npc.body.shoes = newItem("Shoes_TrainerTINT", "Clothing")
+    npc.body.shoes.getCondition, npc.body.shoes.getConditionMax = function() return 5 end, function() return 5 end
+    npc.gearAt = 1e15
+    K.Leisure.think = function() return false end
+    told()
+end
+local function pockets() return npc.body.inventory end
+local function kit(what)
+    if what ~= "food" then give(3, food, npc.body.back:getInventory()) end
+    if what ~= "water" then give(2, function() return newDrink("WaterBottle", 1, "water") end, npc.body.back:getInventory()) end
+    if what ~= "bandage" then give(8, function() return newItem("RippedSheets", nil, 2) end, pockets()) end
+end
+local function bandageless()
+    for _, item in ipairs({ unpack(pockets():getItems().t) }) do if item.kind == "RippedSheets" then pockets():Remove(item) end end
+end
+local function cupboard(dx, dy, kind, things, corpse) return newContainer(square(X + dx, 7000 + dy, 0), kind, things, corpse) end
+
+----- the backpack on the dead -----
+begin()
+kit()
+local hiking, ham, stones = newBag("Bag_NormalHikingBag"), food("Pork"), newThing("Stone", "InventoryItem", { getActualWeight = 4 })
+hiking.getInventory().getCapacity = function() return 20 end
+hiking.getWeightReduction = function() return 70 end
+hiking.getInventory():put(ham)
+hiking.getInventory():put(stones)
+hiking.getInventory().inside = 5
+local old = npc.body.back
+pockets():put(old)
+local dead = cupboard(4, 0, "inventorymale", { newBag("Bag_Satchel"), hiking }, true)
+npc.wants, npc.gearAt = nil, nil
+take = K.Loot.judge(npc.body, hiking, K.Loot.stock(npc.body))
+assert(take == "bag", "a better one is worth taking")
+assert(not K.Loot.judge(npc.body, newBag("Bag_Satchel"), K.Loot.stock(npc.body)), "one like its own is not")
+-- (something it lacks makes it search the dead)
+bandageless()
+npc.lootAt = nil
+tick(1500)
+well()
+local story = told()
+has(story, "a better bag than mine, it holds 20 and mine 15")
+has(story, "put on Bag_NormalHikingBag instead of Bag_Schoolbag")
+has(story, "left my old bag here: Bag_Schoolbag")
+assert(npc.body.back == hiking and not pockets():contains(old) and #old:getInventory():getItems().t == 0, "the old one stays there, empty")
+assert(hiking:getInventory():count("Ham") == 3 and hiking:getInventory():count("WaterBottle") == 2 and hiking:getInventory():contains(ham), "all is in the new one")
+assert(hiking:getInventory():contains(stones), "not too heavy: nothing flies out")
+assert(dead:count("Bag_Satchel") == 1 and select(2, story:gsub("instead of", "")) == 1, "once")
+-- too heavy: what is of no use stays here, what is of use does not
+npc.body.load, npc.gearAt = 13, nil
+tick(60)
+npc.body.load = nil
+assert(not hiking:getInventory():contains(stones) and hiking:getInventory():contains(ham), "the stones fly out")
+has(told(), "too heavy, and of no use to me: Stone stays here")
+tick(200)
+assert(hiking:getInventory():count("Ham") == 3, "and nothing else")
+-- far too heavy with all that is in it: it stays
+begin()
+local lead = newBag("Bag_BigHikingBag")
+lead.getInventory().getCapacity, lead.getInventory().inside = function() return 27 end, 30
+local s = K.Loot.stock(npc.body)
+assert(K.Loot.judge(npc.body, lead, s) == "bag" and not K.Loot.destination(npc.body, lead, "bag", s), "too heavy")
+lead.getInventory().inside = 5
+assert(K.Loot.destination(npc.body, lead, "bag", s) == pockets(), "that will do")
+
+----- it looks where such things are -----
+begin({ "kitchen", "bedroom", "laundry" })
+kit("food")
+local washer, bin, closet = cupboard(1, 0, "clothingwasher", {}), cupboard(2, 0, "bin", { food() }), cupboard(7, 0, "wardrobe", { food() })
+local fridge, odd = cupboard(4, 4, "fridge", { food() }), cupboard(4, 0, "SomeModCrate", {})
+local dresser, aside = cupboard(3, 4, "dresser", {}), cupboard(0, 4, "dresser", {})
+npc.lootAt = nil
+tick(1500)
+well()
+story = told()
+assert(fridge.explored and odd.explored, "the fridge, and what it does not know")
+assert(dresser.explored, "a glance into what is at its elbow anyway")
+assert(not aside.explored, "but not a step out of its way for it")
+assert(not npc.wants or not npc.wants.weapon, "with a good weapon it does not look for one")
+assert(not washer.explored and not bin.explored and not closet.explored, "but no washing machine, no bin and no wardrobe for food")
+assert(npc.body.x < X + 5, "nor into the bedroom")
+has(story, "this house is searched")
+-- bandages: now the bedroom it is
+bandageless()
+npc.lootAt, npc.told = nil, nil
+tick(900)
+assert(closet.explored and not washer.explored, "what it lacks now it may find in the bedroom: " .. tostring(npc.state))
+-- starving it goes through everything
+npc.body.back = newBag("Bag_Schoolbag")
+npc.body.stats.HUNGER, npc.lootAt, npc.needAt = 0.9, nil, 1e15
+npc.known.houses["W" .. X] = "food bandage "
+tick(1200)
+assert(bin.explored and washer.explored, "starving: the bin, too")
+npc.body.stats.HUNGER = 0
+
+----- water: a tap is as good as bottles -----
+begin()
+kit("water")
+npc.body.back:getInventory():put(newDrink("Canteen", 0.6, "water"))
+local function lacks(kind)
+    for _, one in ipairs(K.Loot.lacking(K.Loot.stock(npc.body))) do if one == kind then return true end end
+    return false
+end
+assert(lacks("water"), "0.6 l is little")
+npc.known = K.Loot.memory(npc)
+npc.known.places = { { mark = "tap", tap = true, x = X + 1, y = 7001, z = 0, at = hours - 2 } }
+assert(not lacks("water"), "but enough with a tap at hand")
+npc.known.places[1].at = hours - 30
+assert(lacks("water"), "who knows whether it still runs")
+
+----- not getting on -----
+local function sent(where)
+    begin()
+    npc.noLoot = true
+    npc.body.x = X + 20.5
+    tick(2)
+    assert(Npc.go(npc, square(X + 40, 7002, 0)) == nil and npc.order.kind == "go", "sent")
+    told()
+end
+sent()
+-- a fence across the straight way; two tiles to the side there is none
+mire = function(b, goal) return b.x > X + 25 and b.x < X + 26 and goal:getX() > X + 25 and math.abs(b.y - 7002.5) < 1.5 end
+tick(1200)
+well()
+story = told()
+has(story, "I do not get on here")
+hasnt(story, "PROBLEM")
+assert(npc.body.x > X + 39, "round it and there: " .. npc.body.x .. " " .. tostring(npc.state))
+-- no way round either: gives up, and soon
+sent()
+mire = function(b, goal) return b.x > X + 25 end
+local at = nil
+for i = 1, 1200 do tick(1) if npc.order.kind ~= "go" then at = i break end end
+assert(at and at < 600, "gives up: " .. tostring(at))
+story = told()
+has(story, "gave up: I do not get on")
+hasnt(story, "trying the window")
+assert(select(2, story:gsub("I do not get on here", "")) == Npc.DETOURS, "after two ways round")
+mire = nil
+
+----- the weapon up on the way to the door -----
+begin()
+npc.noLoot = true
+local lowered
+K.Leisure.think = function(n, t, act) n.aiming = true act.walk(n, square(X + 3, 7003, 0)) lowered = n.aiming == false return true end
+tick(3)
+assert(lowered, "nobody walks with the weapon up")
+begin()
+pockets():Remove(npc.body.hand)
+npc.body.hand = newWeapon("Fork", 0.3)
+pockets():put(npc.body.hand)
+kit("food")
+npc.lootAt = nil
+tick(3)
+assert(npc.wants and npc.wants.weapon and npc.wants.food, "with a poor weapon it has an eye on that, too")
+begin()
+npc.noLoot = true
+tick(2)
+local hatch = { class = "IsoDoor", open = true, IsOpen = function(d) return d.open end, isBarricaded = function() return false end }
+npc.aiming, npc.settleUntil = true, 1e15
+K.Npc.goTo = nil
+npc.body.state = "aim"
+npc.bodyState = "aim"
+local steps, walks = 0, { halt = function() end, busy = function() return false end, setState = function() end, walk = function() steps = steps + 1 end,
+    setAim = function(n, on) n.aiming = on end, settling = function() return true end }
+assert(K.Road.shutIn(npc, 0, walks) and steps == 0 and npc.aiming == false, "first the arms come down")
+npc.settleUntil, npc.body.state, npc.bodyState = nil, nil, nil
+
+----- one that beats at the house -----
+begin()
+npc.noLoot = true
+tick(2)
+thumps = newZombie(npc.body.x + 3, npc.body.y)
+tick(100)
+assert(npc.state == "on guard", "looks for a while: " .. tostring(npc.state))
+told()
+crowd = 5
+zombie = newZombie(npc.body.x + 30, npc.body.y)
+force = 0.2     -- arms too weak for a fight
+tick(300)
+well()
+has(told(), "I leave it alone, weak arms")
+assert(npc.state ~= "on guard" and K.Loot.safe(npc.body), "goes on with its own things: " .. tostring(npc.state))
+hours = hours + 2
+tick(5)
+assert(npc.state == "on guard" and not K.Loot.safe(npc.body), "later it looks again: " .. tostring(npc.state))
+force, crowd, zombie = nil, nil, nil
+npc.siege = nil
+tick(310)
+has(told(), "I go out to it")
+tick(80)
+assert(npc.state == "going to meet it", "strong enough: out: " .. tostring(npc.state))
+thumps = nil
+tick(5)
+assert(not npc.goOut, "it has stopped")
+
+----- those that stand about are sprinters, too -----
+begin()
+npc.noLoot = true
+npc.body.x = X + 60.5
+player.x = X + 60
+tick(2)
+share, crowd = 0.9, 4
+zombie = newZombie(npc.body.x + 5, npc.body.y)
+zombie.speed = 0
+npc.fighting = nil
+local sized, size = nil, K.Tactics.size
+K.Tactics.size = function(n, t, count, quick, ...) sized = { count, quick } return size(n, t, count, quick, ...) end
+npc.body.x = zombie.x - 1.3
+tick(3)
+K.Tactics.size = size
+assert(sized and sized[1] == 4 and sized[2] == 4, "four of them, and it reckons with four that run: " .. tostring(sized and sized[2]))
+share, crowd, zombie = nil, nil, nil
+
+----- filling bottles among them -----
+begin()
+npc.noLoot = true
+local asks = K.Loot.stock
+npc.body.stats.THIRST = 0
+local tapped = 0
+npc.known = K.Loot.memory(npc)
+throng = function() return 3 end
+npc.needFailed, npc.needAt = nil, nil
+tick(20)
+assert(not npc.needFailed or not npc.needFailed.fill, "does not even look for a tap with three of them about")
+throng, npc.needAt = nil, nil
+tick(80)
+assert(npc.needFailed and npc.needFailed.fill, "it does when they are gone")
+
+----- a crowd where it is going, seen on the way -----
+begin()
+kit("food")
+newHouse("Y" .. X, X + 25, 7000, { "kitchen" })
+npc.known = K.Loot.memory(npc)
+npc.known.houses["W" .. X], npc.known.rooms["W" .. X .. "kitchen"] = true, true
+npc.lootAt = nil
+for _ = 1, 400 do tick(1) if npc.heading then break end end
+assert(npc.heading and npc.heading.house == "Y" .. X, "sets out: " .. tostring(npc.state))
+tick(40)
+hours = hours + 0.1
+K.Memory.crowd(npc, X + 33, 7002, 2)
+tick(30)
+well()
+assert(not npc.heading or npc.order.back, "turns back: " .. tostring(npc.state))
+has(told(), "stand about on my way")
+
+----- far from home -----
+begin(nil, "settler")
+npc.known = K.Loot.memory(npc)
+npc.known.home = { id = "elsewhere", x = X + 40, y = 7002, z = 0 }
+assert(K.Road.homeInReach(npc), "that is not far")
+player.x = X - 8
+assert(K.Loot.LEASH < 48 and Npc.FAR_TILES - K.Road.EDGE < 48 and not K.Road.homeInReach(npc), "the world ends before that")
+player.x = X + 2
+loadedTiles = 152
+tick(2)
+player.x = X - 20
+assert(K.Loot.LEASH < 60 and K.Road.homeInReach(npc), "farther than it goes for anything else: " .. K.Loot.LEASH .. " " .. Npc.FAR_TILES)
+player.x, loadedTiles = X + 2, 104
+tick(2)
+-- all it needs, and home out of reach: it goes on looking and does not sit there for the day
+kit()
+npc.known.home.x = X + 900
+Npc.rest(npc)
+npc.known.plan = { made = hours, till = hours + 20, given = { bandage = true, food = true, water = true, boards = true, nails = true, hammer = true }, trips = 0, vain = 0, missed = 0, est = 0, took = 0, purpose = "home" }
+npc.known.home.wants = 2
+npc.wants, npc.lootAt, npc.content = nil, nil, nil
+tick(3)
+assert(npc.wants and npc.wants.boards, "boards for its windows: " .. tostring(npc.state))
+assert(K.Plan.stays(npc, K.Loot.stock(npc.body)), "it would stay at home, were it there: " .. table.concat(K.Loot.lacking(K.Loot.stock(npc.body)), " ") .. " " .. tostring(npc.known.plan and npc.known.plan.purpose) .. " " .. tostring(npc.known.plan and npc.known.plan.closed))
+assert(not npc.content, "but it is not: on it goes")
+
+----- sitting, and out of the cellar -----
+K.Leisure.think = rests
+begin()
+K.Leisure.think = rests
+npc.noLoot = true
+tick(100)
+assert(npc.need and npc.need.kind == "rest" and npc.need.least >= 60000, "sits down for longer: " .. tostring(npc.state))
+tick(300)
+assert(npc.state == "resting", "and stays")
+npc.body.stats.HUNGER = 0.2
+tick(10)
+assert(npc.state ~= "resting", "but not hungry: " .. tostring(npc.state))
+npc.body.stats.HUNGER = 0
+begin()
+K.Leisure.think = rests
+npc.noLoot = true
+local cellar = square(X + 2, 7002, -1)
+cellar.room, npc.body.z = square(X + 2, 7002, 0).room, -1
+npc.body.getCurrentSquare = function() return cellar end
+tick(4)
+has(told(), "nothing more to do down here: up again")
+K.Leisure.think, hours, dawn, dusk = rests, nil, nil, nil
+end
+wits()
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

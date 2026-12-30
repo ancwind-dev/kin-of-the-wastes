@@ -134,6 +134,7 @@ function newItem(kind, class, power, fabric, covered)
     return { class = class, kind = kind, getID = function() return id end, getType = function() return kind end, getFullType = function() return "Base." .. kind end,
         isCanBandage = function() return power ~= nil end, getBandagePower = function() return power or 0 end,
         getFluidContainer = function() return nil end, getActualWeight = function() return 0.1 end, isBroken = function() return false end,
+        getContainer = function(s) return s.box end, getUnequippedWeight = function(s) return s:getActualWeight() end, getPlaceOneSound = function() return nil end,
         canBeEquipped = function() return nil end, getEquipSound = function() return nil end,
         haveExtraItems = function() return false end, isInfected = function() return false end, isAlcoholic = function() return false end, isFavorite = function() return false end,
         hasTag = function(s, tag) return assert(tag, "no such tag") == fabric or s.tags ~= nil and s.tags[tag] == true end,
@@ -280,7 +281,7 @@ function newBag(kind)
     local inside = newInventory()
     inside.getCapacity = function() return 15 end
     inside.bag = true
-    return newThing(kind, "InventoryContainer", { getInventory = function() return inside end, canBeEquipped = "back" })
+    return newThing(kind, "InventoryContainer", { getInventory = function() return inside end, canBeEquipped = "back", getWeightReduction = 60 })
 end
 -- What is inside is not there before somebody looks
 function newContainer(at, kind, things, corpse)
@@ -592,7 +593,7 @@ function newHouse(id, x, y, names)
 end
 function newInventory()
     local t = {}
-    return { getItems = function() return list(t) end, put = function(_, item) table.insert(t, item) end,
+    return { getItems = function() return list(t) end, put = function(s, item) item.box = s table.insert(t, item) end,
         hasRoomFor = function(s) return not s.full end, getContentsWeight = function(s) return s.inside or 0 end, getEffectiveCapacity = function(s) return s.most or 50 end,
         getOpenSound = function(s) return s.creaks end, getCapacityWeight = function() return 4 end, getMaxWeight = function() return 8 end, isInCharacterInventory = function(s) return s.mine == true or s.bag == true end,
         AddItem = function(_, n)
@@ -606,7 +607,7 @@ function newInventory()
             return t[#t]
         end,
         contains = function(_, item) for _, i in ipairs(t) do if i == item then return true end end return false end,
-        Remove = function(_, item) for i = #t, 1, -1 do if t[i] == item then table.remove(t, i) end end end,
+        Remove = function(_, item) for i = #t, 1, -1 do if t[i] == item then item.box = nil table.remove(t, i) end end end,
         count = function(_, kind) local c = 0 for _, i in ipairs(t) do if i.kind == kind then c = c + 1 end end return c end }
 end
 function newPart(kind)
@@ -799,12 +800,13 @@ function newBody(x, y, z)
             end
             if place == "shoes" and s.shoes then s.clothing[s.shoes] = nil end
             s.clothing[item] = true
+            if place == "back" and s.back then s.clothing[s.back] = nil end
             if place == "back" then s.back = item end
             if place == "shoes" then s.shoes = item end
         end,
         getBodyLocationGroup = function() return { isMultiItem = function() return false end,
             isExclusive = function(_, a, b) return APART[a .. " " .. b] == true or APART[b .. " " .. a] == true end } end,
-        isEquippedClothing = function(s, item) return s.clothing[item] == true end,
+        isEquippedClothing = function(s, item) return s.clothing[item] == true or s.back ~= nil and s.back == item end,
         removeWornItem = function(s, item) s.clothing[item] = nil end, resetModelNextFrame = function() end,
         isFemale = function(s) return s.female == true end, looks = {}, getHumanVisual = function(s)
             local visual = { getSkinTexture = function() s.looks.skin = s.looks.skin or skinned or 0 return "skin" end,
@@ -1112,7 +1114,7 @@ function tick(n)
             local dx, dy = a.location:getX() + 0.5 - b.x, a.location:getY() + 0.5 - b.y
             local d = math.sqrt(dx * dx + dy * dy)
             if (wall and (a.location:getX() >= 20) ~= (b.x >= 20)) or (blocked and a.location ~= allowed) or d < 0.2 then current[b] = nil
-            elseif not held then b.x = b.x + dx / d * 0.15 b.y = b.y + dy / d * 0.15 end
+            elseif not held and not (mire and mire(b, a.location)) then b.x = b.x + dx / d * 0.15 b.y = b.y + dy / d * 0.15 end
             end
         end
         fire("OnTick")

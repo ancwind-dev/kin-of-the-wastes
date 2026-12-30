@@ -285,6 +285,25 @@ function M.peril(npc, square)
     return worse, ban
 end
 
+-- A crowd it has noticed close to that place since then, or nil
+function M.crowdNear(npc, square, since)
+    for _, p in ipairs(places(npc)) do
+        if p.crowd and since and p.at > since and gapTo(p, square:getX(), square:getY()) < M.BAN_TILES then return p end
+    end
+    return nil
+end
+
+-- Does it know of a tap that ran so few hours ago? (For L.stock, which has the body only)
+function M.tapKnown(body, most)
+    for _, npc in ipairs(K.npcs) do
+        for _, p in ipairs(npc.body == body and npc.known and npc.known.places or {}) do
+            local square = p.tap and age(p) < most and getCell():getGridSquare(p.x, p.y, p.z)
+            if square and L.leashed(square) then return true end
+        end
+    end
+    return false
+end
+
 -- With open eyes, now and then. Called all the time by KinWastes/Npc
 function M.look(npc, now)
     local here = npc.body:getCurrentSquare()

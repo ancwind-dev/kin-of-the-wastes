@@ -46,6 +46,14 @@ local Npc = {
     ASIDE_MS = 5000,        -- so often, at most
     LOOK_MS = 300,          -- the game has found the way within this time
     STUCK_MS = 6000,        -- walking without moving
+    BOGGED_MS = 3000,       -- not getting on for so long: round it. (The game leads a way over a fence that it lets nobody climb)
+    BOGGED_REAL_MS = 1000,  -- ... and for so long by the clock on the wall: when time flies the game needs as long as ever to find the way
+    BOG_TILES = 1.5,        -- stuck again so close to the same spot ...
+    BOG_MS = 120000,        -- ... within this time ...
+    DETOURS = 2,            -- ... more often than this: there is no getting on
+    ROUND = { 7, 5, 3 },    -- so far to the side
+    SIEGE_MS = 15000,       -- one beats at the house and wants somebody else: watched for so long ...
+    SIEGE_H = 1,            -- ... then it goes out to it, or goes on with its own things for so many hours
     BLOCKED_MS = 700,       -- walking and not getting on for so long ...
     BLOCKED_TILES = 0.9,    -- ... with somebody this close: squeeze past ...
     PASS_MS = 4000,         -- ... for no longer than this
@@ -147,6 +155,12 @@ local function start(npc, action)
 end
 
 local function walk(npc, square)
+    -- With the weapon up a body does not get anywhere (seen in game, 0.0.44: 45 minutes before an open door)
+    if npc.aiming then
+        npc.aiming = false
+        npc.aimSince = clock
+        KinNative.aim(npc.body, false)
+    end
     npc.moved, npc.wayKnown, npc.slipped = nil, nil, nil
     npc.walkAt = clock
     -- On its way already: only the goal changes. A new walk would stop the body until the game has found the way, and
@@ -182,7 +196,7 @@ local function setOrder(npc, order)
     npc.fails = 0
     npc.slips, npc.slipped = 0, nil
     npc.flights = 0
-    npc.aside = nil
+    npc.aside, npc.detour = nil, nil
     npc.loot, npc.lootAt = nil, nil
     npc.need, npc.needAt = nil, nil
     npc.leisure, npc.meeting = nil, nil
@@ -197,6 +211,7 @@ local function takeOut(npc)
         if K.npcs[i] == npc then table.remove(K.npcs, i) end
     end
     ISTimedActionQueue.queues[npc.body] = nil
+    K.Loot.inured[npc.body] = nil
     KinNative.despawn(npc.body)
 end
 
@@ -354,6 +369,68 @@ local function measure()
         width, Npc.FAR_TILES, K.Combat.LEASH, K.Loot.LEASH))
 end
 
+-- To the side of where it is stuck, across the way it wanted to go; or back
+local function sideOf(npc)
+    local body, goal = npc.body, npc.action.location
+    local x, y, z = body:getX(), body:getY(), math.floor(body:getZ())
+    local dx, dy = goal:getX() + 0.5 - x, goal:getY() + 0.5 - y
+    local far = math.max(0.1, math.sqrt(dx * dx + dy * dy))
+    dx, dy = dx / far, dy / far
+    local here, turn = body:getCurrentSquare(), ZombRand(2) == 0 and 1 or -1
+    for _, way in ipairs({ { -dy * turn, dx * turn }, { dy * turn, -dx * turn }, { -dx, -dy } }) do
+        for _, tiles in ipairs(Npc.ROUND) do
+            local sx, sy = math.floor(x + way[1] * tiles), math.floor(y + way[2] * tiles)
+            local square = getCell():getGridSquare(sx, sy, z)
+            if here and square and square:isFree(false) and square:getRoom() == here:getRoom()
+                    and KinNative.crowd(body, sx, sy, K.Loot.CROWD_TILES) == 0 then return square end
+        end
+    end
+    return nil
+end
+
+-- On its way and not getting on: a player tries another way round, and does not push against the fence for an hour. (Seen in
+-- game, 0.0.44: two hours at one fence, and from there 14 windows it never got to.) "round", "lost", or nil: it does get on
+local function bogged(npc, now)
+    local m = npc.moved
+    if not busy(npc) or not npc.action.location or not m or now - m.at < Npc.BOGGED_MS + (npc.passing and Npc.PASS_MS or 0) then return nil end
+    if getTimestampMs() - m.real < Npc.BOGGED_REAL_MS then return nil end
+    local x, y, bog = npc.body:getX(), npc.body:getY(), npc.bog
+    if not bog or distance(npc.body, bog.x, bog.y) > Npc.BOG_TILES or now - bog.at > Npc.BOG_MS then
+        bog = { x = x, y = y, times = 0 }
+        npc.bog = bog
+    end
+    bog.times, bog.at = bog.times + 1, now
+    local square = bog.times <= Npc.DETOURS and sideOf(npc)
+    if not square then return "lost" end
+    K.log(string.format("I do not get on here, at %.1f,%.1f: round it, by way of %d,%d", x, y, square:getX(), square:getY()), npc)
+    halt(npc)
+    walk(npc, square)
+    npc.detour = npc.action
+    return "round"
+end
+
+-- One beats at the house, but it is not this one it wants. A player looks for a while, then goes out and puts an end to it, or
+-- gets used to it. (Seen in game, 0.0.44: seven hours on guard because of a single one, without eating or sitting down)
+local function besieged(npc, now, thumper)
+    local siege = npc.siege
+    if not siege or now - siege.seen > 1000 then
+        siege = { since = now }
+        npc.siege = siege
+    end
+    siege.seen = now
+    if now - siege.since < Npc.SIEGE_MS then return end
+    npc.siege = nil
+    local why = not npc.fight and "I am not to fight" or npc.goOut and "I do not get to it" or K.Combat.unfit(npc.body, thumper)
+    if why then
+        npc.goOut = nil
+        K.Loot.inured[npc.body] = getGameTime():getWorldAgeHours() + Npc.SIEGE_H
+        K.log("it beats and beats, but it does not want me. I leave it alone, " .. why .. ", and go on with my own things", npc)
+    else
+        npc.goOut, npc.meetAt = thumper, nil
+        K.log("it does not stop beating at the house, and it is alone: I go out to it", npc)
+    end
+end
+
 local function calm(npc, now)
     local body, order = npc.body, npc.order
     setAim(npc, false, now)
@@ -365,7 +442,7 @@ local function calm(npc, now)
         halt(npc)
         -- Knocked down where it cannot be got at: it will be up again (seen in game, 0.0.24: went through a composter meanwhile)
         local fallen = KinNative.fallen(body, K.Loot.BEHIND_TILES)
-        local thumper = KinNative.thumper(body, K.Loot.BEHIND_TILES)
+        local thumper = not K.Loot.used(body) and KinNative.thumper(body, K.Loot.BEHIND_TILES) or nil
         local hunter = KinNative.hunter(body, Npc.GUARD_TILES) or thumper
         if fallen and not hunter then
             setState(npc, "on guard", "one lies there and will get up. " .. KinNative.threats(body, Npc.GUARD_TILES))
@@ -382,6 +459,7 @@ local function calm(npc, now)
                 walk(npc, square)
                 return
             end
+            if hunter == thumper then besieged(npc, now, thumper) end
             setState(npc, "on guard", (hunter == thumper and "one beats at the house. " or "somebody wants to get at me. ") .. KinNative.threats(body, Npc.GUARD_TILES))
             body:faceThisObject(hunter)
             return
@@ -403,6 +481,16 @@ local function calm(npc, now)
         K.log("inside, that will do", npc)
         return
     end
+    if npc.detour and npc.detour == npc.action and not busy(npc) then npc.detour, npc.action = nil, nil end
+    local stuck = bogged(npc, now)
+    if stuck == "lost" then
+        say(npc, "IGUI_KinWastes_NoWay")
+        K.log(string.format("gave up: I do not get on from %.1f,%.1f, whichever way I try", body:getX(), body:getY()), npc)
+        setOrder(npc, { kind = "hold" })
+        return
+    end
+    if stuck or npc.detour and npc.detour == npc.action then return end
+    npc.detour = nil
     if busy(npc) then
         if guarded(npc, now) then
             say(npc, "IGUI_KinWastes_Danger")
@@ -586,10 +674,15 @@ local function watch(npc, now)
     if busy(npc) and npc.action.location then
         local m = npc.moved
         if not m or distance(body, m.x, m.y) > 0.3 then
-            npc.moved = { x = body:getX(), y = body:getY(), at = now }
+            npc.moved = { x = body:getX(), y = body:getY(), at = now, real = getTimestampMs() }
         elseif now - m.at > Npc.STUCK_MS and not m.told then
             m.told = true
             K.log("PROBLEM walking on the spot for " .. Npc.STUCK_MS / 1000 .. " s. " .. Npc.snapshot(npc), npc)
+        elseif m.told and npc.order.kind ~= "go" and now - m.at > 2 * Npc.STUCK_MS then
+            -- What it was at sees that the walk has ended short of the goal, and counts it as a try
+            K.note(npc, "I leave off walking, I do not get on")
+            ISTimedActionQueue.clear(body)
+            npc.moved = nil
         end
     end
     takeStock(npc, now)
