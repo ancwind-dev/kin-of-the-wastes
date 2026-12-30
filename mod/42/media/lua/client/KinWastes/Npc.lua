@@ -52,8 +52,10 @@ local Npc = {
     PASS_TILES = 3,         -- not with a zombie this close: those shall hold it as they hold a player
     ROUND_TILES = 40,       -- a way longer than this ...
     ROUND_TIMES = 3,        -- ... plus so many times the distance is no way: it leads round half the town
-    BUSY_SNAPSHOT_MS = 5000,
-    IDLE_SNAPSHOT_MS = 30000,
+    FIGHT_SNAPSHOT_MS = 5000,       -- where it is and what it does: this often in a fight ...
+    WALK_SNAPSHOT_MS = 15000,       -- ... on its way ...
+    SNAPSHOT_MS = 30000,            -- ... else, and what it has and feels at most this often
+    GOAL_DAYS = 7,
     MAX_ERRORS = 5,
     MAX_LOSSES = 3,         -- bodies that vanish for no reason: no more tries before the game is loaded again
     FAR_TILES = 45,         -- beyond this the world around the NPC unloads: take it out first. More on a large screen:
@@ -516,12 +518,49 @@ local function squeeze(npc, now)
     K.note(npc, who .. " is in my way: squeezing past")
 end
 
+local STEPS = { idle = true, movement = true }
+
+-- How things stand, one of them each time it thinks: all at once would be felt as a jerk with many of them
+local FACTS = {
+    { "has", function(npc) return K.Loot.describe(npc) end },
+    { "food and water", function(npc) return K.Kitchen.describe(npc) end },
+    { "feels", function(npc) return K.Needs.describe(npc) end },
+    { "a fight now", function(npc) return K.Tactics.describe(npc) end },
+}
+
+local function takeStock(npc, now)
+    if now >= npc.nextSnapshot then
+        npc.nextSnapshot = now + (npc.fighting and Npc.FIGHT_SNAPSHOT_MS or npc.order.kind == "go" and Npc.WALK_SNAPSHOT_MS or Npc.SNAPSHOT_MS)
+        K.Journal.fact(npc, "now", Npc.snapshot(npc))
+        if now >= (npc.nextFacts or 0) then npc.nextFacts, npc.factDue = now + Npc.SNAPSHOT_MS, 1 end
+    elseif npc.factDue then
+        local fact = FACTS[npc.factDue]
+        npc.factDue = FACTS[npc.factDue + 1] and npc.factDue + 1 or nil
+        K.Journal.fact(npc, fact[1], fact[2](npc))
+    end
+end
+
+-- How long it has lived here, in days of the game. While it waits far from the player no time goes by for it
+local function live(npc)
+    local hours = getGameTime():getWorldAgeHours()
+    local before = npc.lived or 0
+    npc.lived = before + math.max(0, hours - (npc.livedAt or hours)) / 24
+    npc.livedAt = hours
+    local days = math.floor(npc.lived)
+    if days > math.floor(before) then
+        K.log(string.format("ALIVE for %d day%s now%s: health %.0f, %s", days, days == 1 and "" or "s", days == Npc.GOAL_DAYS and ", THAT WAS THE GOAL" or "",
+            npc.body:getBodyDamage():getOverallBodyHealth(), K.Loot.describe(npc)), npc)
+    end
+end
+
 -- What happened to the body since the last look
 local function watch(npc, now)
     local body = npc.body
     local state = tostring(body:getCurrentActionContextStateName())
     if state ~= npc.bodyState then
-        if npc.bodyState then K.note(npc, "body: " .. npc.bodyState .. " -> " .. state) end
+        -- That it goes and stands is no news, but in a fight
+        local quiet = not npc.fighting and STEPS[state] and STEPS[npc.bodyState]
+        if npc.bodyState and not quiet then K.note(npc, "body: " .. npc.bodyState .. " -> " .. state) end
         npc.bodyState = state
     end
     local damage = body:getBodyDamage()
@@ -553,14 +592,8 @@ local function watch(npc, now)
             K.log("PROBLEM walking on the spot for " .. Npc.STUCK_MS / 1000 .. " s. " .. Npc.snapshot(npc), npc)
         end
     end
-    if now >= npc.nextSnapshot then
-        npc.nextSnapshot = now + ((npc.fighting or npc.order.kind == "go") and Npc.BUSY_SNAPSHOT_MS or Npc.IDLE_SNAPSHOT_MS)
-        K.note(npc, "now: " .. Npc.snapshot(npc))
-        K.note(npc, "has: " .. K.Loot.describe(npc))
-        K.note(npc, "food and water: " .. K.Kitchen.describe(npc))
-        K.note(npc, "feels: " .. K.Needs.describe(npc))
-        K.note(npc, "a fight now: " .. K.Tactics.describe(npc))
-    end
+    takeStock(npc, now)
+    live(npc)
 end
 
 local function readBridge(npc)
@@ -578,7 +611,7 @@ local function think(npc, player, now)
         if not npc.dead then
             npc.dead = true
             halt(npc)
-            K.log("died. " .. Npc.snapshot(npc), npc)
+            K.log(string.format("died after %.1f days here. %s", npc.lived or 0, Npc.snapshot(npc)), npc)
         end
         return
     end
@@ -655,7 +688,7 @@ local function onTick()
         KinNative.sweep()
     end
     if now >= nextCost then
-        nextCost = now + 60000
+        nextCost = now + 300000
         K.note(nil, "bridge: " .. KinNative.report())
     end
     for i = #K.npcs, 1, -1 do

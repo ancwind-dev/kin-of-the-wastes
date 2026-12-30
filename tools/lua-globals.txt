@@ -33,6 +33,7 @@ getCore
 getModStorage
 ISClimbThroughWindow
 getGameTime
+getWorld
 getMouseXScaled
 getMouseYScaled
 getTextManager

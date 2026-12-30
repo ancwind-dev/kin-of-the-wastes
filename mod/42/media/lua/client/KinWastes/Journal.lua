@@ -1,19 +1,25 @@
 -- The journal: the story of every NPC, written to be read afterwards, when nobody can look at the screen any more.
--- %USERPROFILE%\Zomboid\mod_storage\kinofthewastes\KinWastes_journal_<1..5>.txt (the game gives each mod its own
+-- %USERPROFILE%\Zomboid\mod_storage\kinofthewastes\KinWastes_journal_<1..30>.txt (the game gives each mod its own
 -- folder), a new one each session, the oldest is overwritten.
---   K.log   what matters: also goes to console.txt
+--   K.log   what matters: marked with *, also goes to console.txt
 --   K.note  everything else: the journal only
--- Write down changes and reasons, not repetitions. Lines that begin with PROBLEM, WARN or ERROR are what to look for.
+--   J.fact  how things stand: only when it is not what was written the last time
+-- Write down changes and reasons, not repetitions. Lines that begin with PROBLEM, WARN or ERROR are marked with ! and are
+-- what to look for. The story without the details: every line that does not begin with a space.
 
 require "KinWastes/Core"
 
 local K = KinWastes
 local J = {
     FOLDER = "Zomboid/mod_storage/kinofthewastes/",
-    SLOTS = 5,
-    FLUSH_MS = 1000,        -- the file is closed after every write, so a crash loses a second at most
-    MAX_LINES = 60000,      -- about 6 MB
-    RECENT = 200,           -- lines kept for the debug window
+    SLOTS = 30,             -- a run of seven days takes many sessions, and the first shall still be there at the end
+    FLUSH_MS = 1000,        -- the file is closed after every write, so a crash loses a second at most; a problem is written at once
+    FLUSH_LINES = 500,      -- ... or so many wait
+    MAX_LINES = 150000,     -- about 20 MB; from here on only what matters ...
+    MAX_ALL = 200000,       -- ... and here it ends
+    MAX_WAITING = 2000,     -- lines kept while the file cannot be written
+    RECENT = 400,           -- lines kept for the debug window
+    NAME = 16,
     recent = {},
     pending = {},
     lines = 0,
@@ -23,43 +29,94 @@ local J = {
 }
 K.Journal = J
 
-local function clock()
-    local seconds = (getTimestampMs() - (J.startedAt or getTimestampMs())) / 1000
-    local time = getGameTime()
-    return string.format("%8.2f %02d:%02d", seconds, time:getHour(), time:getMinutes())
-end
-
 local function isProblem(text)
     return text:find("^PROBLEM") ~= nil or text:find("^WARN") ~= nil or text:find("^ERROR") ~= nil
 end
 
-function K.note(npc, text)
-    text = tostring(text)
+-- When: real seconds since the start, and the game's calendar (its months and days begin with 0)
+function J.now()
+    local time = getGameTime()
+    return { seconds = (getTimestampMs() - (J.startedAt or getTimestampMs())) / 1000, month = time:getMonth() + 1, day = time:getDay() + 1,
+        hour = time:getHour(), minute = time:getMinutes(), year = time:getYear() }
+end
+
+function J.stamp(at)
+    return string.format("%02d-%02d %02d:%02d %8.2f", at.month, at.day, at.hour, at.minute, at.seconds)
+end
+
+local function padded(name)
+    return name .. string.rep(" ", math.max(0, J.NAME - #name))
+end
+
+function J.line(entry)
+    return entry.mark .. " " .. J.stamp(entry.at) .. " | " .. padded(entry.npc and entry.npc.name or "-") .. " | " .. entry.text
+        .. (entry.times > 1 and "  (x" .. entry.times .. ")" or "")
+end
+
+-- Only words are kept here, the line is made of them when it is written or shown
+local function add(npc, text, matters)
+    -- The game's own things without their module; those of other mods keep it
+    text = tostring(text):gsub("^Base%.", ""):gsub("([^%w_])Base%.", "%1")
     local problem = isProblem(text)
     if problem then J.problems = J.problems + 1 end
     J.serial = J.serial + 1
-    local line = clock() .. " | " .. (npc and npc.name or "-") .. " | " .. text
-    table.insert(J.recent, { npc = npc, text = text, line = line, problem = problem })
-    if #J.recent > J.RECENT then table.remove(J.recent, 1) end
-    if not J.file or J.lines >= J.MAX_LINES then return end
+    local last = J.recent[#J.recent]
+    if last and last.waits and last.npc == npc and last.text == text then
+        last.times, last.serial = last.times + 1, J.serial
+        return
+    end
+    local entry = { npc = npc, text = text, at = J.now(), problem = problem, matters = matters, mark = problem and "!" or matters and "*" or " ",
+        times = 1, serial = J.serial }
+    table.insert(J.recent, entry)
+    -- Not one by one: each time all the others move up
+    if #J.recent > J.RECENT * 1.5 then
+        local kept = {}
+        for i = #J.recent - J.RECENT + 1, #J.recent do table.insert(kept, J.recent[i]) end
+        J.recent = kept
+    end
+    if not J.file or J.lines >= J.MAX_ALL or J.lines >= J.MAX_LINES and entry.mark == " " or #J.pending >= J.MAX_WAITING then return end
     J.lines = J.lines + 1
-    if J.lines == J.MAX_LINES then line = line .. "\r\n(the journal is full)" end
-    table.insert(J.pending, line)
+    entry.waits = true
+    table.insert(J.pending, entry)
+    if J.lines == J.MAX_LINES then K.log("the journal is nearly full: from here on only what matters") end
+    if problem or #J.pending % J.FLUSH_LINES == 0 then J.flush() end
+end
+
+function K.note(npc, text)
+    add(npc, text, false)
 end
 
 function K.log(text, npc)
     print("[Kin] " .. (npc and (npc.name .. ": ") or "") .. tostring(text))
-    K.note(npc, text)
+    add(npc, text, true)
+end
+
+function J.fact(npc, what, text)
+    npc.facts = npc.facts or {}
+    if npc.facts[what] == text then return end
+    npc.facts[what] = text
+    add(npc, what .. ": " .. text, false)
 end
 
 function J.flush()
     if not J.file or #J.pending == 0 then return end
     local writer = getModStorage():appender(J.file)
-    if writer then
-        writer:write(table.concat(J.pending, "\r\n") .. "\r\n")
-        writer:close()
+    if not writer then return end       -- the next time
+    local out = {}
+    for _, entry in ipairs(J.pending) do
+        local at = entry.at
+        local date = string.format("%d-%02d-%02d", at.year, at.month, at.day)
+        if date ~= J.date then
+            J.date = date
+            table.insert(out, "")
+            table.insert(out, "======== " .. date .. " " .. string.rep("=", 60))
+        end
+        table.insert(out, J.line(entry))
+        entry.waits = nil
     end
     J.pending = {}
+    writer:write(table.concat(out, "\r\n") .. "\r\n")
+    writer:close()
 end
 
 local function nextSlot()
@@ -84,7 +141,7 @@ local function modList()
 end
 
 function J.start()
-    J.recent, J.pending, J.lines, J.problems, J.marks = {}, {}, 0, 0, 0
+    J.recent, J.pending, J.lines, J.problems, J.marks, J.date = {}, {}, 0, 0, 0, nil
     J.startedAt = getTimestampMs()
     J.nextFlush = 0
     local ok, slot = pcall(nextSlot)
@@ -95,10 +152,12 @@ function J.start()
     end
     J.file = string.format("KinWastes_journal_%d.txt", slot)
     local writer = getModStorage():writer(J.file)   -- empties what the slot held
-    writer:write("Kin of the Wastes journal. Columns: real seconds, game clock | who | what\r\n")
+    writer:write("Kin of the Wastes, the journal. ! a problem, * what matters, the rest are details\r\n"
+        .. "Columns: mark, date and clock in the game, real seconds | who | what\r\n")
     writer:close()
     J.slot = slot
     K.log("journal: " .. J.FOLDER .. J.file)
+    K.note(nil, "save: " .. tostring(getWorld():getWorld()))
     K.note(nil, "game " .. getCore():getVersion() .. ", debug " .. tostring(getDebug()) .. ", mods: " .. modList())
 end
 

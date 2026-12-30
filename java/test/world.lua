@@ -50,7 +50,7 @@ function getModStorage()
         reader = function(_, name) return files[name] and { readLine = function() return files[name] end, close = function() end } end }
 end
 hours = 12       -- of the world
-function getGameTime() return { getTimeOfDay = function() return hours % 24 end, getWorldAgeHours = function() return hours end, getHour = function() return 12 end, getMinutesPerDay = function() return 60 end, getMinutes = function() return 5 end,
+function getGameTime() return { getTimeOfDay = function() return hours % 24 end, getWorldAgeHours = function() return hours or 12 end, getDay = function() return today or 8 end, getMonth = function() return 6 end, getYear = function() return 1994 end, getHour = function() return 12 end, getMinutesPerDay = function() return 60 end, getMinutes = function() return 5 end,
     getTrueMultiplier = function() return ({ 1, 5, 20, 40 })[gameSpeed] end } end
 modLists = { default = { "ZombieBuddy", "KinOfTheWastes" }, currentGame = { "ZombieBuddy", "KinOfTheWastes" } }
 ActiveMods = { getById = function(id)
@@ -67,6 +67,7 @@ ActiveMods = { getById = function(id)
     }
 end }
 function getCore() return { getVersion = function() return "test" end, isKey = function(_, name, key) return key == 37 end } end
+function getWorld() return { getWorld = function() return "a save" end } end
 function getActivatedMods() return { size = function() return 1 end, get = function() return "KinOfTheWastes" end } end
 function getTextManager() return { getFontHeight = function() return 14 end, MeasureStringX = function(_, _, t) return #t * 7 end } end
 function getMouseXScaled() return 0 end
@@ -106,6 +107,7 @@ ISCollapsableWindow = Element:derive()
 ISScrollingListBox = Element:derive()
 function ISScrollingListBox:clear() self.items = {} self.selected = 1 end
 function ISScrollingListBox:addItem(t, item) table.insert(self.items, { text = t, item = item }) end
+function ISScrollingListBox:setItemTextColorRGBA(i, r, g, b) self.items[i].colour = r + g + b end
 function ISScrollingListBox:setOnMouseDownFunction(target, f) self.target, self.f = target, f end
 ISButton = Element:derive()
 function ISButton:new(x, y, w, h, title, target, f)

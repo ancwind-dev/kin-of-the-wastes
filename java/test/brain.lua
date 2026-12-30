@@ -490,10 +490,10 @@ assert(not w.visible, "the key closes the window")
 table.insert(news, "ERROR from Java")
 tick(30)
 local story = files[K.Journal.file]
-for _, part in ipairs({ "order: go to 22,12,0", "not going all the way round", "climbed from", "window: trying to open it", "window: does not give in 15 s", "breaking free", "over a low fence", "running away: bleeding, health 60", "tearing up Base.Tshirt_DefaultTEXTURE_TINT", "bandaging Hand_L with Base.RippedSheets", "nothing left to bandage", "disturbed while", "wounded by the player", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
+for _, part in ipairs({ "order: go to 22,12,0", "not going all the way round", "climbed from", "window: trying to open it", "window: does not give in 15 s", "breaking free", "over a low fence", "running away: bleeding, health 60", "tearing up Tshirt_DefaultTEXTURE_TINT", "bandaging Hand_L with RippedSheets", "nothing left to bandage", "disturbed while", "wounded by the player", "breaking it", "22,12 is taken", "window: I am through", "could not climb through in 3 tries", "swing: hit", "hurt: health 100.0 -> 80.0, bites 1",
     "PROBLEM fighting", "leaving it alone", "stepped back", "no room behind me", "running away: 5 of them", "too dangerous", "=== MARK 1", "ERROR from Java", "fight over", "now: at",
     "learned: Blunt is now 1", "it stays behind the fence", "met nothing", "slipped off the fence", "little strength left",
-    "they wait right behind the fence", "and I let them be: 3 together", "behind the fence, going to", "tearing up Base.Trousers" }) do
+    "they wait right behind the fence", "and I let them be: 3 together", "behind the fence, going to", "tearing up Trousers" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
 
@@ -593,9 +593,9 @@ assert(two.explored, "comes back for the rest")
 tick(30)
 story = files[K.Journal.file]
 for _, part in ipairs({ "searched a corpse at 14,24,0", "a weapon no better than mine, 0.60 against 1.20", "I cannot shoot yet",
-    "my own idea: go to", "a house I have not been to", "the next room: bedroom", "took Base.Axe from wardrobe", "took in hand Base.Axe",
-    "put on Base.Bag_Schoolbag", "food for 15%", "rotten", "raw", "cannot be eaten like this", "not to drink", "bandages enough", "I have a bag", "of no use to me",
-    "somebody is close: leaving a corpse for later", "disturbed at a corpse", "one spare weapon is enough", "too heavy for me now", "PROBLEM could not take Base.Halberd",
+    "my own idea: go to", "a house I have not been to", "the next room: bedroom", "took Axe from wardrobe", "took in hand Axe",
+    "put on Bag_Schoolbag", "food for 15%", "rotten", "raw", "cannot be eaten like this", "not to drink", "bandages enough", "I have a bag", "of no use to me",
+    "somebody is close: leaving a corpse for later", "disturbed at a corpse", "one spare weapon is enough", "too heavy for me now", "PROBLEM could not take Halberd",
     "nothing left to search around here", "has: ", "order: look for things false" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
@@ -612,7 +612,7 @@ for _ = 1, 600 do if not linen.explored then tick(1) end end
 tick(200)
 assert(linen.explored and linen:count("Sheet") == 0 and K.Mend.supply(npc.body) >= 5, "tears up a sheet: " .. K.Mend.supply(npc.body))
 story = files[K.Journal.file]
-assert(not story:find("the next room: porch", 1, true) and story:find("tore up Base.Sheet", 1, true), "never minds the porch")
+assert(not story:find("the next room: porch", 1, true) and story:find("tore up Sheet", 1, true), "never minds the porch")
 -- somebody beats at the walls: it keeps an eye on him, does not search on, and says why
 Npc.rest(npc)
 npc.heading, npc.body.x, npc.body.y = nil, 47.5, 42.5
@@ -844,8 +844,8 @@ npc.body.stats.FATIGUE = 0.7
 tick(200)
 assert(npc.body.asleep and math.abs(npc.body.x - 50.5) < 0.1, "sleeps where it was told to stay")
 story = files[K.Journal.file]
-for _, part in ipairs({ "drinking: thirst 0.18, 50% of my Base.WaterBottle", "drank 50% of Base.WaterBottle", "ate 100% of Base.Apple", "ate 50% of Base.Bread",
-    "drank from the tap", "filled Base.WaterBottle", "thirst 0 -> 1 of 4", "hungry, and nothing I can eat", "resting: breath 0.40, there is a seat",
+for _, part in ipairs({ "drinking: thirst 0.18, 50% of my WaterBottle", "drank 50% of WaterBottle", "ate 100% of Apple", "ate 50% of Bread",
+    "drank from the tap", "filled WaterBottle", "thirst 0 -> 1 of 4", "hungry, and nothing I can eat", "resting: breath 0.40, there is a seat",
     "I have my breath back", "the ground will do", "too much pain to sleep", "asleep on goodBed, body sitonfurniture, for 7.0 h", "I cannot sit down on the bed, sleeping beside it", "slept enough", "a zombie is very close",
     "an order", "not out here: into that house", "feels: thirst" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
@@ -932,8 +932,8 @@ assert(math.abs(npc.body.x - zombie.x) < 18, "does not run on from one: " .. npc
 tick(600)
 assert(zombie == nil, "but turns and kills it")
 story = files[K.Journal.file]
-for _, part in ipairs({ "picked up Base.Bread from the floor", "made myself a bag of Base.Sheet", "put on Base.Belt2", "hung Base.HuntingKnife on: Belt Left",
-    "into the bag: Base.Bread", "a spare one, ", "my weapon is gone, drawing Base.HuntingKnife", "in the cellar", "but where zombies stand about",
+for _, part in ipairs({ "picked up Bread from the floor", "made myself a bag of Sheet", "put on Belt2", "hung HuntingKnife on: Belt Left",
+    "into the bag: Bread", "a spare one, ", "my weapon is gone, drawing HuntingKnife", "in the cellar", "but where zombies stand about",
     "let them come, one by one", "with the foot: nobody else is close", "with the foot: my arms are weak", "my foot does not get to it", "stepped closer", "making room", "time goes at its normal pace" }) do
     assert(story:find(part, 1, true), "the journal tells about: " .. part)
 end
@@ -1777,7 +1777,7 @@ do
     tick(600)
     assert(heap.explored and heap:contains(plank), "leaves the plank")
     lines = told()
-    assert(not lines:find("took Base.Plank", 1, true) and lines:find("my spare one has no place as it is", 1, true), "and says why")
+    assert(not lines:find("took Plank", 1, true) and lines:find("my spare one has no place as it is", 1, true), "and says why")
     -- a better one it takes, leaves the worst, and does not want that back
     local club = newWeapon("Club", 30)
     local other = newContainer(square(1701, 1702, 0), "crate", { club })
@@ -1785,7 +1785,7 @@ do
     tick(1500)
     lines = told()
     assert(npc.body.hand == club and other:contains(hatchet), "the worst stays: " .. npc.state)
-    local _, times = lines:gsub("took Base.Hatchet", "")
+    local _, times = lines:gsub("took Hatchet", "")
     assert(times == 0 and npc.shed[hatchet], "for good")
     K.Gear.placeFor = placeFor
 end
@@ -1914,7 +1914,7 @@ assert(Kit.ways["Base.CandyPackage"][1].food > 0.09 and not Kit.ways["Base.EggCa
     and not Kit.ways["Base.Pot"], "but only what becomes something to eat")
 npc.body.stats.HUNGER = 0.3
 tick(80)
-assert(npc.need == nil and told():find("nothing to open my Base.TinnedBeans with", 1, true), "without a tool nothing")
+assert(npc.need == nil and told():find("nothing to open my TinnedBeans with", 1, true), "without a tool nothing")
 local s = K.Loot.stock(npc.body)
 assert(s.shut > 0.2 and s.food == 0 and s.cans == 0, "shut is no food: " .. s.shut)
 npc.body.inventory:put(newTool("TinOpener", "opener"))
@@ -1923,8 +1923,8 @@ assert(s.shut == 0 and math.abs(s.food - 0.24) < 0.001 and s.cans == 1 and s.ope
 crafts, eaten, npc.needAt = 0, nil, nil
 assert(until_(200, function() return eaten end), "opens it and eats: " .. npc.state)
 local lines = told()
-assert(crafts == 1 and npc.body.stats.HUNGER < 0.15 and lines:find("opening: my Base.TinnedBeans, with Base.TinOpener", 1, true)
-    and lines:find("opened Base.TinnedBeans with Base.TinOpener", 1, true), "one can: " .. lines)
+assert(crafts == 1 and npc.body.stats.HUNGER < 0.15 and lines:find("opening: my TinnedBeans, with TinOpener", 1, true)
+    and lines:find("opened TinnedBeans with TinOpener", 1, true), "one can: " .. lines)
 -- out of the bag, both of them
 npc = cook(2110, 2100, {})
 local pack = newBag("Bag_Schoolbag")
@@ -1954,7 +1954,7 @@ tick(80)
 assert(npc.need == nil and told():find("no table to open", 1, true), "no table, no can")
 npc.body.inventory:put(newTin("CannedSardines"))
 npc.needAt = nil
-assert(until_(200, function() return eaten end) and npc.body.inventory:count("TinnedBeans") == 1 and told():find("my Base.CannedSardines, by hand", 1, true), "sardines need nothing")
+assert(until_(200, function() return eaten end) and npc.body.inventory:count("TinnedBeans") == 1 and told():find("my CannedSardines, by hand", 1, true), "sardines need nothing")
 -- a dented one only when very hungry; and one that does not open is left alone
 npc = cook(2130, 2100, { newTin("DentedCan"), newTool("TinOpener", "opener") })
 npc.body.stats.HUNGER, eaten = 0.4, nil
@@ -1992,7 +1992,7 @@ npc = cook(2140, 2100, { flask, newTool("WaterPurificationTablets", "tablets") }
 foulDrinks = 0
 npc.body.stats.THIRST = 0.3
 assert(until_(300, function() return npc.body.stats.THIRST < 0.12 end) and foulDrinks == 0, "clean first")
-assert(told():find("a tablet for the 0.8 l in my Base.WaterBottle", 1, true), "and says how")
+assert(told():find("a tablet for the 0.8 l in my WaterBottle", 1, true), "and says how")
 -- nothing to clean it with: only when it is that or death
 flask = newVessel("WaterBottle", 1, 0.8, true)
 npc = cook(2140, 2100, { flask })
@@ -2015,7 +2015,7 @@ assert(Kit.describe(npc):find("on the fire", 1, true), "the window shows it")
 assert(until_(400, function() return npc.body.stats.THIRST < 0.12 end), "drinks it: " .. npc.state)
 lines = told()
 assert(foulDrinks == 0 and switches == 2 and not stove.lit and not npc.pot and npc.body.inventory:contains(pot), "and leaves no stove on: " .. switches)
-assert(lines:find("took my Base.Pot off the fire: 1.2 l, clean", 1, true) and lines:find("boiled the water in", 1, true), "the story of a pot: " .. lines)
+assert(lines:find("took my Pot off the fire: 1.2 l, clean", 1, true) and lines:find("boiled the water in", 1, true), "the story of a pot: " .. lines)
 -- it does not boil: not for ever
 boilTicks = 100000
 pot = newVessel("Pot", 1.5, 1.2, true, true, 0.8)
@@ -2182,14 +2182,14 @@ do
     assert(until_(1200, function() return eaten end), "eats it: " .. npc.state)
     assert(npc.body.stats.HUNGER < 0.15 and not hearth.box:contains(soup) and not npc.pot, "and is no longer hungry")
     local lines = since()
-    assert(lines:find("made Base.PotOfSoup of 6 things, food for 60%", 1, true) and lines:find("took my Base.PotOfSoup off the fire: food for 60%, cooked", 1, true)
-        and lines:find("cooked Base.PotOfSoup in", 1, true) and not lines:find("PROBLEM", 1, true), "the story of a soup: " .. lines)
+    assert(lines:find("made PotOfSoup of 6 things, food for 60%", 1, true) and lines:find("took my PotOfSoup off the fire: food for 60%, cooked", 1, true)
+        and lines:find("cooked PotOfSoup in", 1, true) and not lines:find("PROBLEM", 1, true), "the story of a soup: " .. lines)
 
     -- water first; dirty will do
     newObject(square(2300, 2106, 0), { hasWater = function() return true end, tainted = true })
     npc = at({ kettle(0), lentils(), matches, book(), book(), book(), book(), book() })
     assert(until_(1500, function() return eaten end) and (foulDrinks or 0) >= 0, "fills the pot and cooks: " .. npc.state)
-    assert(heard("water for a soup into my Base.Pot"), "says so")
+    assert(heard("water for a soup into my Pot"), "says so")
     square(2300, 2106, 0).things = nil
 
     -- what is missing, it says; and does not begin
@@ -2230,9 +2230,9 @@ do
     -- dry noodles: cooked if that is possible, else as they are
     npc = at({ kettle(1.5), newDry("Pasta"), matches, book(), book(), book(), book(), book() })
     assert(until_(1500, function() return eaten end) and npc.body.inventory:count("Pasta") == 0, "noodles in soup: " .. npc.state)
-    assert(heard("cooked Base.PotOfSoup"), "cooked")
+    assert(heard("cooked PotOfSoup"), "cooked")
     npc = at({ newDry("Pasta") })
-    assert(until_(300, function() return eaten end) and heard("of my Base.Pasta"), "or dry")
+    assert(until_(300, function() return eaten end) and heard("of my Pasta"), "or dry")
 
     -- a fish: straight on the fire. A rat only when it is starving
     local fish, rat = newMeat("Trout", 0.4), newMeat("DeadRat", 0.3)
@@ -2301,7 +2301,7 @@ do
     Kit.giveSoup(npc)
     pockets.AddItem = real
     assert(sprite == "appliances_cooking_01_35" and #fires == 1, "a barbecue on charcoal")
-    assert(until_(2000, function() return eaten end) and npc.body.inventory:count("Apple") == 1 and heard("cooked Base.PotOfSoup"), "soup, not the apple: " .. npc.state)
+    assert(until_(2000, function() return eaten end) and npc.body.inventory:count("Apple") == 1 and heard("cooked PotOfSoup"), "soup, not the apple: " .. npc.state)
     square(2302, 2100, 0).things = nil
 
     -- what it takes along for that
@@ -2918,8 +2918,8 @@ npc.order = { kind = "go", x = 1437, y = 1402, z = 0, own = true, start = square
 npc.heading = { room = "none", house = "L4", x = 1437, y = 1402, from = square(1430, 1402, 0) }
 untilTrue(300, function() return npc.body.inventory:count("WaterBottle") == 1 end)
 story = told()
-assert(shelf.explored and shelf:count("WaterBottle") == 0 and story:find("on my way: there is Base.WaterBottle in shelves", 1, true), "stops for the water")
-assert(dull.explored and not story:find("on my way: there is Base.Spoon", 1, true) and story:find("searched shelves at 1432,1402,0: took 0", 1, true), "but not for a spoon")
+assert(shelf.explored and shelf:count("WaterBottle") == 0 and story:find("on my way: there is WaterBottle in shelves", 1, true), "stops for the water")
+assert(dull.explored and not story:find("on my way: there is Spoon", 1, true) and story:find("searched shelves at 1432,1402,0: took 0", 1, true), "but not for a spoon")
 untilTrue(400, function() return goalBox.explored end)
 assert(goalBox.explored, "and goes on")
 
@@ -3110,7 +3110,7 @@ npc.body.x, npc.body.y = 1590.5, 1402.5
 npc.order = { kind = "go", x = 1598, y = 1402, z = 0, own = true, start = square(1590, 1402, 0) }
 npc.heading = { room = "none", house = "L12", x = 1598, y = 1402, from = square(1590, 1402, 0) }
 untilTrue(300, function() return npc.order.kind == "hold" end)
-assert(papers.explored and npc.body.x > 1597 and not told():find("there is Base.Newspaper", 1, true), "walks past it: " .. npc.body.x)
+assert(papers.explored and npc.body.x > 1597 and not told():find("there is Newspaper", 1, true), "walks past it: " .. npc.body.x)
 untilTrue(400, function() return papers:count("Newspaper") == 0 end)
 assert(papers:count("Newspaper") == 0, "but takes it when it searches there")
 
@@ -3275,13 +3275,13 @@ local function rag() return newItem("RippedSheets", nil, 2) end
 local part = ill({ deep = true, bleeds = 10 }, wipes(), newItem("SutureNeedle"), rag(), rag())
 tick(500)
 assert(cured == "disinfect stitch " and part.sewn, "the whole of it: " .. cured .. npc.state)
-assert(told():find("sewing up Foot_R with Base.SutureNeedle", 1, true), "tells")
+assert(told():find("sewing up Foot_R with SutureNeedle", 1, true), "tells")
 -- under a bandage: off with it first; needle and thread do, out of the bag, too
 part = ill({ deep = true, wrapped = true }, sewing("Needle", "sews"), rag(), rag())
 npc.body.back = newBag("Bag_Schoolbag")
 npc.body.back:getInventory():put(sewing("Thread", "thread"))
 tick(600)
-assert(cured == "stitch " and told():find("out of the bag with it: Base.Thread", 1, true), "with needle and thread: " .. cured)
+assert(cured == "stitch " and told():find("out of the bag with it: Thread", 1, true), "with needle and thread: " .. cured)
 -- nothing to put on afterwards: the bandage stays
 part = ill({ deep = true, wrapped = true }, newItem("SutureNeedle"))
 tick(300)
@@ -3519,14 +3519,14 @@ local padded, jumper = give("Padded", "bulky", WHOLE_ARMS, PADDED), give("Jumper
 tick(300)
 local story = told()
 assert(on(padded) and on(jumper) and on(shirt) and on(jeans), "all of it: " .. story)
-assert(story:find("put on Base.Padded: warmer for -5 degrees, ", 1, true), story:sub(-700))
+assert(story:find("put on Padded: warmer for -5 degrees, ", 1, true), story:sub(-700))
 assert(D.describe(npc):find("-5 degrees, warmth ", 1, true) and D.describe(npc):find("speed -13%", 1, true), D.describe(npc))
 -- and off again in the heat; without a bag they stay behind, what is decent stays on
 degrees = 30
 later()
 story = told()
 assert(not on(padded) and not on(jumper) and on(shirt) and on(jeans), "takes off what is too warm: " .. story)
-assert(floored(padded) and floored(jumper) and story:find("took off Base.Padded: cooler for 30 degrees", 1, true), story:sub(-700))
+assert(floored(padded) and floored(jumper) and story:find("took off Padded: cooler for 30 degrees", 1, true), story:sub(-700))
 -- with a bag they come along, and out again in the next cold
 stand(4, nil, true)
 jumper = give("Jumper", "sweater", WHOLE_ARMS, JUMPER)
@@ -3534,13 +3534,13 @@ tick(200)
 assert(on(jumper), "warm")
 degrees = 32
 later()
-assert(not on(jumper) and inBag(jumper) and told():find("into the bag: Base.Jumper", 1, true), "kept for a cold night")
+assert(not on(jumper) and inBag(jumper) and told():find("into the bag: Jumper", 1, true), "kept for a cold night")
 later()
 assert(inBag(jumper), "stays there")
 degrees = 4
 later()
 story = told()
-assert(on(jumper) and story:find("out of the bag: Base.Jumper, warmer", 1, true), "and there it is: " .. story)
+assert(on(jumper) and story:find("out of the bag: Jumper, warmer", 1, true), "and there it is: " .. story)
 -- half a degree more or less, and nothing changes
 local before = worn
 for i = 1, 6 do hour = i % 2 == 0 and 9 or 1 later() end
@@ -3564,14 +3564,14 @@ local leather = give("Leather", "jacket", WHOLE_ARMS, LEATHER)
 tick(400)
 story = told()
 assert(on(guard) and on(leather) and not on(thigh), "arms, not legs: " .. story)
-assert(story:find("put on Base.Leather: safer from teeth, ", 1, true), story:sub(-700))
+assert(story:find("put on Leather: safer from teeth, ", 1, true), story:sub(-700))
 -- not a second jacket, unless it is better: then the old one stays behind
 local worse = newGarment("Rag", "jacket", WHOLE_ARMS, { bite = 5, scratch = 10, warmth = 0.3 })
 local gain, why = D.worth(npc.body, worse)
 assert(not gain and why:find("no better than what I wear", 1, true), tostring(why))
 local good = give("LeatherNew", "jacket", WHOLE_ARMS, { bite = 35, scratch = 60, warmth = 0.4, run = 0.95, blow = 0.97, weight = 2 })
 tick(200)
-assert(on(good) and not on(leather) and floored(leather) and told():find("put on Base.LeatherNew instead of Base.Leather: ", 1, true), "the better one")
+assert(on(good) and not on(leather) and floored(leather) and told():find("put on LeatherNew instead of Leather: ", 1, true), "the better one")
 -- a hole there, and it helps nobody
 good.torn = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true }
 npc.dress = nil
@@ -3642,7 +3642,7 @@ npc.body.clothing[old] = true
 give("Jumper", "sweater", WHOLE_ARMS, JUMPER)
 tick(600)
 story = told()
-assert(story:find("put on Base.Jumper instead of Base.Old", 1, true) and story:find("tore up Base.Old", 1, true), story:sub(-700))
+assert(story:find("put on Jumper instead of Old", 1, true) and story:find("tore up Old", 1, true), story:sub(-700))
 
 -- shoes to run in
 stand(20)
@@ -3665,8 +3665,8 @@ assert(K.Loot.describe(npc):find("lacking.*clothes"), K.Loot.describe(npc))
 tick(900)
 story = told()
 assert(on(two) and robe:contains(one) and robe:contains(three), "the best one: " .. story)
-assert(story:find("there may be clothes in it", 1, true) and story:find("took Base.JacketB from wardrobe: warmer for 2 degrees", 1, true)
-    and story:find("Base.JacketA (no better than what I wear", 1, true), story:sub(-700))
+assert(story:find("there may be clothes in it", 1, true) and story:find("took JacketB from wardrobe: warmer for 2 degrees", 1, true)
+    and story:find("JacketA, JacketC (no better than what I wear", 1, true), story:sub(-700))
 
 -- the wardrobe it has gone through in the warmth comes to mind again when it is cold
 stand(19)
@@ -5111,5 +5111,157 @@ zombie, crowd, swarm, hours, dawn, dusk = nil, nil, nil, nil, nil, nil
 end
 hunted()
 
+-- the journal itself: short lines, nothing twice, and room for a long run
+function journal()
+    local J = K.Journal
+    K.npcs, live = {}, {}
+    player.x, player.y = 110000, 110000
+    hours = 12
+    npc = Npc.spawn(square(110000, 110000, 0))
+    npc.name = "Ann"
+    tick(300)
+    assert(#K.npcs == 1 and npc.errors == 0, "lives")
+    local function lines()
+        J.flush()
+        local all = files[J.file]
+        files[J.file] = ""
+        return all
+    end
+    lines()
+    K.note(npc, "a detail of Base.Axe, (Base.Saw) and MyBase.Thing")
+    K.log("matters", npc)
+    K.log("PROBLEM bad", npc)
+    assert(files[J.file]:find("! 07-09 12:05", 1, true), "a problem is written at once")
+    local out = lines()
+    assert(out:find("^  07%-09 12:05 +[%d%.]+ | Ann              | a detail of Axe, %(Saw%) and MyBase.Thing\r\n%* 07%-09") and out:find("\n! 07%-09 12:05 +[%d%.]+ | Ann +| PROBLEM bad\r\n$"), "marks and columns: " .. out)
+    -- the same again and again is one line
+    local serial, count = J.serial, #J.recent
+    for _ = 1, 3 do K.note(npc, "once more") end
+    K.note(nil, "once more")
+    out = lines()
+    assert(out:find("once more  (x3)\r\n", 1, true) and out:find("| -                | once more\r\n", 1, true) and #J.recent == count + 2 and J.serial == serial + 4, "counted: " .. out)
+    K.note(nil, "once more")
+    assert(lines():find("once more\r\n", 1, true), "but what is written is written")
+    for _ = 1, 2 do K.log("WARN odd") end
+    assert(select(2, lines():gsub("WARN odd", "")) == 2, "each problem at its time")
+    -- a new day has a heading
+    today = 9
+    K.note(nil, "early")
+    K.note(nil, "later")
+    out = lines()
+    assert(out:find("^\r\n======== 1994%-07%-10 =+\r\n  07%-10 12:05 ") and select(2, out:gsub("====== ", "")) == 0 or select(2, out:gsub("1994", "")) == 1, "one heading: " .. out)
+    today = nil
+    lines()
+    -- how things stand: only what has changed
+    J.fact(npc, "has", "one") J.fact(npc, "has", "one") J.fact(npc, "feels", "one") J.fact(npc, "has", "two")
+    out = lines()
+    assert(select(2, out:gsub("has: ", "")) == 2 and out:find("feels: one", 1, true) and not out:find("(x", 1, true), "only changes: " .. out)
+    -- while nothing happens nothing is written, but for what goes up by itself
+    npc.noLoot, npc.fight = true, false
+    tick(1300)
+    lines()
+    local real = K.Needs.describe
+    K.Needs.describe = function() return "well" end
+    tick(1300)
+    lines()
+    tick(1300)
+    out = lines()
+    assert(not out:find("Ann", 1, true), "silence: " .. out)
+    -- one at a time
+    local at = {}
+    npc.facts, npc.nextSnapshot, npc.nextFacts = nil, 0, 0
+    for _, name in ipairs({ "Loot", "Kitchen", "Needs", "Tactics" }) do
+        local module, before = K[name], K[name].describe
+        module.describe = function(n) at[name] = at[name] or now return before(n) end
+    end
+    tick(40)
+    assert(at.Loot and at.Loot < at.Kitchen and at.Kitchen < at.Needs and at.Needs < at.Tactics, "not all in one moment: " .. tostring(at.Loot) .. " " .. tostring(at.Kitchen) .. " " .. tostring(at.Needs) .. " " .. tostring(at.Tactics))
+    at.Loot, npc.nextSnapshot = nil, 0
+    tick(40)
+    assert(not at.Loot and npc.nextSnapshot > 0, "and not each time it says where it is")
+    lines()
+    -- walking and standing is no news, unless in a fight
+    npc.bodyState = "movement"
+    tick(4)
+    assert(npc.bodyState == "idle" and not lines():find("body: ", 1, true), "steps")
+    npc.bodyState = "climbwall"
+    tick(4)
+    assert(lines():find("body: climbwall -> idle", 1, true), "but this is")
+    K.Needs.describe = real
+    -- no file for a while: nothing is lost
+    local storage = getModStorage
+    getModStorage = function() return { appender = function() end } end
+    K.note(nil, "waits for the disk")
+    J.flush()
+    getModStorage = storage
+    assert(lines():find("waits for the disk", 1, true), "written later")
+    -- nearly full: what matters still gets in
+    local had = J.lines
+    J.lines = J.MAX_LINES - 1
+    K.note(npc, "the last detail")
+    K.note(npc, "too much")
+    K.log("matters", npc)
+    out = lines()
+    assert(out:find("the last detail", 1, true) and out:find("nearly full", 1, true) and out:find("matters\r\n$") and not out:find("too much", 1, true), "what matters: " .. out)
+    J.lines = J.MAX_ALL
+    K.log("nothing more", npc)
+    assert(lines() == "", "the end")
+    J.lines = had
+    for _ = 1, 700 do K.note(nil, "line " .. _) end
+    assert(#J.recent <= J.RECENT * 1.5 and J.recent[#J.recent].text == "line 700" and #J.pending < J.FLUSH_LINES, "kept short")
+    lines()
+    -- how long it has lived, over a save, and not while it was away
+    hours, npc.lived, npc.livedAt = 100, 0.9, nil
+    tick(4)
+    hours = 101
+    tick(4)
+    assert(npc.lived > 0.94 and npc.lived < 0.943 and not lines():find("ALIVE", 1, true), "an hour more: " .. npc.lived)
+    hours = 103
+    tick(4)
+    assert(lines():find("ALIVE for 1 day now: health 100, ", 1, true), "a day")
+    npc.lived = 6.99
+    fire("OnSave")
+    hours = 203
+    fire("OnGameStart")
+    tick(10)
+    npc = K.npcs[1]
+    assert(npc.lived > 6.98 and npc.lived < 7, "the time away does not count: " .. npc.lived)
+    hours = 204
+    tick(4)
+    assert(lines():find("ALIVE for 7 days now, THAT WAS THE GOAL: ", 1, true), "seven")
+    -- the window: only what is new is added
+    if K.panel then K.panel:close() K.panel = nil end
+    fire("OnKeyPressed", 37)
+    local w = K.panel
+    local function frame(ms) now = now + (ms or 250) w:prerender() w:render() end
+    local function press(key) for _, b in ipairs(w.buttons) do if b.def.key == key then b.f(b.target, b) return b end end error("no button " .. key) end
+    frame()
+    local list_, clears = w.log, 0
+    local clear = list_.clear
+    list_.clear = function(s) clears = clears + 1 clear(s) end
+    local n = #list_.items
+    K.note(npc, "quiet") K.log("loud", npc) K.log("loud", npc) K.log("WARN odd", npc)
+    frame()
+    assert(#list_.items == n + 3 and clears == 0 and list_.items[n + 1].text:find("^12:05  Ann: quiet$") and list_.items[n + 2].text:find("loud  (x2)", 1, true), "added: " .. #list_.items - n)
+    assert(list_.items[n + 1].colour < list_.items[n + 2].colour and list_.items[n + 3].colour ~= list_.items[n + 2].colour, "colours")
+    K.note(npc, "again") frame() K.note(npc, "again") frame()
+    assert(#list_.items == n + 4 and list_.items[n + 4].text:find("(x2)", 1, true), "the same line counts on")
+    local b = press("Details") frame()
+    assert(clears == 1 and b.title:find("DetailsOff", 1, true), "all anew")
+    for _, item in ipairs(list_.items) do assert(item.item.mark ~= " ", "no details: " .. item.text) end
+    press("Filter") frame()
+    assert(list_.items[#list_.items].text == "12:05  WARN odd", "no name when there is only one: " .. list_.items[#list_.items].text)
+    for i = 1, 100 do for j = 1, 20 do K.log("much " .. i .. " " .. j, npc) end frame() end
+    assert(#list_.items <= J.RECENT * 2 + 20, "does not grow for ever: " .. #list_.items)
+    -- what takes long to find out is not asked five times a second
+    local asked, plans = 0, K.Plan.describe
+    K.Plan.describe = function(who) asked = asked + 1 return plans(who) end
+    for _ = 1, 20 do frame() end
+    assert(asked >= 4 and asked <= 6, "once a second: " .. asked)
+    K.Plan.describe = plans
+    fire("OnKeyPressed", 37)
+    hours = nil
+end
+journal()
 fresh()
 done = "brain: walk, fight, windows, looting, needs, orders, journal, debug window, death, distance, saving"

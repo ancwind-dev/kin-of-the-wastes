@@ -12,6 +12,7 @@ local Npc, J = K.Npc, K.Journal
 local FONT = UIFont.Small
 local PAD = 8
 local REFRESH_MS = 200
+local STANDING_MS = 1000
 local LIST_WIDTH = 210
 local BINDING = "KinWastes_Panel"
 
@@ -100,6 +101,7 @@ local BUTTONS = {
     { key = "Age", npc = true, click = function(w) K.Age.older(w.chosen) end },
     { key = "Remove", npc = true, click = function(w) Npc.remove(w.chosen, "by the player") end },
     { key = "Filter", click = function(w) w.onlyChosen = not w.onlyChosen; w.shownSerial = -1 end },
+    { key = "Details", click = function(w) w.showDetails = not w.showDetails; w.shownSerial = -1 end },
     { key = "Report", click = function() K.report(); say("Reported") end },
     { key = "Mark", click = function() K.mark(); say("Marked") end },
 }
@@ -190,34 +192,64 @@ function Window:refresh()
         elseif button.def.key == "Filter" then
             button:setTitle(text(self.onlyChosen and "FilterChosen" or "Filter"))
             button:setWidth(getTextManager():MeasureStringX(FONT, button.title) + 20)
+        elseif button.def.key == "Details" then
+            button:setTitle(text(self.showDetails and "Details" or "DetailsOff"))
+            button:setWidth(getTextManager():MeasureStringX(FONT, button.title) + 20)
         end
     end
     self:arrange()
     -- While the mouse is over the journal it stands still, to be read
-    if self.shownSerial ~= J.serial and not self.log:isMouseOver() then
-        self.shownSerial = J.serial
-        self.log:clear()
-        for _, entry in ipairs(J.recent) do
-            if not self.onlyChosen or entry.npc == self.chosen or not entry.npc then
-                self.log:addItem(entry.line, entry, entry.line)
-                if entry.problem then self.log:setItemTextColorRGBA(#self.log.items, 1, 0.5, 0.3, 1) end
+    if not self.log:isMouseOver() then self:showJournal() end
+end
+
+local PROBLEM, MATTERS, DETAIL = { 1, 0.5, 0.3 }, { 1, 1, 1 }, { 0.6, 0.6, 0.6 }
+
+-- Only what is new goes into the list; all of it again when something else is to be shown, or when it gets too long
+function Window:showJournal()
+    if self.shownSerial == J.serial then return end
+    local list = self.log
+    if self.shownSerial < 0 or self.shownSerial > J.serial or #list.items > J.RECENT * 2 then
+        list:clear()
+        self.shownSerial = -1
+    end
+    for _, entry in ipairs(J.recent) do
+        if entry.serial > self.shownSerial and (not self.onlyChosen or entry.npc == self.chosen or not entry.npc) and (self.showDetails or entry.mark ~= " ") then
+            local at = entry.at
+            local line = string.format("%02d:%02d  %s%s%s", at.hour, at.minute, entry.npc and not self.onlyChosen and entry.npc.name .. ": " or "", entry.text,
+                entry.times > 1 and "  (x" .. entry.times .. ")" or "")
+            local last = list.items[#list.items]
+            if last and last.item == entry then
+                last.text, last.tooltip = line, J.line(entry)       -- the same once more
+            else
+                list:addItem(line, entry, J.line(entry))
+                local c = entry.problem and PROBLEM or entry.matters and MATTERS or DETAIL
+                list:setItemTextColorRGBA(#list.items, c[1], c[2], c[3], 1)
             end
         end
-        if #self.log.items > 0 then
-            self.log.selected = #self.log.items
-            self.log:ensureVisible(#self.log.items)
-        end
+    end
+    self.shownSerial = J.serial
+    if #list.items > 0 then
+        list.selected = #list.items
+        list:ensureVisible(#list.items)
     end
 end
 
-local function details(npc)
+-- What changes from one moment to the next
+local function moment(npc)
     local b, o, out = npc.body, npc.order, {}
-    table.insert(out, npc.name .. (npc.dead and " +" or ""))
+    table.insert(out, text("LineName", npc.name .. (npc.dead and " +" or ""), string.format("%.1f", npc.lived or 0)))
     table.insert(out, text("LineState", tostring(npc.state), (o.kind == "go" and string.format("%d,%d,%d", o.x, o.y, o.z) or o.kind)
         .. (o.own and text("OwnIdea") or "")))
     table.insert(out, text("LineBody", string.format("%.1f, %.1f, %d", b:getX(), b:getY(), math.floor(b:getZ())),
         tostring(b:getCurrentActionContextStateName()), npc.action and tostring(npc.action.Type) or "-"))
     table.insert(out, text("LineHealth", string.format("%.0f", b:getBodyDamage():getOverallBodyHealth()), npc.wounds or "-", string.format("%d", K.Mend.supply(b))))
+    table.insert(out, text("LineSwing", KinNative.attackResult(b)))
+    return out
+end
+
+-- What takes time to find out and does not change so fast
+local function standing(npc)
+    local b, out = npc.body, {}
     table.insert(out, text("LineMend", K.Mend.describe(npc)))
     table.insert(out, text("LineDress", K.Dress.describe(npc)))
     table.insert(out, text("LineStealth", K.Stealth.describe(npc)))
@@ -231,9 +263,12 @@ local function details(npc)
     table.insert(out, text("LineLoot", K.Loot.describe(npc)))
     table.insert(out, text("LineKitchen", K.Kitchen.describe(npc)))
     table.insert(out, text("LineTactics", K.Tactics.describe(npc)))
-    table.insert(out, text("LineSwing", KinNative.attackResult(b)))
-    table.insert(out, text("LineZombies"))
-    local near = KinNative.threats(b, Npc.NOTICE_TILES)
+    return out
+end
+
+local function around(npc)
+    local out = { text("LineZombies") }
+    local near = KinNative.threats(npc.body, Npc.NOTICE_TILES)
     for part in near:gmatch("[^;]+") do table.insert(out, "  " .. part:gsub("^%s+", "")) end
     return out
 end
@@ -251,8 +286,15 @@ function Window:prerender()
     if now >= self.nextRefresh or self.width ~= self.arrangedWidth or self.height ~= self.arrangedHeight then
         self.nextRefresh = now + REFRESH_MS
         self:refresh()
-        self.lines = self.chosen and details(self.chosen) or {}
-        for _, line in ipairs(herd()) do table.insert(self.lines, line) end
+        local npc = self.chosen
+        if npc ~= self.standingOf or now >= self.nextStanding then
+            self.standingOf, self.nextStanding = npc, now + STANDING_MS
+            self.standing = npc and standing(npc) or {}
+        end
+        self.lines = {}
+        for _, part in ipairs({ npc and moment(npc) or {}, self.standing, npc and around(npc) or {}, herd() }) do
+            for _, line in ipairs(part) do table.insert(self.lines, line) end
+        end
     end
 end
 
@@ -285,7 +327,7 @@ function Window:new(x, y, width, height)
     local o = ISCollapsableWindow.new(self, x, y, width, height)
     o.line = getTextManager():getFontHeight(FONT)
     o.minimumWidth, o.minimumHeight = 480, 360
-    o.nextRefresh, o.shownSerial = 0, -1
+    o.nextRefresh, o.nextStanding, o.shownSerial, o.showDetails = 0, 0, -1, true
     o:setTitle(text("Menu") .. " " .. tostring(KinNative.version()))
     return o
 end

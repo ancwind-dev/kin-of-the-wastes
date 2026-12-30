@@ -821,7 +821,7 @@ local function pick(npc, place, s, taking)
         if kind then
             if not best or worth > best.worth then best = { item = item, kind = kind, worth = worth, why = why, to = to } end
         else
-            table.insert(left, item:getFullType() .. " (" .. why .. ")")
+            table.insert(left, { name = item:getFullType(), why = why })
         end
     end)
     return best, left, count
@@ -831,11 +831,21 @@ end
 local function finish(npc, place, left, count)
     -- It would have wanted that: no reason to come back at once
     local refused = false
-    for _, line in ipairs(left) do refused = refused or line:find(HEAVY, 1, true) ~= nil or line:find(FAILED, 1, true) ~= nil end
-    local more = #left - L.LISTED
-    while #left > L.LISTED do table.remove(left) end
+    local more, names, order = #left - L.LISTED, {}, {}
+    for i, thing in ipairs(left) do
+        refused = refused or thing.why == HEAVY or thing.why == FAILED
+        if i <= L.LISTED then
+            if not names[thing.why] then
+                names[thing.why] = {}
+                table.insert(order, thing.why)
+            end
+            table.insert(names[thing.why], thing.name)
+        end
+    end
+    -- What is left for the same reason together
+    for i, why in ipairs(order) do order[i] = table.concat(names[why], ", ") .. " (" .. why .. ")" end
     K.log(string.format("searched %s at %s: took %d, left %d%s%s", place.name, where(place.square), place.taken, count,
-        #left > 0 and ": " .. table.concat(left, ", ") or "", more > 0 and " and " .. more .. " more" or ""), npc)
+        #order > 0 and ": " .. table.concat(order, ", ") or "", more > 0 and " and " .. more .. " more" or ""), npc)
     memory(npc).searched[place.mark] = true
     npc.spotted[place.mark] = nil
     K.Memory.left(npc, place, refused)
@@ -1033,7 +1043,7 @@ local function work(npc, now, act)
             return true
         end
         job.since, job.wayKnown = now, nil
-        act.setState(npc, "going to search", job.name .. " at " .. where(job.square) .. ", " .. job.why)
+        act.setState(npc, "going to search", job.name .. " at " .. where(job.square))
         act.walk(npc, goal)
         job.step, job.action = "walk", npc.action
         return true

@@ -23,9 +23,7 @@ K.Herd = H
 local function write(text)
     if not H.file or H.lines >= H.MAX_LINES then return end
     H.lines = H.lines + 1
-    local time = getGameTime()
-    table.insert(H.pending, string.format("%8.2f %02d:%02d | %s", (getTimestampMs() - (K.Journal.startedAt or 0)) / 1000,
-        time:getHour(), time:getMinutes(), text))
+    table.insert(H.pending, K.Journal.stamp(K.Journal.now()) .. " | " .. text)
 end
 
 local function flush()
@@ -80,7 +78,7 @@ Events.OnGameStart.Add(function()
     if K.problem() or not K.Journal.slot then return end
     H.file = string.format("KinWastes_zombies_%d.txt", K.Journal.slot)
     local writer = getModStorage():writer(H.file)
-    writer:write("Kin of the Wastes, the zombies. The two sides should look alike. Columns: real seconds, game clock | what\r\n")
+    writer:write("Kin of the Wastes, the zombies. The two sides should look alike. Columns: date and clock in the game, real seconds | what\r\n")
     writer:close()
     K.note(nil, "the zombies have a book of their own: " .. H.file)
 end)
